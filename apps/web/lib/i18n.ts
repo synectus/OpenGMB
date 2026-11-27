@@ -4,7 +4,7 @@ export const LANG_COOKIE = "syngmb_lang";
 
 export const LOCALES = ["en", "hi", "es"] as const;
 export type Locale = (typeof LOCALES)[number];
-export const DEFAULT_LOCALE: Locale = "en";
+export const DEFAULT_LOCALE: Locale = "es";
 
 /** Each language in its own script, never translated, so a person lost in another language can find theirs. */
 export const LOCALE_NAMES: Record<Locale, string> = { en: "English", hi: "हिन्दी", es: "Español" };

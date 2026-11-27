@@ -4,6 +4,7 @@ import { billingMode, isPlatformAdmin, roleHasPermission, type Role } from "@ope
 import { getDb } from "../../lib/auth";
 import { getTranslations } from "next-intl/server";
 import { requireUser } from "../../lib/guard";
+import { labelFor } from "../../lib/i18n-labels";
 import { settingsNavFor } from "../../lib/settings-nav";
 import { PageHeader } from "../ui";
 
@@ -27,7 +28,7 @@ export async function SettingsShell({
   description?: ReactNode;
   children: ReactNode;
 }) {
-  const t = await getTranslations("settings");
+  const [t, tNav] = await Promise.all([getTranslations("settings"), getTranslations("nav")]);
   const { userId } = await requireUser();
   const items = settingsNavFor(
     (p) => roleHasPermission(role, p),
@@ -53,7 +54,7 @@ export async function SettingsShell({
                         : "font-medium text-foreground hover:bg-muted"
                     }`}
                   >
-                    {it.label}
+                    {labelFor(tNav, "items", it.label)}
                   </Link>
                 </li>
               );
