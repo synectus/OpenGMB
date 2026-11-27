@@ -68,11 +68,11 @@ export type ShellBrand = { name: string; subline: string; mark: string; logoUrl:
  */
 export function shellBrand(b: Branding | null): ShellBrand {
   const branded = Boolean(b && (b.logoUrl || isHex(b.primaryColor) || isHex(b.accentColor)));
-  const name = branded && b ? b.agencyName.trim() || "OpenGMB" : "OpenGMB";
+  const name = branded && b ? b.agencyName.trim() || "pixie." : "pixie.";
   return {
     name,
-    subline: branded ? "Powered by OpenGMB" : "by Synectus",
-    mark: name.trim().charAt(0).toUpperCase() || "O",
+    subline: "Reseñas & Google Business",
+    mark: name === "pixie." ? "P." : name.trim().charAt(0).toUpperCase() || "P",
     logoUrl: branded && b?.logoUrl ? b.logoUrl : null,
   };
 }

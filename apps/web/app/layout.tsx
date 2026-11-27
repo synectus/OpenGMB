@@ -26,7 +26,7 @@ const devanagari = Noto_Sans_Devanagari({
 });
 
 export const metadata = {
-  title: "OpenGMB",
+  title: "pixie. · Reseñas",
   icons: {
     icon: [
       { url: "/icons/icon.svg", type: "image/svg+xml" },
@@ -35,9 +35,9 @@ export const metadata = {
     ],
     apple: "/icons/apple-touch-icon.png",
   },
-  appleWebApp: { capable: true, title: "OpenGMB" },
+  appleWebApp: { capable: true, title: "pixie. · Reseñas" },
 };
-export const viewport = { themeColor: "#c2410c" };
+export const viewport = { themeColor: "#8155ee" };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const locale = await getLocale();
