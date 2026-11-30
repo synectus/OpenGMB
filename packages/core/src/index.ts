@@ -188,6 +188,7 @@ export * from "./mcpCatalog";
 export * from "./places/review-link-search";
 export { liveAutocomplete, livePlaceExists, placesServerKey } from "./places/client";
 export * from "./external-effects";
+export * from "./pixie-delegation";
 export * from "./mcp-tool-meta";
 export * from "./locations/data-access";
 export * from "./config/google-notifications";

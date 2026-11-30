@@ -80,6 +80,11 @@ export type Actor = {
    * Only the web actor helper sets it, from a view-as grant; nothing sets it in the community edition.
    */
   readOnly?: true;
+  /**
+   * Pixie fork: the email of the person who approved this call in the Pixie admin panel (REST header X-Acting-Person).
+   * Only pixie-delegation.ts reads it, and only for a trusted full_autonomy token.
+   */
+  actingPerson?: string;
 };
 
 /** The owner's view of `orgId` for `userId`, marked read-only. For a view-as grant; the caller has checked the grant. */

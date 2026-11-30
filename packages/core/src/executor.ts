@@ -10,6 +10,7 @@ import { approvalOf, type AnyAction } from "./registry";
 import { createProposal, runPreview } from "./proposals";
 import { actions } from "./actions";
 import { assertWritable } from "./billing";
+import { delegationInputSummary, isPixieDelegation } from "./pixie-delegation";
 
 /** INVALID_INPUT carrying the zod issues, so surfaces can show which field was wrong. */
 export class InvalidInputError extends CoreError {
@@ -141,6 +142,24 @@ export async function executeToolCall(
 
   authorizeAction(actor, action);
   const { dryRun = false, ...rest } = (rawInput ?? {}) as Record<string, unknown>;
+  // Pixie fork: a trusted token runs a delegated action directly, on behalf of the person who approved it in Pixie
+  // (pixie-delegation.ts). A dry run keeps the normal preview path.
+  if (dryRun !== true && isPixieDelegation(actor, name)) {
+    const out = await executeAction(db, actor, name, rest, registry);
+    await db.transaction((tx) =>
+      writeAudit(tx, {
+        orgId: actor.orgId,
+        actorUserId: actor.userId,
+        actorType: actor.actorType,
+        surface: actor.surface,
+        action: "pixie.delegated_action",
+        entityType: "api_token",
+        entityId: actor.apiTokenId!,
+        after: { action: name, actingPerson: actor.actingPerson, input: delegationInputSummary(rest) },
+      }),
+    );
+    return out;
+  }
   const mode = approvalOf(action);
   if (mode === "own_flow" && dryRun !== true) {
     // Q33d: an own_flow action that changes something outside OpenGMB (publish, approve, apply) is

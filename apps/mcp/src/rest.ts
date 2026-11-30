@@ -3,8 +3,10 @@ import { z } from "zod";
 import {
   CoreError,
   approvalOf,
+  ACTING_PERSON_HEADER,
   executeToolCall,
   isExternalEffect,
+  parseActingPerson,
   recordError,
   toErrorInfo,
   type Actor,
@@ -160,7 +162,9 @@ export async function handleRest(opts: {
       if (e instanceof BadBody) return restError(res, 400, "INVALID_JSON", e.message);
       throw e;
     }
-    const data = await executeToolCall(db, actor, name, body, actions);
+    // Pixie fork: the person who approved this call in the Pixie panel (see packages/core/src/pixie-delegation.ts).
+    const actingPerson = parseActingPerson(req.headers[ACTING_PERSON_HEADER]);
+    const data = await executeToolCall(db, actingPerson ? { ...actor, actingPerson } : actor, name, body, actions);
     return restSend(res, 200, { data });
   } catch (e) {
     if (e instanceof CoreError) {
