@@ -37,6 +37,11 @@ export async function proxyMcp(request: Request, opts: McpProxyOptions = {}): Pr
     const v = request.headers.get(name);
     if (v !== null) headers.set(name, v);
   }
+  // Pixie delegates review syncs to a trusted token. The MCP service verifies the token and acting person.
+  if (upstreamPath === "/v1/actions/reviews.sync" && request.method === "POST") {
+    const actingPerson = request.headers.get("x-acting-person");
+    if (actingPerson) headers.set("x-acting-person", actingPerson);
+  }
   headers.set("x-forwarded-for", clientIpFromForwardedFor(request.headers.get("x-forwarded-for"), hops));
 
   const hasBody = request.method !== "GET" && request.method !== "HEAD";

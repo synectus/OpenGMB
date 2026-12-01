@@ -114,6 +114,19 @@ describe("proxyMcp for the REST API", () => {
     expect(seen[0]!.headers.cookie).toBeUndefined();
   });
 
+  it.each([
+    ["/v1/actions/reviews.sync", "operator@example.test"],
+    ["/v1/actions/reviewReplies.publish", undefined],
+    ["/mcp", undefined],
+  ])("scopes the Pixie acting-person header for %s", async (upstreamPath, expected) => {
+    seen = [];
+    const headers = { "X-Acting-Person": "operator@example.test" };
+    const request = upstreamPath === "/mcp" ? post(headers) : rest(upstreamPath, headers);
+    const res = await proxyMcp(request, { upstream: base, upstreamPath });
+    await res.text();
+    expect(seen[0]!.headers["x-acting-person"]).toBe(expected);
+  });
+
   it("gives 502 when the service is down, and refuses an upstream path that is not /mcp or /v1/...", async () => {
     const down = await proxyMcp(rest("/v1/actions"), { upstream: "http://127.0.0.1:1", upstreamPath: "/v1/actions" });
     expect(down.status).toBe(502);
