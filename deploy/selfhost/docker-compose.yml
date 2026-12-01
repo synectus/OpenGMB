@@ -19,6 +19,7 @@ x-app: &app
     MCP_PORT: "3100"
     MCP_INTERNAL_URL: http://mcp:3100
     WORKER_PORT: "3200"
+    PIXIE_TRUSTED_TOKEN_IDS: ${PIXIE_TRUSTED_TOKEN_IDS:-}
   depends_on:
     migrate:
       condition: service_completed_successfully
