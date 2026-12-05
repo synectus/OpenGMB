@@ -1,6 +1,6 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { locations, replyTemplates, type Tx } from "@opengmb/db";
+import { locations, profileSnapshots, replyTemplates, workspaces, type Tx } from "@opengmb/db";
 import { AccessError, authorize, type Actor } from "../actor";
 import { AI_DEFAULTS } from "../config/ai-models";
 import { marketForTimeZone } from "../config/writing-style";
@@ -18,7 +18,7 @@ import { defineAction, type ActionContext } from "../registry";
 import { getReviewRow, type ReviewRow } from "../reviews/queries";
 import { buildGuardrailContext, recentLocationReplies } from "../reviews/reply-context";
 import { reviewerFirstName } from "../reviews/templates";
-import { autoApproveLocked, decideApproval, getWorkspaceReplySettings } from "../reviews/workspace-settings";
+import { decideApproval, getWorkspaceReplySettings } from "../reviews/workspace-settings";
 import { workspaceTimeZone } from "./posts";
 import { reviewRepliesCreateDraft, reviewRepliesSubmit } from "./reviewReplies";
 
@@ -66,10 +66,26 @@ export async function draftForReview(
     .where(eq(locations.id, review.locationId));
   const locationName = loc?.title ?? loc?.name ?? review.locationName;
 
-  // Healthcare by the HIPAA pack, by the workspace's HIPAA covered entity flag or a healthcare Google category (the OM3 rule), or by
-  // this location's own category: whichever says so, the privacy rules apply even when no pack is switched on.
+  // FX15: healthcare is decided per location. The HIPAA pack or the workspace's HIPAA covered entity flag covers every location in
+  // the workspace; otherwise only this location's own Google category counts. Another location's healthcare category does not
+  // restrict this one (the OM3 auto-approve lock, autoApproveLocked, stays workspace-wide and is not used here).
+  const [ws] = await tx.select({ hipaa: workspaces.hipaaCoveredEntity }).from(workspaces).where(eq(workspaces.id, review.workspaceId));
+  // When unsure, lock (the OM3 rule): the location's category ids are its own column plus the newest profile snapshot's primary and
+  // additional categories (the source loadBusinessFacts reads). Any healthcare id restricts; no category anywhere is unknown, which restricts too.
+  const [snap] = loc
+    ? await tx
+        .select({ data: profileSnapshots.data })
+        .from(profileSnapshots)
+        .where(and(eq(profileSnapshots.orgId, loc.orgId), eq(profileSnapshots.locationId, loc.id)))
+        .orderBy(desc(profileSnapshots.takenAt))
+        .limit(1)
+    : [];
+  const snapCats = (snap?.data as { fields?: { categories?: { primaryCategory?: { name?: unknown }; additionalCategories?: { name?: unknown }[] } | null } } | undefined)?.fields?.categories;
+  const categoryIds = [loc?.primaryCategory, snapCats?.primaryCategory?.name, ...(snapCats?.additionalCategories ?? []).map((c) => c?.name)].filter(
+    (c): c is string => typeof c === "string" && c.trim() !== "",
+  );
   const healthcare =
-    settings.packs.includes("hipaa") || (await autoApproveLocked(tx, review.workspaceId)) || isHealthcareCategory(loc?.primaryCategory);
+    settings.packs.includes("hipaa") || (ws?.hipaa ?? false) || categoryIds.length === 0 || categoryIds.some((c) => isHealthcareCategory(c));
 
   const templates = (
     await tx
@@ -169,7 +185,7 @@ export async function loadReview(tx: Tx, actor: Actor, id: string): Promise<Revi
 export const aiDraftReply = defineAction({
   name: "ai.draftReply",
   description:
-    "Draft a reply to one review with AI. Reads the review itself (text, star rating, reviewer first name only, location, the client's brand voice and a few of its reply templates as style examples) and writes in the review's language unless the client's brand voice sets one (language is a hint you may pass). A 1-2 star review gets an apology and an offer to take it offline, with no admission of fault. For a 4-5 star review on a general workspace the reply thanks a staff member the reviewer names (first name only), mentions the service or item the reviewer mentions, and names the business's main service or city once where it reads naturally; 1-3 star replies and healthcare or legal workspaces never name staff, a city or a service. Replies open differently from the location's latest replies. notes: 2 to 5 short lines on why the draft was written this way (never saved or posted). The draft is metered, em dashes are replaced, and it runs through the same guardrails as a typed reply for this location (including the duplicate check against its recent replies). status 'ok' returns the draft text (warningRuleIds lists non-blocking findings, for example wording the writing style bans); status 'blocked' returns blockedRuleIds and NO text. Refused with AI_BUDGET_EXCEEDED over the monthly cap, NOT_CONFIGURED when this server has no AI key. Nothing is saved: put the text in reviewReplies.createDraft, then reviewReplies.submit. Needs review:draft (owner, admin, manager). " + AI_BLOCK_DOC,
+    "Draft a reply to one review with AI. Reads the review itself (text, star rating, reviewer first name only, location, the client's brand voice and a few of its reply templates as style examples) and writes in the review's language unless the client's brand voice sets one (language is a hint you may pass). A 1-2 star review gets an apology and an offer to take it offline, with no admission of fault. For a 4-5 star review on a general workspace the reply thanks a staff member the reviewer names (first name only), mentions the service or item the reviewer mentions, and names the business's main service or city once where it reads naturally; 1-3 star replies never do, and neither does any reply that is restricted: a workspace with the HIPAA or legal-ethics pack, a workspace flagged as a HIPAA covered entity, a workspace whose profile is not general, or a location whose own Google categories (primary or additional, from the location or its newest profile snapshot) include a healthcare one or are unknown (when unsure, restricted). Another location's healthcare category in the same workspace does not restrict this one. Replies open differently from the location's latest replies. notes: 2 to 5 short lines on why the draft was written this way (never saved or posted). The draft is metered, em dashes are replaced, and it runs through the same guardrails as a typed reply for this location (including the duplicate check against its recent replies). status 'ok' returns the draft text (warningRuleIds lists non-blocking findings, for example wording the writing style bans); status 'blocked' returns blockedRuleIds and NO text. Refused with AI_BUDGET_EXCEEDED over the monthly cap, NOT_CONFIGURED when this server has no AI key. Nothing is saved: put the text in reviewReplies.createDraft, then reviewReplies.submit. Needs review:draft (owner, admin, manager). " + AI_BLOCK_DOC,
   input: z.object({
     reviewId: z.uuid(),
     language: z.string().trim().max(40).optional(),

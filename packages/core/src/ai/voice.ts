@@ -58,7 +58,7 @@ export type PromptOpts = {
   notes?: boolean;
   /**
    * FX14, replies: what the reply may do with the business. "restricted" = a healthcare or legal workspace (HIPAA or legal ethics
-   * pack): no staff name, no city or service, nothing that implies a patient or client relationship. "positive" = a 4-5 star reply
+   * pack, HIPAA covered entity flag) or, FX15, a location whose own category is healthcare: no staff name, no city or service, nothing that implies a patient or client relationship. "positive" = a 4-5 star reply
    * on a general workspace: thank staff by name, name the service the reviewer mentions, and the city or main service once.
    * "general" = a 1-3 star reply on a general workspace: no staff name, no city, no service. Absent = none of these rules (other callers).
    */

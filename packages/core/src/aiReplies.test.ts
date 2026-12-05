@@ -35,7 +35,7 @@ beforeAll(async () => {
   await ensureQueues(url, [REPLY_PUBLISH_QUEUE]); // a fresh test database has no pg-boss schema
   org = await kit.makeOrg();
   other = await kit.makeOrg();
-  loc = await org.mkLoc(org.a);
+  loc = await org.mkLoc(org.a, { primaryCategory: "categories/gcid:plumber" });
 });
 afterAll(async () => {
   setAiTestOverrides({});
@@ -611,6 +611,105 @@ describe("FX14: reviews replies that name staff, the service and the city, with 
     await bulk([(await mkReview({ workspaceId: org.b, locationId: dentist.row.id, rating: 5, comment: "Great." })).id]);
     expect(calls[1]!.system).toContain("healthcare or legal field");
     await db.update(locations).set({ status: "inactive" }).where(eq(locations.id, dentist.row.id));
+  });
+
+  // FX15: healthcare is per location. One workspace with a clinic and an auto body shop: only the clinic is restricted.
+  describe("FX15: a healthcare location does not restrict the other locations in its workspace", () => {
+    let clinic: Awaited<ReturnType<Org["mkLoc"]>>;
+    let body: Awaited<ReturnType<Org["mkLoc"]>>;
+    const sysFor = async (locationId: string, comment: string) => {
+      useModel(fake(["We appreciate your kind words."]));
+      const n = calls.length;
+      await draftReply((await mkReview({ workspaceId: org.b, locationId, rating: 5, comment })).id);
+      return calls[n]!;
+    };
+    beforeAll(async () => {
+      await db.delete(workspaceReplySettings).where(eq(workspaceReplySettings.workspaceId, org.b));
+      clinic = await org.mkLoc(org.b, { primaryCategory: "categories/gcid:physiotherapist" });
+      body = await org.mkLoc(org.b, { primaryCategory: "categories/gcid:auto_body_shop" });
+      await db.insert(profileSnapshots).values({
+        orgId: org.orgId, locationId: body.row.id, source: "nightly", hash: "fx15-body",
+        data: { fields: { serviceItems: [free("Collision repair")], storefrontAddress: { regionCode: "US", locality: "Houston" } }, attributes: {} },
+      });
+    });
+    afterAll(async () => {
+      await db.update(locations).set({ status: "inactive" }).where(inArray(locations.id, [clinic.row.id, body.row.id]));
+      await db.delete(workspaceReplySettings).where(eq(workspaceReplySettings.workspaceId, org.b));
+    });
+
+    it("the body shop gets the staff rule and the business facts; the clinic stays restricted", async () => {
+      const b = await sysFor(body.row.id, "Rudy fixed the dent in my door.");
+      expect(b.system).toContain("thank that person by that first name");
+      expect(b.system).not.toContain("healthcare or legal field");
+      expect(b.user).toContain("City: Houston");
+      expect(b.user).toContain("Collision repair");
+      const c = await sysFor(clinic.row.id, "Rudy was great.");
+      expect(c.system).toContain("healthcare or legal field");
+      expect(c.system).not.toContain("thank that person by that first name");
+      expect(c.user).not.toContain("City:");
+    });
+
+    it("a 1-3 star clinic reply still gets the privacy line; the body shop one does not", async () => {
+      useModel(fake(["We are sorry to hear this."]));
+      const n = calls.length;
+      await draftReply((await mkReview({ workspaceId: org.b, locationId: clinic.row.id, rating: 2, comment: "Slow." })).id);
+      await draftReply((await mkReview({ workspaceId: org.b, locationId: body.row.id, rating: 2, comment: "Slow." })).id);
+      expect(calls[n]!.system).toContain(PRIVACY_LINE);
+      expect(calls[n + 1]!.system).not.toContain(PRIVACY_LINE);
+    });
+
+    describe("an unknown or hidden category: when unsure, restricted", () => {
+      const snap = (locationId: string, hash: string, categories: object) =>
+        db.insert(profileSnapshots).values({ orgId: org.orgId, locationId, source: "nightly", hash, data: { fields: { categories }, attributes: {} } });
+      const cat = (n: string) => ({ name: `categories/gcid:${n}` });
+      it("no category anywhere (null, no snapshot) is restricted", async () => {
+        const l = await org.mkLoc(org.b);
+        const x = await sysFor(l.row.id, "Rudy was great.");
+        expect(x.system).toContain("healthcare or legal field");
+      });
+      it("a null primary with a snapshot primary of dentist is restricted", async () => {
+        const l = await org.mkLoc(org.b);
+        await snap(l.row.id, "fx15-null-dentist", { primaryCategory: cat("dentist"), additionalCategories: [] });
+        expect((await sysFor(l.row.id, "Rudy was great.")).system).toContain("healthcare or legal field");
+      });
+      it("a non-health primary with an additional healthcare category is restricted", async () => {
+        const l = await org.mkLoc(org.b, { primaryCategory: "categories/gcid:auto_body_shop" });
+        await snap(l.row.id, "fx15-add-health", { primaryCategory: cat("auto_body_shop"), additionalCategories: [cat("physiotherapist")] });
+        expect((await sysFor(l.row.id, "Rudy was great.")).system).toContain("healthcare or legal field");
+      });
+      it("a known non-health category is not restricted", async () => {
+        const l = await org.mkLoc(org.b, { primaryCategory: "categories/gcid:auto_body_shop" });
+        const x = await sysFor(l.row.id, "Rudy was great.");
+        expect(x.system).not.toContain("healthcare or legal field");
+        expect(x.system).toContain("thank that person by that first name");
+      });
+    });
+
+    it("the workspace's HIPAA covered entity flag restricts both", async () => {
+      await db.update(workspaces).set({ hipaaCoveredEntity: true }).where(eq(workspaces.id, org.b));
+      try {
+        for (const l of [clinic, body]) {
+          const x = await sysFor(l.row.id, "Rudy was great.");
+          expect(x.system).toContain("healthcare or legal field");
+          expect(x.system).not.toContain("thank that person by that first name");
+        }
+      } finally {
+        await db.update(workspaces).set({ hipaaCoveredEntity: false }).where(eq(workspaces.id, org.b));
+      }
+    });
+
+    it.each([["hipaa", "healthcare"], ["legal_ethics", "legal"]] as const)("the %s pack restricts both", async (pack, profile) => {
+      await db.insert(workspaceReplySettings).values({ orgId: org.orgId, workspaceId: org.b, profile: "general", packs: [pack] })
+        .onConflictDoUpdate({ target: workspaceReplySettings.workspaceId, set: { profile: "general", packs: [pack] } });
+      try {
+        for (const l of [clinic, body]) {
+          const x = await sysFor(l.row.id, "Rudy was great.");
+          expect(x.system, profile).toContain("healthcare or legal field");
+        }
+      } finally {
+        await db.delete(workspaceReplySettings).where(eq(workspaceReplySettings.workspaceId, org.b));
+      }
+    });
   });
 
   it("the workspace's HIPAA covered entity flag alone restricts a general-looking location", async () => {
