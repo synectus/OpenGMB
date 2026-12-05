@@ -39,6 +39,7 @@ describe("SEO2 Google results", () => {
   it("1. quote: whole cents for a live source (stubbed env); a client viewer gets no price", async () => {
     vi.stubEnv("DATAFORSEO_LOGIN", "login");
     vi.stubEnv("DATAFORSEO_PASSWORD", "password");
+    vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", "1000000000"); // the platform cap counts today's spend of every file on the shared test database
     try {
       const org = await kit.makeOrg();
       const g = await kit.run<Got>(org.manager, "seo.serp.get", { workspaceId: org.a, quote: { keyword: "plumber", countryIso: "US" } });
@@ -124,6 +125,7 @@ describe("SEO2 Google results", () => {
   it("3d. FX4: the price shown, the reservation and the run's provider estimate are the same two pages ($0.002 x 2)", async () => {
     vi.stubEnv("DATAFORSEO_LOGIN", "login");
     vi.stubEnv("DATAFORSEO_PASSWORD", "password");
+    vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", "1000000000"); // the platform cap counts today's spend of every file on the shared test database
     try {
       const org = await kit.makeOrg();
       const q = (await kit.run<Got>(org.manager, "seo.serp.get", { workspaceId: org.a, quote: { keyword: "plumber", countryIso: "US" } })).quote!;

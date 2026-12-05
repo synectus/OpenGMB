@@ -485,24 +485,33 @@ function columnsOf(t: PgTable): Record<string, PgColumn> {
 }
 
 async function snapshot(scope: Scope): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
-  for (const t of SCHEMA_TABLES) {
+  // One query per table, all in flight together (the pool queues them): the same rows and hashes as
+  // one table after another, in a tenth of the time. This ran before and after every write action.
+  const tables = SCHEMA_TABLES.flatMap((t) => {
     const cols = columnsOf(t);
     let where;
     if (scope.kind === "org") {
-      if (!cols.org_id) continue;
+      if (!cols.org_id) return [];
       where = eq(cols.org_id, scope.orgId);
     } else if (cols.workspace_id) {
       where = eq(cols.workspace_id, scope.workspaceId);
     } else if (cols.location_id) {
       where = inArray(cols.location_id, scope.locationIds);
-    } else continue;
-    const rows = await db.select().from(t).where(where);
-    out[getTableName(t)] = createHash("sha256")
-      .update(JSON.stringify(rows.map((r) => JSON.stringify(r)).sort()))
-      .digest("hex");
-  }
-  return out;
+    } else return [];
+    return [{ t, where }];
+  });
+  const hashes = await Promise.all(
+    tables.map(async ({ t, where }) => {
+      const rows = await db.select().from(t).where(where);
+      return [
+        getTableName(t),
+        createHash("sha256")
+          .update(JSON.stringify(rows.map((r) => JSON.stringify(r)).sort()))
+          .digest("hex"),
+      ] as const;
+    }),
+  );
+  return Object.fromEntries(hashes);
 }
 
 function changedTables(before: Record<string, string>, after: Record<string, string>): string[] {

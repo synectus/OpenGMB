@@ -21,6 +21,7 @@ import { MockGoogleClient } from "./google/mock-client";
 import { ThrottledGoogleClient } from "./google/throttled-client";
 import { POST_EDIT_QUEUE } from "./posts/edit";
 import { POST_SEND_QUEUE, processPostSend } from "./posts/jobs";
+import { REPLY_PUBLISH_QUEUE } from "./reviews/reply-jobs";
 import type { GuardrailResult } from "./guardrails";
 import { ROLE_PERMISSIONS, roleHasPermission } from "./permissions";
 import { codeOf, makeKit, uniq, type Loc } from "./testkit";
@@ -178,6 +179,8 @@ beforeAll(async () => {
   await boss.start();
   await boss.createQueue(POST_SEND_QUEUE);
   await boss.createQueue(POST_EDIT_QUEUE);
+  // reviewReplies.approve queues a publish job; the queue used to exist only because another file had created it first.
+  await boss.createQueue(REPLY_PUBLISH_QUEUE);
 });
 afterAll(async () => {
   await kit.deactivateAll();

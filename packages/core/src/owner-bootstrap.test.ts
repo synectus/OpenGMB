@@ -39,6 +39,9 @@ async function migratedClient(name: string) {
   return createDb(urlFor(name));
 }
 
+// Each test creates, migrates and drops a database: under a full parallel run that outlasts the 5 s default (it did on 2026-12-05).
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 const PASSWORD = "correct-horse-battery";
 const env = { OWNER_EMAIL: "Owner@Example.test", OWNER_PASSWORD: PASSWORD, OWNER_ORG_NAME: "Main Street Agency" };
 
