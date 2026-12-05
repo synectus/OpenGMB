@@ -4,6 +4,7 @@ import { writeAudit } from "../audit";
 import { enqueueJob } from "../jobs";
 import { parseGoogleNotification, parsePushEnvelope } from "./notification";
 import { PubsubAuthError, verifyPubsubToken, type PubsubVerifyConfig } from "./verify";
+import { sanitizeMessage } from "../monitoring/sanitize";
 
 export const GOOGLE_NOTIFICATION_QUEUE = "google-notification.process";
 export const PUBSUB_MAX_BODY_BYTES = 64 * 1024;
@@ -38,7 +39,7 @@ export async function acceptPubsubPush(
     await verifyPubsubToken(p.authorization, p.config);
   } catch (e) {
     if (!(e instanceof PubsubAuthError)) throw e;
-    console.warn(`${tag} pubsub auth failed: ${e.message}`);
+    console.warn(`${tag} pubsub auth failed: ${sanitizeMessage(e.message)}`);
     return { status: 401, body: { error: "unauthorized" } };
   }
 

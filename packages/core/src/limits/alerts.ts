@@ -6,6 +6,7 @@ import { platformSpentMicroUsd } from "../ai/usage";
 import { rankSource } from "../geogrid/drivers/source";
 import { bumpCounter, utcDayKey, utcHourKey } from "./counters";
 import { platformLimit, microOf } from "./platform-limits";
+import { sanitizeMessage } from "../monitoring/sanitize";
 
 type Alert = (subject: string, text: string) => Promise<unknown>;
 
@@ -140,19 +141,22 @@ export async function recordLimitEvent(
     const t = EVENT_TEXT[kind];
     await (deps.alert ?? sendAlert)(t.subject, `More than ${limit} ${t.what} in the hour starting ${hour}:00 UTC (${count} so far).`);
   } catch (e) {
-    console.error("[limits] could not record event", e instanceof Error ? e.message : e);
+    console.error("[limits] could not record event", e instanceof Error ? sanitizeMessage(e.message) : e);
   }
 }
 
-let eventDb: Db | null = null;
+// On globalThis for the same reason as integrations.ts: instrumentation and the app code can be separate module instances in Next.js.
+const g = globalThis as { __syngmbLimitEvents?: { db: Db | null } };
+const limitEvents = () => (g.__syngmbLimitEvents ??= { db: null });
 let alerting = false;
 /** Boot: register the connection the event hook writes through (each service calls this once). */
 export function configureLimitEvents(db: Db): void {
-  eventDb = db;
+  limitEvents().db = db;
 }
 
 /** Fire-and-forget hook for places without a database handle (the Google throttler, the Resend sender). */
 export function reportLimitEvent(kind: LimitEventKind): void {
+  const eventDb = limitEvents().db;
   if (!eventDb || alerting) return;
   alerting = kind === "email_failed";
   void recordLimitEvent(eventDb, kind).finally(() => {

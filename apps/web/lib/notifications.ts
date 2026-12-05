@@ -1,5 +1,5 @@
 import "server-only";
-import { executeAction } from "@opengmb/core";
+import { NoMembershipError, executeAction, sanitizeMessage } from "@opengmb/core";
 import { getDb, sessionActor } from "./auth";
 
 export type BellItem = {
@@ -19,8 +19,9 @@ export async function bellDataFor(userId: string): Promise<BellData | null> {
     const actor = await sessionActor(userId);
     return (await executeAction(db, actor, "notifications.list", { limit: 10 })) as BellData;
   } catch (e) {
-    // No membership yet, or several organizations without a chooser: render without a bell.
-    console.warn("[web] notification bell unavailable", e instanceof Error ? e.message : e);
+    if (e instanceof NoMembershipError) return null; // no account: the layout shows a page for it, nothing to log
+    // Several organizations without a chooser: render without a bell.
+    console.warn("[web] notification bell unavailable", e instanceof Error ? sanitizeMessage(e.message) : e);
     return null;
   }
 }

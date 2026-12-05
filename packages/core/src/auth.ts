@@ -40,6 +40,7 @@ import {
 import { oauthAddresses } from "./oauth/addresses";
 import { OAUTH_DISABLED_PATHS, oauthBeforeHook, oauthPlugins } from "./oauth/provider";
 import { registerRateRule } from "./oauth/trusted-registration";
+import { sanitizeMessage } from "./monitoring/sanitize";
 
 // ---------------------------------------------------------------------------
 // Session timeout policy (single source of truth).
@@ -156,7 +157,7 @@ export function createAuth(db: Db, opts: AuthOptions = {}) {
       try {
         return await trustedCustomOrigins(db, opts.baseURL ?? process.env.BETTER_AUTH_URL);
       } catch (e) {
-        console.error("[auth] could not read custom hosts", e instanceof Error ? e.message : e);
+        console.error("[auth] could not read custom hosts", e instanceof Error ? sanitizeMessage(e.message) : e);
         return [];
       }
     },

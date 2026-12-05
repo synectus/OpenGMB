@@ -9,6 +9,7 @@ import { emailFromForUser, originForUser } from "./custom-domains";
 import { emailConfigured, getEmailSender, oneLine, renderBrandedEmail } from "./email";
 import { isClientRole } from "./client-role";
 import { WindowLimiter } from "./limits/window";
+import { sanitizeMessage } from "./monitoring/sanitize";
 
 /** A sign-in link is good for 10 minutes and for one use. */
 export const MAGIC_LINK_EXPIRES_SECONDS = 10 * 60;
@@ -86,7 +87,7 @@ async function sendLink(db: Db, email: string, rawUrl: string, baseURL: string |
       idempotencyKey: `magic-link-${createHash("sha256").update(url).digest("hex").slice(0, 32)}`,
     });
   } catch (e) {
-    console.error(`[magic-link] send failed: ${(e as Error).message}`);
+    console.error(`[magic-link] send failed: ${sanitizeMessage((e as Error).message)}`);
   }
 }
 

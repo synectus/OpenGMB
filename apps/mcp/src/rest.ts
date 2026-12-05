@@ -11,6 +11,7 @@ import {
   type AnyAction,
 } from "@opengmb/core";
 import type { Db } from "@opengmb/db";
+import { requestInfo } from "./request-info";
 
 /**
  * REST v1: the same actions, tokens, scopes and rate limits as the MCP endpoint, over plain JSON.
@@ -175,7 +176,7 @@ export async function handleRest(opts: {
       return restError(res, STATUS[e.code] ?? 500, e.code, e.message, {}, issues);
     }
     console.error("[rest] request failed", e);
-    void recordError(db, "mcp", toErrorInfo(e));
+    void recordError(db, "mcp", { ...toErrorInfo(e), ...requestInfo(req) });
     if (!res.headersSent) restError(res, 500, "INTERNAL", "Internal error");
     else res.end();
   }

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { alertEmail } from "../config/monitoring";
 import { PLATFORM_EMAIL_BRAND, emailConfigured, emailFrom, getEmailSender, renderBrandedEmail } from "../email";
+import { sanitizeMessage } from "./sanitize";
 
 export type AlertDelivery = "email" | "log";
 
@@ -37,7 +38,7 @@ export async function sendAlert(subject: string, text: string): Promise<AlertDel
     });
     return "email";
   } catch (e) {
-    console.error(`[alert] email failed (${e instanceof Error ? e.message : "unknown"}); ${line}`);
+    console.error(`[alert] email failed (${e instanceof Error ? sanitizeMessage(e.message) : "unknown"}); ${line}`);
     return "log";
   }
 }

@@ -1,4 +1,4 @@
-import { seedMockGoogleConnection } from "@opengmb/core";
+import { seedMockGoogleConnection, sanitizeMessage } from "@opengmb/core";
 import { createDb } from "@opengmb/db";
 
 const [email] = process.argv.slice(2);
@@ -19,7 +19,7 @@ try {
     `${r.created ? "Created" : "Reused existing"} mock Google connection ${r.connectionId} for org ${r.orgId}`,
   );
 } catch (e) {
-  console.error(e instanceof Error ? e.message : e);
+  console.error(e instanceof Error ? sanitizeMessage(e.message) : e);
   process.exitCode = 1;
 } finally {
   await sql.end();

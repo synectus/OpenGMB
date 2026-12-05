@@ -4,6 +4,7 @@ import {
   resolveRevokeTarget,
   revokeApiTokenAsCli,
   type ActiveTokenMatch,
+  sanitizeMessage,
 } from "@opengmb/core";
 import { createDb } from "@opengmb/db";
 
@@ -51,7 +52,7 @@ try {
     );
   }
 } catch (e) {
-  console.error(e instanceof Error ? e.message : e);
+  console.error(e instanceof Error ? sanitizeMessage(e.message) : e);
   process.exitCode = 1;
 } finally {
   await sql.end();

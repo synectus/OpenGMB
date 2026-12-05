@@ -16,8 +16,18 @@ export async function register() {
     pruneStatusSamples,
     recordStatusSample,
     workerSeverity,
+    sanitizeMessage,
   } = await import("@opengmb/core");
   reportStartupConfig("web");
+
+  // OBS1: error tracking. Without SENTRY_DSN the SDK is never imported. After the build guard above, so nothing
+  // initialises (or fires SENTRY_TEST_EVENT) during `next build`. onRequestError below keeps calling recordError,
+  // which forwards to the SDK: Sentry.captureRequestError is not used because it would double-count and send request data.
+  try {
+    await (await import("./lib/sentry-server")).initWebSentry(process.env);
+  } catch (e) {
+    console.error("[sentry] start failed", e instanceof Error ? sanitizeMessage(e.message) : e);
+  }
 
   // Self-hosted first start: create the organization and owner from OWNER_EMAIL / OWNER_PASSWORD (the
   // migrations ran before web started). Does nothing once an organization exists.
@@ -26,7 +36,7 @@ export async function register() {
       const { getDb } = await import("./lib/auth");
       await bootstrapOwner(getDb());
     } catch (e) {
-      console.error("[bootstrap] failed", e instanceof Error ? e.message : e);
+      console.error("[bootstrap] failed", e instanceof Error ? sanitizeMessage(e.message) : e);
     }
   }
 
@@ -37,7 +47,7 @@ export async function register() {
       const { getDb } = await import("./lib/auth");
       await startIntegrations("web", getDb());
     } catch (e) {
-      console.error("[integrations] start failed", e instanceof Error ? e.message : e);
+      console.error("[integrations] start failed", e instanceof Error ? sanitizeMessage(e.message) : e);
     }
   }
 
@@ -60,7 +70,7 @@ export async function register() {
         await pruneStatusSamples(db);
       }
     } catch (e) {
-      console.error("[monitoring] worker check failed", e instanceof Error ? e.message : e);
+      console.error("[monitoring] worker check failed", e instanceof Error ? sanitizeMessage(e.message) : e);
     }
   }, MONITORING.webCheckMs).unref();
 }
@@ -68,7 +78,8 @@ export async function register() {
 // Next calls this for every unhandled error while rendering or handling a request.
 export async function onRequestError(
   err: unknown,
-  request?: { headers?: Record<string, string | string[] | undefined> },
+  request?: { path?: string; method?: string; headers?: Record<string, string | string[] | undefined> },
+  context?: { routePath?: string },
 ) {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   try {
@@ -76,7 +87,35 @@ export async function onRequestError(
     if (isServerActionProbe(err, request)) return;
     const { recordError, toErrorInfo } = await import("@opengmb/core");
     const { getDb } = await import("./lib/auth");
-    await recordError(getDb(), "web", toErrorInfo(err));
+    // `route` is Next's route definition (/reviews/[id]); FX12 adds the concrete URL with its query string and the method.
+    const { routePattern } = await import("./lib/error-route");
+    const header = (n: string) => {
+      const v = request?.headers?.[n];
+      return Array.isArray(v) ? v[0] : v;
+    };
+    const host = header("x-forwarded-host") ?? header("host");
+    const proto = header("x-forwarded-proto") ?? "https";
+    const url = request?.path ? (host ? `${proto}://${host}${request.path}` : request.path) : undefined;
+    // Who was signed in: a render error never passed through executeAction, so read the session from the request's own cookies.
+    // Not awaited: the session and the lookups hit the database, which may be what failed, and Next must not wait for a report.
+    const info = toErrorInfo(err);
+    const base = { ...info, route: routePattern(context?.routePath), ...(url ? { url } : {}), ...(request?.method ? { method: request.method } : {}) };
+    const headers = request?.headers;
+    void (async () => {
+      let who: { userId?: string; userEmail?: string } = {};
+      if (!info.userId && headers) {
+        try {
+          const { getAuth } = await import("./lib/auth");
+          const h = new Headers();
+          for (const [k, v] of Object.entries(headers)) if (v !== undefined) h.set(k, Array.isArray(v) ? v.join(", ") : v);
+          const session = await Promise.race([getAuth().api.getSession({ headers: h }), new Promise<null>((r) => setTimeout(() => r(null), 2000).unref?.())]);
+          if (session?.user) who = { userId: session.user.id, userEmail: session.user.email };
+        } catch {
+          // no session, or the lookup failed: the report simply has no user
+        }
+      }
+      await recordError(getDb(), "web", { ...base, ...who });
+    })().catch(() => {});
   } catch {
     // Reporting an error must never raise another one.
   }

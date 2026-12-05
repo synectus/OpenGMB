@@ -17,6 +17,8 @@ import { enqueueArrivalDrafts } from "./draft-on-arrival";
 import { alertNegativeReviews } from "./negative-alert";
 import { upsertReviewsWithChanges } from "./upsert";
 import { orgIsActive } from "../account-state";
+import { locationsInNotFoundBackoff, notFoundBackoffElapsed } from "./not-found";
+import { sanitizeMessage } from "../monitoring/sanitize";
 
 export const REVIEW_SYNC_QUEUE = "reviews.sync";
 export const REVIEW_SCHEDULE_QUEUE = "reviews.schedule";
@@ -103,7 +105,7 @@ export async function requestReviewSync(
 export async function enqueueScheduledReviewSyncs(
   db: Db,
   opts: { orgIds?: string[] } = {},
-): Promise<{ locations: number; queued: number; skippedPending: number }> {
+): Promise<{ locations: number; queued: number; skippedPending: number; skippedNotFound: number }> {
   const rows = await db
     .select({ id: locations.id, orgId: locations.orgId })
     .from(locations)
@@ -119,8 +121,16 @@ export async function enqueueScheduledReviewSyncs(
     );
   let queued = 0;
   let skippedPending = 0;
+  let skippedNotFound = 0;
   const stagger = orgStagger();
+  const backoff = await locationsInNotFoundBackoff(db); // FX11
+  const now = new Date();
   for (const r of rows) {
+    const lastNotFound = backoff.get(r.id);
+    if (lastNotFound && !notFoundBackoffElapsed(lastNotFound, now)) {
+      skippedNotFound++;
+      continue;
+    }
     const startAfterSeconds = stagger(r.orgId);
     const didQueue = await db.transaction(async (tx) => {
       const [pending] = await tx
@@ -150,7 +160,7 @@ export async function enqueueScheduledReviewSyncs(
     if (didQueue) queued++;
     else skippedPending++;
   }
-  return { locations: rows.length, queued, skippedPending };
+  return { locations: rows.length, queued, skippedPending, skippedNotFound };
 }
 
 export type ReviewSyncCounts = {
@@ -230,7 +240,7 @@ async function syncPostsQuietly(db: Db, syncId: string, injected: Lister | undef
       client = createGoogleClient({ db, connection: conn });
     }
   } catch (e) {
-    console.warn(`[reviews.sync] google mirror sync for sync ${syncId} failed: ${e instanceof Error ? e.message : "error"}`);
+    console.warn(`[reviews.sync] google mirror sync for sync ${syncId} failed: ${e instanceof Error ? sanitizeMessage(e.message) : "error"}`);
     return;
   }
   for (const step of ["posts", "media"] as const) {
@@ -250,7 +260,7 @@ async function syncPostsQuietly(db: Db, syncId: string, injected: Lister | undef
           // queue missing: fall through to the plain warning
         }
       }
-      console.warn(`[reviews.sync] google ${step} sync for sync ${syncId} failed: ${e instanceof Error ? e.message : "error"}`);
+      console.warn(`[reviews.sync] google ${step} sync for sync ${syncId} failed: ${e instanceof Error ? sanitizeMessage(e.message) : "error"}`);
     }
   }
 }
@@ -340,7 +350,7 @@ async function processReviewSyncReviews(
     fetched = await fetchAllReviews(client, loc.googleAccountName, loc.googleLocationId);
   } catch (e) {
     // OPS3: permanent failures settle now. No throw, so no retries and no admin error; the customer sees the reason.
-    // 404 does not pause the location: the schedule keeps probing it and it recovers when Google answers again.
+    // 404 does not pause the location for good: while Google keeps answering not found, the schedule probes it about once a day (FX11), "Sync now" checks at once, and any success ends that.
     if (isGoogleAccessLost(e)) {
       await failReviewSync(db, syncId, "google_access_lost");
       return null;

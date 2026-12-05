@@ -67,6 +67,8 @@ export function createMcpServer(opts: {
   registry?: readonly AnyAction[];
   /** True for an OAuth connection (changed under Connected apps); false for an sgmb_ token (fixed at creation). */
   oauth?: boolean;
+  /** FX12: the HTTP request this server answers, for error reports. */
+  request?: { url?: string; method?: string };
 }): McpServer {
   const registry = opts.registry ?? opts.actions;
   const sets = opts.actor.toolsets;
@@ -112,7 +114,7 @@ export function createMcpServer(opts: {
             return { isError: true, content: [asText({ code: e.code, message: e.message })] };
           }
           console.error(`[mcp] ${action.name} failed`, e);
-          void recordError(opts.db, "mcp", toErrorInfo(e));
+          void recordError(opts.db, "mcp", { ...toErrorInfo(e), ...opts.request });
           return {
             isError: true,
             content: [asText({ code: "INTERNAL", message: "Internal error" })],

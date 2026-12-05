@@ -1,4 +1,4 @@
-import { backfillAuditCheckpoint } from "@opengmb/core";
+import { backfillAuditCheckpoint, sanitizeMessage } from "@opengmb/core";
 import { createDb, organizations } from "@opengmb/db";
 
 const url = process.env.DATABASE_URL;
@@ -30,7 +30,7 @@ try {
   if (orgs.length === 0) throw new Error("No organizations found; nothing was inspected");
   if (failed > 0) process.exitCode = 1;
 } catch (e) {
-  console.error(e instanceof Error ? e.message : e);
+  console.error(e instanceof Error ? sanitizeMessage(e.message) : e);
   process.exitCode = 1;
 } finally {
   await sql.end();

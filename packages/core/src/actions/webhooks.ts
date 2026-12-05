@@ -60,6 +60,8 @@ export const webhooksSubscribe = defineAction({
   // Direct (decision D1): a REST Hook subscribe cannot apply a proposal. The permission, the write
   // scope, the audit row and the visible-and-deletable list in Settings are the gate.
   approval: "own_flow",
+  // The target URL can itself be a capability (a Discord or Zapier hook): an error report keeps its host only.
+  secretUrlFields: ["url"],
   async preview(_ctx, input) {
     const url = await checkWebhookUrl(input.url);
     return {

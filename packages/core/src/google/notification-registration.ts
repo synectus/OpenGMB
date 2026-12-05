@@ -12,6 +12,7 @@ import { createGoogleClient } from "./factory";
 import type { GoogleClient, GoogleNotificationSetting } from "./client";
 import { GoogleApiError, GoogleWritesDisabledError } from "./errors";
 import { orgIsActive } from "../account-state";
+import { sanitizeMessage } from "../monitoring/sanitize";
 
 export const NOTIFICATION_REGISTER_QUEUE = "google-notifications.register";
 /** Once a day, UTC. */
@@ -190,7 +191,7 @@ export async function enqueueNotificationRegistration(db: Db, job: RegisterJob):
     await db.transaction((tx) => enqueueJob(tx, NOTIFICATION_REGISTER_QUEUE, job));
     return true;
   } catch (e) {
-    console.error("[notifications] could not queue registration", e instanceof Error ? e.message : e);
+    console.error("[notifications] could not queue registration", e instanceof Error ? sanitizeMessage(e.message) : e);
     return false;
   }
 }

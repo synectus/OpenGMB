@@ -1,4 +1,4 @@
-import { createApiToken } from "@opengmb/core";
+import { createApiToken, sanitizeMessage } from "@opengmb/core";
 import { createDb } from "@opengmb/db";
 
 const args = process.argv.slice(2);
@@ -32,7 +32,7 @@ try {
     `claude mcp add --transport http opengmb http://localhost:${port}/mcp --header "Authorization: Bearer ${token}"`,
   );
 } catch (e) {
-  console.error(e instanceof Error ? e.message : e);
+  console.error(e instanceof Error ? sanitizeMessage(e.message) : e);
   process.exitCode = 1;
 } finally {
   await sql.end();

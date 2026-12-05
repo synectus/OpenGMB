@@ -12,6 +12,8 @@ import {
   integrationEnv,
 } from "@opengmb/core";
 import { ClientMessages } from "../../components/client-messages";
+import { ViewerCan } from "../../components/viewer-can";
+import { FIX_PERMISSIONS } from "../../lib/failure-labels";
 import { FeedbackButton } from "../../components/feedback";
 import { AppShell } from "../../components/app-shell";
 import { NotificationBell } from "../../components/notification-bell";
@@ -28,21 +30,23 @@ import { THEME_COOKIE, parseTheme } from "../../lib/preferences";
 import { TimeFormatProvider } from "../../components/time-format-provider";
 import { timeFormatData } from "../../lib/time-format-server";
 import { approvalSurfaces } from "../../lib/approval-surfaces";
-import { scopeFilter, shellScopeOptions } from "../../lib/scope";
+import { reviewsNeedingYou } from "../../lib/reviews-needing-you";
+import { attentionScope, scopeFilter, shellScopeOptions } from "../../lib/scope";
 import { currentScope, scopeData } from "../../lib/scope-server";
 import { brandCss, shellBrand } from "../../lib/theme/brand";
 import { attention_counts } from "../_generated/actions";
 import { NonceStyle } from "../../components/nonce-style";
 import { ReadOnlyBanner } from "../../components/billing";
 import { ViewAsBanner } from "../../components/view-as-banner";
+import { ErrorUserTag } from "../../components/error-route-tag";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const { userId, email } = await requireUser();
   const [bell, branding, ctx, jar, scope, data] = await Promise.all([
     bellDataFor(userId),
     brandingFor(userId),
-    // No membership yet (an invitee before /invite) or several orgs: render the shell without
-    // org details. Any other error, such as a DB outage, is rethrown.
+    // A refused organization (suspended) or several orgs: render the shell without org details. Having no membership at all
+    // never gets here: actorContextFor redirects (/no-account, or /invite for an invitee). Any other error, such as a DB outage, is rethrown.
     actorContextFor(userId).catch((e: unknown) => {
       if (
         (e instanceof AccessError && e.code === "FORBIDDEN") ||
@@ -57,15 +61,15 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   ]);
   const role = ctx?.role ?? null;
   const can = (p: Permission) => roleHasPermission(role, p);
-  // Count queries only (attention.counts). The badges count the scope's client (all clients when no
-  // scope is set); a layout gets no searchParams, so this is the cookie scope.
+  // Count queries only (attention.counts). All three badges count the scope (a group or location narrows them, as on the pages they open). All clients when no
+  // scope is set; a layout gets no searchParams, so this is the cookie scope.
   const badges: Record<string, number> = {};
   if (ctx) {
-    const counts = await attention_counts(scope.workspaceId ? { workspaceId: scope.workspaceId } : {});
+    const counts = await attention_counts(attentionScope(scope));
     if (counts.ok) {
-      const c = counts.data as { approvals: { reply: number; post: number; changeset: number; postedit: number; total: number }; reviews: { total: number }; changes: number };
+      const c = counts.data as { approvals: { reply: number; post: number; changeset: number; postedit: number; total: number }; reviews: { total: number }; failed: { reply: number }; changes: number };
       if (roleHasPermission(role, "review:approve")) badges["/approvals"] = approvalSurfaces(c.approvals).nav;
-      badges["/reviews"] = c.reviews.total;
+      badges["/reviews"] = reviewsNeedingYou(c); // what /reviews?replied=no lists
       badges["/locations"] = c.changes;
     } else console.warn("[web] shell: attention counts unavailable", counts.error.code);
   }
@@ -94,6 +98,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     <div data-density={density}>
       {/* Agency colours: validated #rrggbb only (lib/theme/brand.ts). */}
       {css && <NonceStyle css={css} />}
+      <ErrorUserTag userId={userId} email={email} orgId={ctx?.organization.id} orgName={ctx?.organization.name} />
       <AppShell
         email={email}
         orgLine={ctx ? `${ctx.organization.name} · ${roleLabel(ctx.role)}` : null}
@@ -112,7 +117,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       >
         {viewing && <ViewAsBanner orgName={viewing.orgName} expiresAt={viewing.expiresAt} />}
         {ctx && <ReadOnlyBanner role={role} />}
-        <TimeFormatProvider data={timeData}>{children}</TimeFormatProvider>
+        <ViewerCan granted={FIX_PERMISSIONS.filter((p) => can(p))}>
+          <TimeFormatProvider data={timeData}>{children}</TimeFormatProvider>
+        </ViewerCan>
       </AppShell>
     </div>
     </ClientMessages>

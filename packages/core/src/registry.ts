@@ -67,6 +67,10 @@ export type Action<I extends z.ZodObject = z.ZodObject, O extends z.ZodObject = 
   outsideTransaction?: boolean;
   /** Write actions only. Defaults to two_phase. */
   approval?: ApprovalMode;
+  /** FX12: the input IS a secret (an integration key, an API password). It is never attached to an error report, whatever its field names. */
+  secretInput?: true;
+  /** FX12: input fields holding a capability URL (a webhook target): an error report keeps the scheme and host and drops the rest. */
+  secretUrlFields?: readonly string[];
   /**
    * Write actions only: describe what the call would do. Pure read, never writes (PreviewContext has
    * no write path). Without it MCP clients get a generic preview that echoes the input.

@@ -14,6 +14,7 @@ import { pushToUsers } from "./push";
 import { emailFromFor, originForRole } from "./custom-domains";
 import { getEmailSender, oneLine, renderBrandedEmail } from "./email";
 import type { ActionAuditEntry } from "./registry";
+import { sanitizeMessage } from "./monitoring/sanitize";
 
 export const APPROVAL_REQUESTED_KIND = "approval.requested";
 
@@ -148,7 +149,7 @@ export async function notifyApprovalRequested(
         idempotencyKey: `approval-${n.id}`,
       });
     } catch (e) {
-      console.error("[core] approval email failed", e instanceof Error ? e.message : e);
+      console.error("[core] approval email failed", e instanceof Error ? sanitizeMessage(e.message) : e);
     }
   }
   return created.length;

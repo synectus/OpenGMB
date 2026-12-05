@@ -70,13 +70,21 @@ export async function collectFailedJobs(db: Db, now: Date = new Date()): Promise
     where state = 'failed' and completed_on > ${cursorText}::timestamptz
     order by completed_on asc limit 200`)) as unknown as {
     name: string;
-    output: { message?: string } | null;
+    output: { message?: string; stack?: string; name?: string } | null;
     data: unknown;
     completed_at: string;
   }[];
   for (const r of rows) {
     const message = typeof r.output?.message === "string" ? r.output.message : "job failed";
-    await recordError(db, "worker", { name: `job:${r.name}`, message: sanitizeMessage(message) }, now, jobContext(r.data));
+    const stack = typeof r.output?.stack === "string" ? r.output.stack : undefined;
+    // FX12: the real message, the job's stack when pg-boss kept one, and the job's name and data (credentials are removed on the way out).
+    await recordError(
+      db,
+      "worker",
+      { name: `job:${r.name}`, message: sanitizeMessage(message), ...(stack ? { stack } : {}), jobName: r.name, jobData: r.data },
+      now,
+      jobContext(r.data),
+    );
   }
   if (rows.length > 0) {
     await db

@@ -5,7 +5,8 @@ import type { Actor } from "./actor";
 import { AccessError, ReadOnlyViewError, authorizeAction } from "./actor";
 import { isExternalEffect, personMustApproveMessage } from "./external-effects";
 import { writeAudit } from "./audit";
-import { CoreError } from "./errors";
+import { CoreError, annotateError } from "./errors";
+import { hostOnlyUrl } from "./monitoring/credential-scrub";
 import { approvalOf, type AnyAction } from "./registry";
 import { createProposal, runPreview } from "./proposals";
 import { actions } from "./actions";
@@ -22,6 +23,18 @@ export class InvalidInputError extends CoreError {
   }
 }
 
+/** The input an error report may carry: none for a secret input, and capability URLs cut to their host. */
+export function inputForReport(name: string, rawInput: unknown, registry: readonly AnyAction[] = actions): unknown {
+  const action = registry.find((a) => a.name === name);
+  if (action?.secretInput === true) return undefined;
+  if (action?.secretUrlFields && rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+    const copy: Record<string, unknown> = { ...(rawInput as Record<string, unknown>) };
+    for (const f of action.secretUrlFields) if (typeof copy[f] === "string") copy[f] = hostOnlyUrl(copy[f] as string);
+    return copy;
+  }
+  return rawInput;
+}
+
 /**
  * Run one action as `actor`. Order: lookup, permission and token scope, input parse, handler inside
  * a transaction, audit assertion (write actions), output parse. Anything thrown rolls back.
@@ -35,6 +48,21 @@ export async function executeAction(
   name: string,
   rawInput: unknown,
   registry: readonly AnyAction[] = actions,
+): Promise<unknown> {
+  try {
+    return await executeActionInner(db, actor, name, rawInput, registry);
+  } catch (e) {
+    annotateError(e, { action: name, userId: actor.userId, orgId: actor.orgId, surface: actor.surface, input: inputForReport(name, rawInput, registry) });
+    throw e;
+  }
+}
+
+async function executeActionInner(
+  db: Db,
+  actor: Actor,
+  name: string,
+  rawInput: unknown,
+  registry: readonly AnyAction[],
 ): Promise<unknown> {
   const action = registry.find((a) => a.name === name);
   if (!action) throw new CoreError("NOT_FOUND", `Unknown action ${name}`);
@@ -135,6 +163,21 @@ export async function executeToolCall(
   rawInput: unknown,
   registry: readonly AnyAction[] = actions,
 ): Promise<unknown> {
+  try {
+    return await executeToolCallInner(db, actor, name, rawInput, registry);
+  } catch (e) {
+    annotateError(e, { action: name, userId: actor.userId, orgId: actor.orgId, surface: actor.surface, input: inputForReport(name, rawInput, registry) });
+    throw e;
+  }
+}
+
+async function executeToolCallInner(
+  db: Db,
+  actor: Actor,
+  name: string,
+  rawInput: unknown,
+  registry: readonly AnyAction[],
+): Promise<unknown> {
   const action = registry.find((a) => a.name === name);
   if (!action) throw new CoreError("NOT_FOUND", `Unknown action ${name}`);
   if (action.kind === "read") return executeAction(db, actor, name, rawInput, registry);
@@ -146,7 +189,7 @@ export async function executeToolCall(
     // Q33d: an own_flow action that changes something outside OpenGMB (publish, approve, apply) is
     // run by a signed-in person, whatever the token mode.
     if (isExternalEffect(name)) {
-      throw new AccessError("FORBIDDEN", personMustApproveMessage("approval", name));
+      throw new AccessError("FORBIDDEN", personMustApproveMessage("approval", name), { reason: "person_must_approve" });
     }
     return executeAction(db, actor, name, rest, registry);
   }

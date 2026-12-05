@@ -2,7 +2,7 @@ import { effectiveCapMicroUsd } from "../limits/ai-cap";
 import { aiEnabledForOrg } from "../ai/switch";
 import { aiUsage, type Db } from "@opengmb/db";
 import { AccessError } from "../actor";
-import { aiEnv, aiIsOn, getAiModel } from "../ai/model";
+import { aiEnv, aiEnvFresh, aiIsOn, getAiModel } from "../ai/model";
 import { costMicroUsd, estimateMaxCostMicroUsd } from "../ai/money";
 import { cleanEmDashes } from "../ai/style";
 import { lockAiBudget, platformSpentMicroUsd, workspaceCapMicroUsd, workspaceSpentMicroUsd } from "../ai/usage";
@@ -13,6 +13,7 @@ import { CoreError } from "../errors";
 import type { KeywordRow, PerformanceSummary } from "../performance/queries";
 import { formatHours, percent, type ReviewStats } from "../reviews/stats";
 import { PDF_LABELS, normalizeComment, type ReportLanguage } from "./labels";
+import { sanitizeMessage } from "../monitoring/sanitize";
 
 export const SUMMARY_USAGE_ACTION = "reports.summary";
 export const SUMMARY_USAGE_PURPOSE = "report_summary";
@@ -164,7 +165,7 @@ export async function generateReportSummary(
   const none = (status: SummaryStatus): SummaryResult => ({
     status, text: null, model: modelId, inputTokens: 0, outputTokens: 0, costMicroUsd: 0,
   });
-  const env = aiEnv();
+  const env = await aiEnvFresh();
   const model = getAiModel(env);
   if (!model) return none("ai_off");
   try {
@@ -224,7 +225,7 @@ export async function generateReportSummary(
     if (e instanceof CreditExhaustedError) return none("no_credit");
     if (e instanceof AccessError && e.message.startsWith("AI_BUDGET_EXCEEDED")) return none("over_cap");
     if (e instanceof CoreError) return none("ai_error");
-    console.error("[reports] summary failed", e instanceof Error ? e.message : "unknown");
+    console.error("[reports] summary failed", e instanceof Error ? sanitizeMessage(e.message) : "unknown");
     return none("ai_error");
   }
 }

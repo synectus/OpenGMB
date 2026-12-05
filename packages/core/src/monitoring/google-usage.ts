@@ -3,6 +3,7 @@ import { googleApiCalls, googleRateWindows, type Db, type Tx } from "@opengmb/db
 import { GOOGLE_LIMITS } from "../config/google-limits";
 import { MONITORING } from "../config/monitoring";
 import { PROJECT_BUCKET } from "../google/throttler";
+import { sanitizeMessage } from "./sanitize";
 
 const utcDay = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -17,7 +18,7 @@ export async function recordGoogleCall(db: Db, method: string, now: Date = new D
         set: { calls: sql`${googleApiCalls.calls} + 1` },
       });
   } catch (e) {
-    console.error("[monitoring] could not count a Google call", e instanceof Error ? e.message : e);
+    console.error("[monitoring] could not count a Google call", e instanceof Error ? sanitizeMessage(e.message) : e);
   }
 }
 

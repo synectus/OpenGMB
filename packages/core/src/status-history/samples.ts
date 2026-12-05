@@ -3,6 +3,7 @@ import { statusSamples, type Db } from "@opengmb/db";
 import { STATUS } from "../config/status";
 import { isCommunity } from "../edition";
 import type { PartSeverity, StatusRow } from "./types";
+import { sanitizeMessage } from "../monitoring/sanitize";
 
 /** The worker's state from its heartbeat age: null when no heartbeat was ever recorded. */
 export function workerSeverity(lastHeartbeat: Date | null, now: Date): PartSeverity | null {
@@ -44,7 +45,7 @@ export async function recordStatusSample(
         },
       });
   } catch (e) {
-    console.error("[status] could not record a sample", e instanceof Error ? e.message : e);
+    console.error("[status] could not record a sample", e instanceof Error ? sanitizeMessage(e.message) : e);
   }
 }
 
@@ -87,7 +88,7 @@ export async function flushGoogleOutcomes(db: Db): Promise<void> {
           },
         });
     } catch (e) {
-      console.error("[status] could not record Google answers", e instanceof Error ? e.message : e);
+      console.error("[status] could not record Google answers", e instanceof Error ? sanitizeMessage(e.message) : e);
     }
   }
 }

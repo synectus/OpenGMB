@@ -15,6 +15,7 @@ import { LIST_SOURCES, MAX_SEND_ATTEMPTS, reviewRequestDailyLimit, reviewRequest
 import { identityOf, sendingBlock } from "./identity";
 import { appBaseUrl, buildReviewRequestEmail, clickUrl, inSendWindow, unsubscribeUrl } from "./pure";
 import { isOrgBlocked, orgIsActive } from "../account-state";
+import { sanitizeMessage } from "../monitoring/sanitize";
 
 const DAY = 86_400_000;
 
@@ -179,7 +180,7 @@ export async function sweepReviewRequests(
           idempotencyKey: `review-request:${rec.id}:${reminder ? "reminder" : "initial"}`,
         });
       } catch (e) {
-        console.error(`[review-requests] send failed for recipient ${rec.id}`, e instanceof Error ? e.message : e);
+        console.error(`[review-requests] send failed for recipient ${rec.id}`, e instanceof Error ? sanitizeMessage(e.message) : e);
         if (reminder) {
           const attempts = rec.reminderAttempts + 1;
           await tx

@@ -18,6 +18,7 @@ import {
 } from "@opengmb/core";
 import { createDb, type Db } from "@opengmb/db";
 import { createMcpServer } from "./server";
+import { requestInfo } from "./request-info";
 import { clientIp, createMcpLimiters, rateLimitsFromEnv, type McpRateLimits } from "./rateLimit";
 import { handlePrivateMcpRoute } from "./private-routes";
 import { handleRest, restError } from "./rest";
@@ -130,7 +131,7 @@ export async function startServer(port: number, opts: StartOptions = {}) {
       // handed to executeToolCall, so a write's preview() can still ctx.read an action of a set the connection did not choose.
       const served = oauthCaller ? directoryActions(useActions) : useActions;
       const listed = toolsetActions(served, actor.toolsets);
-      const mcp = createMcpServer({ db: useDb, actor, actions: listed, registry: served, oauth: oauthCaller });
+      const mcp = createMcpServer({ db: useDb, actor, actions: listed, registry: served, oauth: oauthCaller, request: requestInfo(req) });
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
@@ -143,7 +144,7 @@ export async function startServer(port: number, opts: StartOptions = {}) {
       await transport.handleRequest(req, res, body);
     } catch (e) {
       console.error("[mcp] request failed", e);
-      void recordError(useDb, "mcp", toErrorInfo(e));
+      void recordError(useDb, "mcp", { ...toErrorInfo(e), ...requestInfo(req) });
       if (!res.headersSent) json(res, 500, { error: "internal" });
       else res.end();
     }

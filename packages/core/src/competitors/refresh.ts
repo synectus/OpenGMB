@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import { competitorProfiles, competitorProfileTasks, gridConfigs, gridPoints, gridRuns, locations, platformDfsSpend, type Db } from "@opengmb/db";
 import { usdToMicro } from "../ai/money";
 import { CreditExhaustedError, assertCredit, debit } from "../billing";
@@ -32,6 +32,7 @@ import {
   type ProfileTransport,
 } from "./profiles";
 import { orgIsActive } from "../account-state";
+import { sanitizeMessage } from "../monitoring/sanitize";
 
 export const COMPETITOR_REFRESH_QUEUE = "competitors.profiles_refresh";
 export const COMPETITOR_REFRESH_CRON = "30 5 * * *";
@@ -112,6 +113,11 @@ export async function refreshCompetitorProfiles(db: Db, configId: string, deps: 
   const byo = !!mode?.byo && source !== "fixture";
   if (!config || config.kind !== "tracker" || !config.active || !isDue(config.competitorRefresh, config.competitorRefreshedAt, now)) {
     return { outcome: "not_due" };
+  }
+  // FX6: a location removed from OpenGMB stops costing money (paid profile lookups included).
+  if (config.locationId) {
+    const [loc] = await db.select({ status: locations.status }).from(locations).where(eq(locations.id, config.locationId));
+    if (!loc || loc.status !== "active") return { outcome: "not_due" };
   }
   const found = await topFor(db, config, source);
   if (!found) return { outcome: "no_scan_data" }; // nothing scanned yet from this source: try again tomorrow
@@ -275,7 +281,7 @@ export async function enqueueDueCompetitorRefreshes(db: Db, deps: RefreshDeps = 
   const candidates = await db
     .select({ id: gridConfigs.id, orgId: gridConfigs.orgId })
     .from(gridConfigs)
-    .where(and(eq(gridConfigs.kind, "tracker"), eq(gridConfigs.active, true), ne(gridConfigs.competitorRefresh, "manual"), orgIsActive(gridConfigs.orgId)))
+    .where(and(eq(gridConfigs.kind, "tracker"), eq(gridConfigs.active, true), ne(gridConfigs.competitorRefresh, "manual"), orgIsActive(gridConfigs.orgId), sql`not exists (select 1 from ${locations} where ${locations.id} = ${gridConfigs.locationId} and ${locations.status} <> 'active')`))
     .orderBy(gridConfigs.createdAt, gridConfigs.id);
   let submitted = 0;
   let skipped = 0;
@@ -287,7 +293,7 @@ export async function enqueueDueCompetitorRefreshes(db: Db, deps: RefreshDeps = 
       else if (r.outcome === "skipped_limit" || r.outcome === "failed") skipped++;
     } catch (e) {
       skipped++;
-      console.error(`[competitors] tracker ${c.id} refresh error: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`[competitors] tracker ${c.id} refresh error: ${e instanceof Error ? sanitizeMessage(e.message) : sanitizeMessage(String(e))}`);
     }
   }
   return { checked: candidates.length, submitted, skipped };

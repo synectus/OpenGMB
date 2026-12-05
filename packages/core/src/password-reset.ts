@@ -8,6 +8,7 @@ import { emailFromForUser, originForUser } from "./custom-domains";
 import { clientOrgOfUser, loadEmailBrand } from "./email-brand";
 import { PLATFORM_EMAIL_BRAND, oneLine, emailConfigured, getEmailSender, renderBrandedEmail } from "./email";
 import { WindowLimiter } from "./limits/window";
+import { sanitizeMessage } from "./monitoring/sanitize";
 
 /** A reset link is good for 30 minutes and for one use. */
 export const RESET_TOKEN_EXPIRES_SECONDS = 30 * 60;
@@ -79,7 +80,7 @@ export async function auditPasswordResetCompleted(db: Db, userId: string) {
   try {
     await auditReset(db, userId, "auth.password_reset_completed");
   } catch (e) {
-    console.error(`[password-reset] audit failed for user ${userId}: ${(e as Error).message}`);
+    console.error(`[password-reset] audit failed for user ${userId}: ${sanitizeMessage((e as Error).message)}`);
   }
 }
 
@@ -127,7 +128,7 @@ export function sendPasswordResetEmail(
       });
       await auditReset(db, user.id, "auth.password_reset_requested");
     } catch (e) {
-      console.error(`[password-reset] send failed for user ${user.id}: ${(e as Error).message}`);
+      console.error(`[password-reset] send failed for user ${user.id}: ${sanitizeMessage((e as Error).message)}`);
     }
   })();
 }

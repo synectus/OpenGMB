@@ -9,6 +9,7 @@
  */
 import { and, eq, inArray, isNotNull, isNull, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { googleConnections, memberships, notifications, type Db, type Tx } from "@opengmb/db";
+import { sanitizeMessage } from "../monitoring/sanitize";
 
 export const GOOGLE_ACCESS_LOST_KIND = "google.access_lost";
 const SOURCE_TYPE = "google_connection";
@@ -45,7 +46,7 @@ export async function markGoogleAccessLost(db: Db, connectionId: string, refresh
       return true;
     });
   } catch (e) {
-    console.error("[google-access] could not record lost access", e instanceof Error ? e.message : e);
+    console.error("[google-access] could not record lost access", e instanceof Error ? sanitizeMessage(e.message) : e);
     return false;
   }
 }
@@ -58,7 +59,7 @@ export async function clearGoogleAccessLost(db: Db, connectionId: string): Promi
       .set({ accessLostAt: null })
       .where(and(eq(googleConnections.id, connectionId), isNotNull(googleConnections.accessLostAt)));
   } catch (e) {
-    console.error("[google-access] could not clear lost access", e instanceof Error ? e.message : e);
+    console.error("[google-access] could not clear lost access", e instanceof Error ? sanitizeMessage(e.message) : e);
   }
 }
 

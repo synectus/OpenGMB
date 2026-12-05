@@ -59,6 +59,7 @@ export const geogridByoKeySet = defineAction({
   kind: "write",
   // Not two_phase on purpose: a proposal stores its input, and this input is the API password.
   approval: "own_flow",
+  secretInput: true,
   async preview() {
     // Never echo the input: it carries the password (the generic preview would).
     return { summary: "Store this organization's DataForSEO API key (login and password are not shown)" };

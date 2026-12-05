@@ -12,6 +12,9 @@ import { deferIfBlocked, enqueueJob } from "../jobs";
 import { NORMALISE } from "../profile/fields";
 import { clientFor } from "../reviews/reply-jobs";
 import { sha256, workerAudit } from "../reviews/reply-state";
+import { dfsBodyCode, dfsPayer, reportDfsFailure } from "../geogrid/drivers/failure";
+import { reportPlacesFailure } from "../places/failure";
+import { sanitizeMessage } from "../monitoring/sanitize";
 
 export const LOCATION_CENTER_QUEUE = "locations.center_resolve";
 export const LOCATION_CENTER_QUEUE_OPTIONS = { retryLimit: 2, retryDelay: 120, retryBackoff: true } as const;
@@ -33,7 +36,7 @@ export async function tryEnqueueLocationCenter(tx: Tx, job: LocationCenterJob): 
       await enqueueJob(sp, LOCATION_CENTER_QUEUE, job);
     });
   } catch (e) {
-    console.warn(`[locations.center] could not queue ${job.reason} lookup for ${job.locationId}: ${e instanceof Error ? e.message : "error"}`);
+    console.warn(`[locations.center] could not queue ${job.reason} lookup for ${job.locationId}: ${e instanceof Error ? sanitizeMessage(e.message) : "error"}`);
   }
 }
 
@@ -99,8 +102,12 @@ export function livePlacesCenter(opts: { key?: () => Promise<string | null | und
       const res = await doFetch(`${cfg.host}${cfg.detailsPath}${encodeURIComponent(placeId)}`, {
         headers: { "x-goog-api-key": k, "x-goog-fieldmask": cfg.detailsFieldMask },
         signal,
+      }).catch((e: unknown) => {
+        reportPlacesFailure("places_details", 0);
+        throw e;
       });
       const j = (await res.json().catch(() => null)) as { location?: { latitude?: number; longitude?: number } } | null;
+      if (!res.ok) reportPlacesFailure("places_details", res.status, j);
       const loc = j?.location;
       return res.ok && num(loc?.latitude) && num(loc?.longitude) ? { lat: loc.latitude, lng: loc.longitude } : null;
     }
@@ -110,8 +117,12 @@ export function livePlacesCenter(opts: { key?: () => Promise<string | null | und
       headers: { "content-type": "application/json", "x-goog-api-key": k, "x-goog-fieldmask": cfg.searchTextFieldMask },
       body: JSON.stringify({ textQuery: query, pageSize: 1 }),
       signal,
+    }).catch((e: unknown) => {
+      reportPlacesFailure("places_search", 0);
+      throw e;
     });
     const j = (await res.json().catch(() => null)) as { places?: { location?: { latitude?: number; longitude?: number } }[] } | null;
+    if (!res.ok) reportPlacesFailure("places_search", res.status, j);
     const loc = j?.places?.[0]?.location;
     return res.ok && num(loc?.latitude) && num(loc?.longitude) ? { lat: loc.latitude, lng: loc.longitude } : null;
   };
@@ -122,7 +133,9 @@ export function liveDfsCenter(opts: { fetch?: typeof fetch; credentials?: () => 
   const cfg = LOCATION_CENTER.dataforseo;
   const doFetch = opts.fetch ?? globalThis.fetch;
   return async (placeId, locationCode) => {
-    const creds = await (opts.credentials ?? platformDataForSeoCredentials)();
+    const credentials = opts.credentials ?? platformDataForSeoCredentials;
+    const payer = dfsPayer(credentials);
+    const creds = await credentials();
     if (!creds) return null;
     const res = await doFetch(`${dataForSeoBaseUrl()}${cfg.path}`, {
       method: "POST",
@@ -132,10 +145,15 @@ export function liveDfsCenter(opts: { fetch?: typeof fetch; credentials?: () => 
       },
       body: JSON.stringify([{ keyword: `${cfg.keywordPrefix}${placeId}`, location_code: locationCode, language_code: cfg.languageCode }]),
       signal: AbortSignal.timeout(LOCATION_CENTER.timeoutMs),
+    }).catch((e: unknown) => {
+      reportDfsFailure("location_center", payer, 0);
+      throw e;
     });
     const j = (await res.json().catch(() => null)) as {
-      tasks?: { cost?: number; result?: { items?: { latitude?: number; longitude?: number }[] }[] }[];
+      status_code?: number;
+      tasks?: { status_code?: number; cost?: number; result?: { items?: { latitude?: number; longitude?: number }[] }[] }[];
     } | null;
+    reportDfsFailure("location_center", payer, res.status, dfsBodyCode(j));
     if (!res.ok) return null;
     const task = j?.tasks?.[0];
     const item = task?.result?.[0]?.items?.[0];

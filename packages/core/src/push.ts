@@ -2,6 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { pushSubscriptions, type Db, type Tx } from "@opengmb/db";
 import { integrationEnv } from "./integrations";
 import { GOOGLE_NOTIFICATION_KINDS } from "./notifications";
+import { sanitizeMessage } from "./monitoring/sanitize";
 
 /**
  * Web Push (X4). Push goes to the people who get the in-app notification, for new reviews (the
@@ -152,7 +153,7 @@ export async function pushToUsers(
     }
     return sent;
   } catch (e) {
-    console.warn("[core] push failed", e instanceof Error ? e.message : e);
+    console.warn("[core] push failed", e instanceof Error ? sanitizeMessage(e.message) : e);
     return 0;
   }
 }

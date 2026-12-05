@@ -1,5 +1,5 @@
 import "server-only";
-import { executeAction, type Branding } from "@opengmb/core";
+import { NoMembershipError, executeAction, sanitizeMessage, type Branding } from "@opengmb/core";
 import { getDb, sessionActor } from "./auth";
 
 type Logos = { orgLogoFileId: string | null; workspaceLogos: { workspaceId: string; fileId: string }[] };
@@ -25,7 +25,8 @@ export async function brandingFor(userId: string): Promise<(Branding & { clientL
       clientLogoUrl: client ? fileSrc(client.fileId) : null,
     };
   } catch (e) {
-    console.warn("[web] branding unavailable", e instanceof Error ? e.message : e);
+    if (e instanceof NoMembershipError) return null; // no account: the layout shows a page for it, nothing to log
+    console.warn("[web] branding unavailable", e instanceof Error ? sanitizeMessage(e.message) : e);
     return null;
   }
 }

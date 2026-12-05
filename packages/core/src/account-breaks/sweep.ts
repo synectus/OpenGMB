@@ -29,6 +29,7 @@ import { emailConfigured, emailFrom, getEmailSender, type SendEmail } from "../e
 import { recordError } from "../monitoring/errors";
 import { accessLostEmail, notFoundEmail, type BreakEmail } from "./copy";
 import { baselineBreaks, currentBreaks, type CurrentBreak } from "./detect";
+import { sanitizeMessage } from "../monitoring/sanitize";
 
 export const ACCOUNT_BREAKS_QUEUE = "account-breaks";
 export const ACCOUNT_BREAKS_CRON = "40 * * * *";
@@ -206,7 +207,7 @@ export async function runAccountBreakSweep(db: Db, deps: BreakSweepDeps): Promis
     } catch (e) {
       // Unexpected (a database error): the row stays `pending`, which blocks the episode. Never double-send.
       failed++;
-      console.error(`[account-breaks] could not process ${b.kind}`, e instanceof Error ? e.message : e);
+      console.error(`[account-breaks] could not process ${b.kind}`, e instanceof Error ? sanitizeMessage(e.message) : e);
     }
   };
   const record = (b: CurrentBreak, status: "held" | "skipped_cooldown" | "skipped_stale") =>

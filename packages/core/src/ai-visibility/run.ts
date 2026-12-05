@@ -18,6 +18,7 @@ import { workerAudit } from "../reviews/reply-state";
 import { buildPrompts } from "./prompts";
 import { answerOf, parseAnswer } from "./parse";
 import { FIXTURE_COMPETITORS, fixtureAiTransport, liveAiTransport, type AiTransport } from "./transport";
+import { sanitizeMessage } from "../monitoring/sanitize";
 
 export const AI_VISIBILITY_QUEUE = "ai_visibility.check";
 /** Daily tick; each enabled location is then due once a week. */
@@ -241,7 +242,7 @@ export async function enqueueDueAiVisibilityChecks(db: Db, deps: AiCheckDeps = {
       else if (r.outcome === "skipped_limit" || r.outcome === "failed") skipped++;
     } catch (e) {
       skipped++;
-      console.error(`[ai-visibility] location ${c.locationId} check error: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`[ai-visibility] location ${c.locationId} check error: ${e instanceof Error ? sanitizeMessage(e.message) : sanitizeMessage(String(e))}`);
     }
   }
   return { checked: due.length, stored, skipped };

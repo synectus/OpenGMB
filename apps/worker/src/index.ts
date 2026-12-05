@@ -1,5 +1,7 @@
 import { PgBoss } from "pg-boss";
 import {
+  AI_HEALTH,
+  runAiHealthJob,
   ACCOUNT_BREAKS_CRON,
   ACCOUNT_BREAKS_QUEUE,
   ACCOUNT_BREAKS_QUEUE_OPTIONS,
@@ -65,6 +67,9 @@ import {
   PROFILE_WATCH_QUEUE_OPTIONS,
   REPLY_DELETE_QUEUE,
   REPLY_PUBLISH_QUEUE,
+  REPLY_STUCK_SWEEP_CRON,
+  REPLY_STUCK_SWEEP_QUEUE,
+  sweepStuckReplies,
   REPLY_QUEUE_OPTIONS,
   REVIEWS_CONFIG,
   REVIEW_SCHEDULE_QUEUE,
@@ -105,7 +110,9 @@ import {
   MONITORING,
   checkLimitAlerts,
   collectFailedJobs,
+  drainPendingReports,
   recordError,
+  sanitizeMessage,
   recordHeartbeat,
   recordStatusSample,
   pruneStatusSamples,
@@ -133,8 +140,10 @@ import { registerReviewTopicJobs } from "./review-topics";
 import { registerWebhookJobs } from "./webhooks";
 import { registerPrivateJobs } from "./private-jobs";
 import { startServer } from "./http";
+import { flushSentry, initSentry } from "./sentry";
 
 reportStartupConfig("worker");
+await initSentry("worker");
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("DATABASE_URL is not set");
@@ -382,6 +391,13 @@ await boss.work(POST_SWEEP_QUEUE, async () => {
   const r = await sweepDuePosts(db);
   if (r.claimed > 0) console.log(`[worker] ${POST_SWEEP_QUEUE}: claimed ${r.claimed}`);
 });
+// A queued reply whose publish job has vanished is failed after 6 hours so a person can retry it.
+await boss.createQueue(REPLY_STUCK_SWEEP_QUEUE);
+await boss.schedule(REPLY_STUCK_SWEEP_QUEUE, REPLY_STUCK_SWEEP_CRON, {}, { tz: "UTC" });
+await boss.work(REPLY_STUCK_SWEEP_QUEUE, async () => {
+  const n = await sweepStuckReplies(db);
+  if (n > 0) console.log(`[worker] ${REPLY_STUCK_SWEEP_QUEUE}: failed ${n} replies whose publish job was lost`);
+});
 // Scheduled photo uploads: the same minute-level sweep, for location_write_ops.
 await boss.createQueue(LOCATION_OP_SWEEP_QUEUE);
 await boss.schedule(LOCATION_OP_SWEEP_QUEUE, LOCATION_OP_SWEEP_CRON, {}, { tz: "UTC" });
@@ -490,6 +506,14 @@ await boss.work(GRID_SWEEP_QUEUE, async () => {
   const r = await recordJobRun(db, "geogrid_sweep", () => sweepStaleGridTasks(db));
   console.log(`[worker] ${GRID_SWEEP_QUEUE}: ${JSON.stringify(r)}`);
 });
+// OBS1: one tiny real AI call a day proves the Anthropic key works. No retry: a failure is recorded and alerted once, not hammered.
+const AI_HEALTH_QUEUE = "monitoring.ai_health";
+await boss.createQueue(AI_HEALTH_QUEUE, { retryLimit: 0 });
+await boss.schedule(AI_HEALTH_QUEUE, AI_HEALTH.cron, {}, { tz: "UTC" });
+await boss.work(AI_HEALTH_QUEUE, async () => {
+  const r = await recordJobRun(db, "ai_health", () => runAiHealthJob(db), (x) => x.outcome);
+  console.log(`[worker] ${AI_HEALTH_QUEUE}: ${r.outcome}`);
+});
 // Remote MCP: delete OAuth clients that never completed consent and are older than 30 days (open registration).
 await boss.createQueue(OAUTH_CLIENT_SWEEP.queue);
 await boss.schedule(OAUTH_CLIENT_SWEEP.queue, OAUTH_CLIENT_SWEEP.cron, {}, { tz: "UTC" });
@@ -593,13 +617,13 @@ const monitorTick = async () => {
     await collectFailedJobs(db);
     await checkLimitAlerts(db);
   } catch (e) {
-    console.error("[worker] monitor tick failed", e instanceof Error ? e.message : e);
+    console.error("[worker] monitor tick failed", e instanceof Error ? sanitizeMessage(e.message) : e);
   }
   // Last and on its own: a failing clean-up must never skip the work above, and is retried next tick.
   try {
     await pruneStatusSamples(db);
   } catch (e) {
-    console.error("[worker] status prune failed", e instanceof Error ? e.message : e);
+    console.error("[worker] status prune failed", e instanceof Error ? sanitizeMessage(e.message) : e);
   }
 };
 await monitorTick();
@@ -627,6 +651,9 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     void server
       .close()
       .then(() => boss.stop())
+      // reports still being recorded (enrichment, the error row) and the tracker's queue go out before the database closes
+      .then(() => drainPendingReports(2000))
+      .then(() => flushSentry(2000))
       .then(() => sql.end())
       .finally(() => process.exit(0));
   });
