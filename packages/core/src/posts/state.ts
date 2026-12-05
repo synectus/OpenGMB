@@ -88,7 +88,8 @@ export function postCapabilities(actor: Actor, status: PostStatus): PostCapabili
     canSubmit: draft && status === "draft",
     canApprove: approve && status === "pending_approval",
     canReject: approve && status === "pending_approval",
-    canSchedule: publish && status === "approved",
+    // OM1: a legacy approved post is sent by whoever may approve.
+    canSchedule: approve && status === "approved",
     canCancel:
       publish &&
       (status === "draft" ||

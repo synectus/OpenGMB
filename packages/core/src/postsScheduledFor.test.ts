@@ -14,6 +14,14 @@ afterAll(async () => {
   await sql.end();
 });
 
+// Next calendar year's US fall-back weekend (first Sunday of November), so the dates are always in the future and the test never expires.
+const nextYear = new Date().getUTCFullYear() + 1;
+const firstSunday = new Date(Date.UTC(nextYear, 10, 1));
+firstSunday.setUTCDate(1 + ((7 - firstSunday.getUTCDay()) % 7));
+const dayOf = (offset: number) => new Date(firstSunday.getTime() + offset * 86_400_000).toISOString().slice(0, 10);
+const SAT = dayOf(-1);
+const MON = dayOf(1);
+
 type Post = { id: string; status: string; scheduledFor: string | null };
 
 describe("P1: the time picked in Compose is stored on the draft", () => {
@@ -21,10 +29,10 @@ describe("P1: the time picked in Compose is stored on the draft", () => {
     const org = await kit.makeOrg();
     await db.update(workspaces).set({ timeZone: "America/Chicago" }).where(eq(workspaces.id, org.a));
     const loc = await org.mkLoc(org.a);
-    // The day before US clocks fall back (2027-11-07 02:00 CDT -> 01:00 CST): 09:30 is still CDT, UTC-5.
-    const wall = "2027-11-06T09:30";
+    // The day before US clocks fall back (first Sunday of November, 02:00 CDT -> 01:00 CST): 09:30 is still CDT, UTC-5.
+    const wall = `${SAT}T09:30`;
     const instant = zonedWallToUtc(wall, "America/Chicago")!;
-    expect(instant.toISOString()).toBe("2027-11-06T14:30:00.000Z");
+    expect(instant.toISOString()).toBe(`${SAT}T14:30:00.000Z`);
     const { post } = await kit.run<{ post: Post }>(org.manager, "posts.createDraft", {
       workspaceId: org.a,
       locationIds: [loc.row.id],
@@ -32,23 +40,23 @@ describe("P1: the time picked in Compose is stored on the draft", () => {
       summary: "Open house.",
       scheduledFor: instant.toISOString(),
     });
-    expect(post.scheduledFor).toBe("2027-11-06T14:30:00.000Z");
+    expect(post.scheduledFor).toBe(`${SAT}T14:30:00.000Z`);
     const [row] = await db.select().from(posts).where(eq(posts.id, post.id));
-    expect(row!.scheduledFor!.toISOString()).toBe("2027-11-06T14:30:00.000Z");
+    expect(row!.scheduledFor!.toISOString()).toBe(`${SAT}T14:30:00.000Z`);
     // The day after the change the same wall time is CST, UTC-6.
-    const after = zonedWallToUtc("2027-11-08T09:30", "America/Chicago")!;
-    expect(after.toISOString()).toBe("2027-11-08T15:30:00.000Z");
+    const after = zonedWallToUtc(`${MON}T09:30`, "America/Chicago")!;
+    expect(after.toISOString()).toBe(`${MON}T15:30:00.000Z`);
 
     const moved = await kit.run<{ post: Post }>(org.manager, "posts.updateDraft", {
       id: post.id,
       scheduledFor: after.toISOString(),
     });
-    expect(moved.post.scheduledFor).toBe("2027-11-08T15:30:00.000Z");
+    expect(moved.post.scheduledFor).toBe(`${MON}T15:30:00.000Z`);
     const kept = await kit.run<{ post: Post }>(org.manager, "posts.updateDraft", {
       id: post.id,
       summary: "Open house, new text.",
     });
-    expect(kept.post.scheduledFor).toBe("2027-11-08T15:30:00.000Z");
+    expect(kept.post.scheduledFor).toBe(`${MON}T15:30:00.000Z`);
     const cleared = await kit.run<{ post: Post }>(org.manager, "posts.updateDraft", {
       id: post.id,
       scheduledFor: null,
@@ -98,7 +106,8 @@ describe("P1: the time picked in Compose is stored on the draft", () => {
     });
     await kit.run(org.manager, "posts.submit", { id: post.id, acknowledgeWarnings: true });
     const approved = await kit.run<{ post: Post }>(org.approverA, "posts.approve", { id: post.id });
-    expect(approved.post.status).toBe("approved");
+    // OM1: approving schedules at the time remembered from Compose
+    expect(approved.post.status).toBe("scheduled");
     expect(approved.post.scheduledFor).toBe(at.toISOString());
   });
 });

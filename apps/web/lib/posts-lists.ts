@@ -367,7 +367,7 @@ export function scheduleInput(
   id: string,
   zone: string,
 ): { input: Record<string, unknown> } | { error: string } {
-  if (d.mode === "now") return { input: { id } };
+  if (d.mode === "now") return { input: { id, sendNow: true } };
   const start = zonedWallToUtc(d.at, zone);
   if (!start) return { error: t("sched.errStart") };
   const scheduledFor = start.toISOString();

@@ -293,6 +293,7 @@ const EMPTY_REPLY_DATA: ReplyData = {
     hasGoogleReply: false,
     openRevisionId: null,
     canDraft: false,
+    canApprove: false,
     canDeletePublished: false,
   },
 };
@@ -361,6 +362,7 @@ async function OtherReplyStates({
                   openRevisionId: reply.id,
                   // a conflicted reply is resolved by a new revision (needs review:draft)
                   canDraft: reply.status === "conflict" && canDraft,
+                  canApprove: reply.can.approve,
                   canDeletePublished: false,
                 },
               }}

@@ -98,7 +98,12 @@ export const needsYouSql = inStages(NEEDS_YOU_STAGES);
 export const toAnswerSql = inStages(TO_ANSWER_STAGES);
 /** A submitted reply an approver has to decide on: the reply part of the one approvals count. */
 export const waitingApprovalSql = inStages(["waiting_approval"]);
-/** Approved, not yet on Google. */
-export const waitingToPublishSql = inStages(["waiting_publish"]);
+/**
+ * OM1: approved and never queued, the replies approved before approving posted. This is the list on
+ * /approvals/not-posted. A reply approved now is queued in the same step, so it is on its way, not waiting.
+ */
+// Built as a nested fragment: drizzle drops table qualifiers from a top-level sql field of a one-table select, which would turn reviews.id into the inner table's id.
+const waitingToPublishExists = sql`(exists (select 1 from ${reviewReplies} where ${reviewReplies.reviewId} = ${reviews.id} and ${reviewReplies.status} = 'approved' and ${reviewReplies.publishRequestedAt} is null))`;
+export const waitingToPublishSql = sql`${waitingToPublishExists}`;
 
 export const rowNeedsYou = (stage: ReplyStage) => (NEEDS_YOU_STAGES as readonly ReplyStage[]).includes(stage);

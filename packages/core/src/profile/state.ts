@@ -119,7 +119,8 @@ export function changeSetCapabilities(
   return {
     canApprove: approve && status === "pending_approval",
     canReject: approve && status === "pending_approval",
-    canApply: edit && status === "approved",
+    // OM1: a legacy approved change set is applied by whoever may approve.
+    canApply: approve && status === "approved",
     canCancel:
       edit &&
       (status === "draft" ||

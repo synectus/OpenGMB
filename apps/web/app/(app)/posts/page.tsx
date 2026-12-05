@@ -176,6 +176,7 @@ export default async function PostsPage({ searchParams }: { searchParams: Promis
           workspaceName={current.name}
           defaultLanguage={current.defaultPostLanguage}
           canDraft={canDraft}
+          canApprove={roleHasPermission(role, "review:approve")}
           post={editPost}
           template={sp.template}
           image={sp.image}
@@ -298,6 +299,7 @@ async function Compose({
   workspaceName,
   defaultLanguage,
   canDraft,
+  canApprove,
   post,
   template,
   image,
@@ -308,6 +310,7 @@ async function Compose({
   workspaceName: string;
   defaultLanguage: Handler<typeof workspacesList>["workspaces"][number]["defaultPostLanguage"];
   canDraft: boolean;
+  canApprove: boolean;
   post?: Handler<typeof postsGet>["post"];
   template?: string;
   image?: string;
@@ -391,6 +394,7 @@ async function Compose({
         maxImageBytes={MEDIA_LIMITS.photo.maxBytes}
         prefill={prefill}
         post={post}
+        canApprove={canApprove}
       />
     </>
   );

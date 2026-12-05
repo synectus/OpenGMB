@@ -261,16 +261,6 @@ export function WorkspaceSettingsForm({
               ))}
             </select>
           </label>
-          <label className={`flex items-center gap-2.5 text-sm ${form.auto === "off" ? "text-muted-foreground" : ""}`}>
-            <input
-              type="checkbox"
-              className={check}
-              checked={form.autoPublish}
-              disabled={form.auto === "off" || initial.autoApproveLocked}
-              onChange={(e) => set({ autoPublish: e.target.checked })}
-            />
-            {t("autoPublish")}
-          </label>
           <p className="text-[13px] text-warn">
             {t("autoNote")}
           </p>

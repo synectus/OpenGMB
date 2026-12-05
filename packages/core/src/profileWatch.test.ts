@@ -236,7 +236,6 @@ describe("revert goes through a change set, approval and the guarded apply", () 
       };
     }>(org.owner, "profile.changeSets.get", { id }).then((r) => r.changeSet);
   const applyAll = async (id: string) => {
-    await run(org.manager, "profile.apply", { id });
     for (const t of await db
       .select()
       .from(profileChangeTargets)

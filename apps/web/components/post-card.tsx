@@ -81,12 +81,15 @@ function ScheduleForm({
   writesOff,
   locations,
   onSchedule,
+  label,
 }: {
   post: PostData;
   busy: boolean;
   writesOff: boolean;
   locations: number;
   onSchedule: (input: Record<string, unknown>) => void;
+  /** The button's text: "Schedule" for a legacy approved post, "Approve and post" while it waits for approval. */
+  label?: string;
 }) {
   const t = useTranslations("posts");
   const tf = useTimeFormat();
@@ -220,7 +223,7 @@ function ScheduleForm({
       <ErrorText message={err} />
       <div>
         <button type="button" className={buttonClass} disabled={busy} onClick={submit}>
-          {t("sched.schedule")}
+          {label ?? t("sched.schedule")}
         </button>
       </div>
     </fieldset>
@@ -374,6 +377,18 @@ export function PostCard({
         />
       )}
 
+      {can.approve && can.cancel && (
+        // OM1: approving sends. People who also manage posts pick when (and whether it repeats) as they approve.
+        <ScheduleForm
+          post={post}
+          busy={busy}
+          writesOff={writesOff}
+          locations={Number(locationsCell(t, post))}
+          label={t("card.approve")}
+          onSchedule={(input) => act(() => posts_approve(input), settled, t("card.publishingNote"))}
+        />
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
         {can.edit && (
           <Link
@@ -383,7 +398,7 @@ export function PostCard({
             {t("card.edit")}
           </Link>
         )}
-        {can.approve && (
+        {can.approve && !can.cancel && (
           <button
             type="button"
             className={buttonClass}

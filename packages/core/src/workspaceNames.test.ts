@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, memberships, users, workspaceReplySettings, workspaces } from "@opengmb/db";
+import { createDb, memberships, om1AutoReplyTurnedOff, users, workspaceReplySettings, workspaces } from "@opengmb/db";
 import { MockGoogleClient } from "./google/mock-client";
 import { codeOf, makeKit, uniq, type Org } from "./testkit";
 
@@ -92,5 +92,12 @@ describe("client names (U3)", () => {
     await db.insert(workspaceReplySettings).values({ orgId: org.orgId, workspaceId: w.id });
     expect(await run(org.owner, "workspaces.delete", { workspaceId: w.id })).toEqual({ deleted: true });
     expect(await db.select().from(workspaceReplySettings).where(eq(workspaceReplySettings.workspaceId, w.id))).toHaveLength(0);
+  });
+
+  it("delete succeeds for a client the OM1 migration switched auto replies off for, and removes its record", async () => {
+    const w = await mk(`Om1 ${uniq()}`);
+    await db.insert(om1AutoReplyTurnedOff).values({ workspaceId: w.id, orgId: org.orgId, autoApproveMinStars: 4 });
+    expect(await run(org.owner, "workspaces.delete", { workspaceId: w.id })).toEqual({ deleted: true });
+    expect(await db.select().from(om1AutoReplyTurnedOff).where(eq(om1AutoReplyTurnedOff.workspaceId, w.id))).toHaveLength(0);
   });
 });

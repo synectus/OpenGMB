@@ -177,9 +177,10 @@ const jobsFor = async (targetId: string) =>
       select id from pgboss.job where name = ${PROFILE_APPLY_QUEUE} and data->>'targetId' = ${targetId}`
   ).length;
 
-/** Apply: the action queues, then run each target's job like the worker would. */
+/** OM1: approving queued the jobs already; run each target's job like the worker would. */
 async function applyAll(org: Org, id: string, c: ThrottledGoogleClient = client) {
-  const out = await run<{ jobsQueued: number }>(org.manager, "profile.apply", { id });
+  void org;
+  const out = { jobsQueued: (await targetsOf(id)).filter((t) => t.status === "pending").length };
   const results: string[] = [];
   for (const t of await targetsOf(id)) {
     if (t.status === "pending")
@@ -565,16 +566,13 @@ describe("approve and apply: the happy path", () => {
       regularHours: hours(18),
       attributes: { "attributes/has_parking": { values: [true] } },
     };
-    const id = await approved(org, [loc], fields);
-    const [t] = await targetsOf(id);
+    const { changeSet } = await propose(org, [loc], fields);
     const before = mock.callCount;
-    const queued = await run<{ jobsQueued: number; changeSet: ChangeSet }>(
-      org.manager,
-      "profile.apply",
-      { id },
-    );
-    expect(queued.jobsQueued).toBe(1);
-    expect(queued.changeSet.status).toBe("queued");
+    // OM1: approving is what queues it; nothing is sent to Google inside the action
+    await run(org.approverA, "profile.approve", { id: changeSet.id });
+    const id = changeSet.id;
+    const [t] = await targetsOf(id);
+    expect((await getCs(org, id)).status).toBe("queued");
     expect(await jobsFor(t!.id)).toBe(1);
     expect(mock.callCount).toBe(before); // no Google call inside the action
 
@@ -629,10 +627,21 @@ describe("approve and apply: the happy path", () => {
   it("only an approved change set can be applied; a second apply and a cancel after queueing are refused", async () => {
     const { changeSet } = await propose(org, [loc], { title: `T ${uniq()}` });
     expect(await codeOf(run(org.manager, "profile.apply", { id: changeSet.id }))).toBe("CONFLICT");
-    await run(org.approverA, "profile.approve", { id: changeSet.id });
-    await run(org.manager, "profile.apply", { id: changeSet.id });
+    // OM1: approving applies; a second apply and a cancel after that are refused
+    const out = await run<{ changeSet: ChangeSet; jobsQueued: number }>(org.approverA, "profile.approve", { id: changeSet.id });
+    expect(out).toMatchObject({ jobsQueued: 1, changeSet: { status: "queued" } });
     expect(await codeOf(run(org.manager, "profile.apply", { id: changeSet.id }))).toBe("CONFLICT");
     expect(await codeOf(run(org.manager, "profile.cancel", { id: changeSet.id }))).toBe("CONFLICT");
+  });
+
+  it("OM1 legacy: a change set approved before approving applied is applied by an approver", async () => {
+    const { changeSet } = await propose(org, [loc], { title: `Legacy ${uniq()}` });
+    await db
+      .update(profileChangeSets)
+      .set({ status: "approved", approvedBy: org.approverA.userId, approvedAt: new Date() })
+      .where(eq(profileChangeSets.id, changeSet.id));
+    const out = await run<{ jobsQueued: number; changeSet: ChangeSet }>(org.approverA, "profile.apply", { id: changeSet.id });
+    expect(out).toMatchObject({ jobsQueued: 1, changeSet: { status: "queued" } });
   });
 
   it("reject cancels with the reason; cancel skips the pending targets", async () => {
@@ -1381,8 +1390,9 @@ describe("roles and scoping", () => {
           }),
         ),
       ).toBe("FORBIDDEN");
+      // OM1: an approver may apply (a legacy approved set); a viewer may not
       expect(await codeOf(run(who, "profile.apply", { id: crypto.randomUUID() }))).toBe(
-        "FORBIDDEN",
+        who === org.viewerA ? "FORBIDDEN" : "NOT_FOUND",
       );
       expect(await codeOf(run(who, "profile.cancel", { id: crypto.randomUUID() }))).toBe(
         "FORBIDDEN",

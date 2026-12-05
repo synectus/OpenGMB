@@ -103,7 +103,7 @@ export async function eligibleFields(
 
 /**
  * After the snapshot transaction committed: undo `changeId` through the existing actions
- * (profile.changes.revert -> profile.approve -> profile.apply) as a worker-surface actor loaded for
+ * (profile.changes.revert -> profile.approve, which applies) as a worker-surface actor loaded for
  * the person who enabled the setting, whose approval stands in. Nothing here throws: any failure
  * leaves the Changes alert open for a person, and a `profile.auto_revert_*` audit row says why
  * (reason codes and field names only).
@@ -160,8 +160,8 @@ export async function runAutoRevert(
       });
       return "not_reverted";
     }
+    // OM1: approving applies it (the apply jobs are queued in the same step).
     await executeAction(db, actor, "profile.approve", { id: rev.changeSetId });
-    await executeAction(db, actor, "profile.apply", { id: rev.changeSetId });
     await note("profile.change_auto_reverted", { changeSetId: rev.changeSetId });
     return "reverted";
   } catch (e) {

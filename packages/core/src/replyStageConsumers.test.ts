@@ -37,7 +37,7 @@ afterAll(async () => {
 
 async function seed(
   loc: Loc,
-  o: { open?: "pending_approval" | "approved" | "failed"; replied?: boolean; daysAgo?: number },
+  o: { open?: "pending_approval" | "approved" | "failed"; replied?: boolean; daysAgo?: number; queued?: boolean },
 ) {
   const at = new Date(Date.now() - (o.daysAgo ?? 1) * 86_400_000 - seq * 1000);
   const [r] = await db
@@ -69,6 +69,7 @@ async function seed(
       approvedAt: o.open === "approved" ? new Date() : null,
       approvedBy: o.open === "approved" ? org.ownerId : null,
       failureReason: o.open === "failed" ? "google_writes_disabled" : null,
+      publishRequestedAt: o.queued ? new Date() : null,
     });
   return r!;
 }
@@ -125,6 +126,17 @@ describe("one needs-you count across Home, Overview and Health", () => {
     expect(v.health.detail).toContain("2 reviews");
     expect(v.health.detail).toContain("1 approved reply waiting to publish");
     expect(v.list).toBe(v.overview.unreplied);
+  });
+
+  it("OM1: an approved reply that is already queued is on its way, not waiting: only never-queued ones are counted, like /approvals/not-posted", async () => {
+    const loc = await org.mkLoc(org.b);
+    const before = (await views(loc)).home.waitingToPublish;
+    await seed(loc, { open: "approved" }); // legacy, never queued
+    await seed(loc, { open: "approved", queued: true }); // on its way
+    const v = await views(loc);
+    expect(v.overview.waitingToPublish).toBe(1); // this location: one of the two
+    expect(v.home.waitingToPublish).toBe(before + 1);
+    expect(v.health.detail).toContain("1 approved reply waiting to publish");
   });
 
   it("Health keeps its 30-day window; the same review outside it is not counted", async () => {

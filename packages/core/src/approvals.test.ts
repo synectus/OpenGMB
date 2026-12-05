@@ -136,7 +136,6 @@ async function pendingPostEdit(actor: Actor, approver: Actor, workspaceId: strin
   });
   await run(actor, "posts.submit", { id: post.id, acknowledgeWarnings: true });
   await run(approver, "posts.approve", { id: post.id });
-  await run(actor, "posts.schedule", { id: post.id });
   await processPostSend(db, { postId: post.id, occurrence: 0 }, { client: new ThrottledGoogleClient(mock, db) });
   const p = await run<{ outcome: string; edit: { id: string } | null }>(actor, "posts.proposeEdit", {
     id: post.id,

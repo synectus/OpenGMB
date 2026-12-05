@@ -7,7 +7,7 @@ export const OPEN_SUSPENSION_STATUSES = ["open", "appealed"] as const;
 
 export type LocationStats = {
   locationId: string;
-  /** Synced reviews. `unreplied`: reviews that need you (reply-stage.ts), any age, as /reviews?replied=no. `waitingToPublish`: approved reply not yet on Google. */
+  /** Synced reviews. `unreplied`: reviews that need you (reply-stage.ts), any age, as /reviews?replied=no. `waitingToPublish`: approved, not yet sent to Google. */
   reviews: { total: number; avgRating: number | null; unreplied: number; waitingToPublish: number };
   /** Open profile changes (snapshot diffs and Google suggestions): the location's alerts. */
   openChanges: number;

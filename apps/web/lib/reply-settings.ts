@@ -82,9 +82,9 @@ export function formFromSettings(s: SettingsValues): FormState {
   };
 }
 
-/** Auto-publish only applies to auto-approved replies, so turning auto-approve off clears it. */
+/** OM1: approving posts, so "post replies for me" is one choice: a star rule means automatic posting. */
 export function chooseAuto(form: FormState, auto: AutoChoice): FormState {
-  return { ...form, auto, autoPublish: auto === "off" ? false : form.autoPublish };
+  return { ...form, auto, autoPublish: auto !== "off" };
 }
 
 export function parseStaffNames(text: string): string[] {

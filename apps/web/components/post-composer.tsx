@@ -70,6 +70,7 @@ export function PostComposer({
   maxImageBytes,
   prefill,
   post,
+  canApprove = false,
 }: {
   workspaceId: string;
   workspaceName: string;
@@ -81,6 +82,8 @@ export function PostComposer({
   /** Starting values for a new post (a template or a library image); ignored when editing. */
   prefill?: Partial<ComposeForm>;
   post?: PostData;
+  /** May approve posts: the primary button then posts (or schedules) in one step. */
+  canApprove?: boolean;
 }) {
   const router = useRouter();
   const tp = useTranslations("posts");
@@ -185,6 +188,31 @@ export function PostComposer({
         else if (r.data.outcome === "needs_acknowledgement") setNote("ack");
         else {
           setNote("submitted");
+          router.refresh();
+        }
+      }
+    }
+    setBusy(false);
+  }
+
+  /** Save, then submit with approveNow: core approves in the same step (it sends now, or at the time picked above). */
+  async function postNow() {
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    const saved = await save();
+    if (saved) {
+      const r = await runCall<{ outcome: string; post: PostData; result: GuardrailResult }>(() =>
+        posts_submit({ id: saved.id, acknowledgeWarnings: ack, approveNow: true }),
+      );
+      if ("error" in r) setError(r.error);
+      else {
+        setChecked(r.data.result);
+        setStatus(r.data.post.status);
+        if (r.data.outcome === "blocked") setNote("blocked");
+        else if (r.data.outcome === "needs_acknowledgement") setNote("ack");
+        else {
+          setNote(r.data.post.status === "scheduled" ? "scheduled" : "sent");
           router.refresh();
         }
       }
@@ -535,12 +563,22 @@ export function PostComposer({
           </button>
           <button
             type="button"
-            className={buttonClass}
+            className={canApprove ? secondaryButtonClass : buttonClass}
             disabled={locked || locationIds.length === 0}
             onClick={submit}
           >
             {tp("comp.submit")}
           </button>
+          {canApprove && (
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={locked || locationIds.length === 0}
+              onClick={postNow}
+            >
+              {form.sendAt ? tp("comp.schedule") : tp("comp.postNow")}
+            </button>
+          )}
           {locationIds.length === 0 && !submitted && (
             <span className={hint}>{tp("comp.tickOne")}</span>
           )}

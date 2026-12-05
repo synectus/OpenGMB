@@ -61,7 +61,6 @@ async function published(org: Org, locationIds: string[], over: Record<string, u
   });
   await kit.run(org.manager, "posts.submit", { id: post.id, acknowledgeWarnings: true });
   await kit.run(org.approverA, "posts.approve", { id: post.id });
-  await kit.run(org.manager, "posts.schedule", { id: post.id });
   await processPostSend(db, { postId: post.id, occurrence: 0 }, { client });
   const got = await kit.run<{ post: Post }>(org.owner, "posts.get", { id: post.id });
   expect(got.post.status).toBe("published");

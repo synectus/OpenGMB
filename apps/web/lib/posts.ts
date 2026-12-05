@@ -233,6 +233,8 @@ export const NOTES = {
   blocked: { tone: "bad" },
   ack: { tone: "warn" },
   submitted: { tone: "info" },
+  sent: { tone: "good" },
+  scheduled: { tone: "good" },
 } as const;
 export type NoteKey = keyof typeof NOTES;
 

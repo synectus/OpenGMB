@@ -98,6 +98,7 @@ export const INCLUDED_TABLES: readonly IncludedTable[] = [
   { table: "ai_usage", scope: { kind: "workspace" } },
   { table: "workspace_ai_settings", scope: { kind: "workspace" } },
   { table: "workspace_review_topic_settings", scope: { kind: "workspace" } },
+  { table: "om1_auto_reply_turned_off", scope: { kind: "workspace" } },
   { table: "workspace_reply_settings", scope: { kind: "workspace" } },
   { table: "memberships", scope: { kind: "workspace" } },
   { table: "locations", scope: { kind: "workspace" } },

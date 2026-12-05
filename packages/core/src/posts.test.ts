@@ -4,6 +4,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { PgBoss } from "pg-boss";
 import {
   auditLog,
+  notifications,
   createDb,
   locationGroupMembers,
   locationGroups,
@@ -174,7 +175,12 @@ async function approvedPost(
     acknowledgeWarnings: true,
   });
   expect(sub.outcome, JSON.stringify(sub.result.violations)).toBe("pending_approval");
-  await run(org.approverA, "posts.approve", { id: post.id });
+  // OM1: approving sends. These tests exercise scheduling, so they start from an `approved` post as
+  // posts approved before OM1 still exist (posts.schedule is how a legacy one is sent).
+  await db
+    .update(posts)
+    .set({ status: "approved", approvedBy: org.approverA.userId, approvedAt: new Date() })
+    .where(eq(posts.id, post.id));
   return post.id;
 }
 
@@ -384,17 +390,20 @@ describe("post flow", () => {
     // not schedulable until approved
     expect(await codeOf(run(org.manager, "posts.schedule", { id: post.id }))).toBe("CONFLICT");
 
-    const approved = await run<{ post: Post }>(org.approverA, "posts.approve", { id: post.id });
-    expect(approved.post.status).toBe("approved");
-    expect(approved.post.can.schedule).toBe(false); // client_approver may not schedule
-    expect(await codeOf(run(org.approverA, "posts.schedule", { id: post.id }))).toBe("FORBIDDEN");
-
+    // OM1: a client approver's approve sends the post, in the same step
     const before = creates();
-    const sched = await run<{ post: Post; sendQueued: boolean }>(org.manager, "posts.schedule", {
+    const sched = await run<{ post: Post; sendQueued: boolean }>(org.approverA, "posts.approve", {
       id: post.id,
     });
     expect(sched.sendQueued).toBe(true);
     expect(sched.post.status).toBe("publishing");
+    const audited = await db
+      .select({ action: auditLog.action })
+      .from(auditLog)
+      .where(and(eq(auditLog.orgId, org.orgId), eq(auditLog.entityId, post.id)));
+    expect(audited.map((a) => a.action)).toEqual(
+      expect.arrayContaining(["post.approved", "post.scheduled", "post.publish_started"]),
+    );
     expect(creates()).toBe(before); // the action never calls Google
     expect(await jobsFor(POST_SEND_QUEUE, post.id)).toBe(1);
 
@@ -568,7 +577,6 @@ describe("post flow", () => {
     });
     await run(org.manager, "posts.submit", { id: post.id, acknowledgeWarnings: true });
     await run(org.approverA, "posts.approve", { id: post.id });
-    await run(org.manager, "posts.schedule", { id: post.id });
     await processPostSend(db, { postId: post.id, occurrence: 0 }, { client });
     await run(org.manager, "posts.deletePublished", { id: post.id });
     await processPostDelete(
@@ -1300,5 +1308,137 @@ describe("sent back by", () => {
     });
     const listed = await run<{ posts: Post[] }>(org.manager, "posts.list", { workspaceId: org.a });
     expect(listed.posts.find((p) => p.id === post.id)?.rejectedByName).toBe("Dr. Ramos");
+  });
+});
+
+describe("OM1: approving sends or schedules in one step", () => {
+  let org: Org;
+  let loc: Awaited<ReturnType<Org["mkLoc"]>>;
+  beforeAll(async () => {
+    org = await makeOrg();
+    loc = await org.mkLoc(org.a);
+  });
+  const pending = async (over: Draft = {}) => {
+    const { post } = await run<{ post: Post }>(org.manager, "posts.createDraft", {
+      workspaceId: org.a,
+      locationIds: [loc.id],
+      topicType: "STANDARD",
+      summary: `Open house this month ${tok()}.`,
+      ...over,
+    });
+    await run(org.manager, "posts.submit", { id: post.id, acknowledgeWarnings: true });
+    return post.id;
+  };
+
+  it("approve with no time sends now: one send job, approved + scheduled + publish_started audited", async () => {
+    const id = await pending();
+    const before = creates();
+    const r = await run<{ post: Post; sendQueued: boolean }>(org.owner, "posts.approve", { id });
+    expect(r).toMatchObject({ sendQueued: true });
+    expect(r.post.status).toBe("publishing");
+    expect(creates()).toBe(before); // the action never calls Google
+    expect(await jobsFor(POST_SEND_QUEUE, id)).toBe(1);
+    expect(await processPostSend(db, { postId: id, occurrence: 0 }, { client })).toBe("published");
+  });
+
+  it("approve with scheduledFor and a recurrence schedules the series (a draft cannot hold a recurrence)", async () => {
+    const id = await pending();
+    const T = future(2 * hour);
+    const r = await run<{ post: Post; sendQueued: boolean }>(org.owner, "posts.approve", {
+      id,
+      scheduledFor: T.toISOString(),
+      recurrence: { freq: "weekly", count: 3 },
+    });
+    expect(r.sendQueued).toBe(false);
+    expect(r.post.status).toBe("scheduled");
+    expect((await rowOf(id)).recurrence).toMatchObject({ freq: "weekly", count: 3 });
+    expect(await jobsFor(POST_SEND_QUEUE, id)).toBe(0);
+  });
+
+  it("a send time remembered on the draft is used; one that has passed while waiting means now", async () => {
+    const T = future(5 * hour);
+    const id = await pending({ scheduledFor: T.toISOString() });
+    const r = await run<{ post: Post }>(org.approverA, "posts.approve", { id });
+    expect(r.post).toMatchObject({ status: "scheduled", scheduledFor: T.toISOString() });
+
+    const late = await pending({ scheduledFor: future(5 * hour).toISOString() });
+    await db.update(posts).set({ scheduledFor: new Date(Date.now() - 3 * hour) }).where(eq(posts.id, late));
+    const l = await run<{ post: Post; sendQueued: boolean }>(org.approverA, "posts.approve", { id: late });
+    expect(l).toMatchObject({ sendQueued: true });
+    expect(l.post.status).toBe("publishing");
+  });
+
+  it("sendNow beats the time remembered on the draft; sendNow with scheduledFor is refused", async () => {
+    const id = await pending({ scheduledFor: future(5 * hour).toISOString() });
+    expect(await codeOf(run(org.owner, "posts.approve", { id, sendNow: true, scheduledFor: future(hour).toISOString() }))).toBe("INVALID_INPUT");
+    const r = await run<{ post: Post; sendQueued: boolean }>(org.owner, "posts.approve", { id, sendNow: true });
+    expect(r).toMatchObject({ sendQueued: true });
+    expect(r.post.status).toBe("publishing");
+  });
+
+  it("a client approver approves the post as written: no time, repeat or location changes", async () => {
+    const id = await pending();
+    for (const extra of [{ sendNow: true }, { scheduledFor: future(hour).toISOString() }, { locationIds: [loc.id] }, { recurrence: { freq: "weekly", count: 2 } }]) {
+      expect(await codeOf(run(org.approverA, "posts.approve", { id, ...extra })), JSON.stringify(extra)).toBe("FORBIDDEN");
+    }
+    expect((await rowOf(id)).status).toBe("pending_approval");
+    expect((await run<{ post: Post }>(org.approverA, "posts.approve", { id })).post.status).toBe("publishing");
+  });
+
+  it("submit with approveNow sends in one step without an approval request; a token is refused", async () => {
+    const notifs = async () => (await db.select().from(notifications).where(eq(notifications.orgId, org.orgId))).length;
+    const mk = async () =>
+      (await run<{ post: Post }>(org.manager, "posts.createDraft", { workspaceId: org.a, locationIds: [loc.id], topicType: "STANDARD", summary: `Open house this month ${tok()}.` })).post.id;
+    const id = await mk();
+    const token = { ...org.manager, surface: "mcp" as const, actorType: "api_token" as const };
+    expect(await codeOf(run(token, "posts.submit", { id, acknowledgeWarnings: true, approveNow: true }))).toBe("FORBIDDEN");
+    expect((await rowOf(id)).status).toBe("draft");
+    const before = await notifs();
+    const out = await run<{ outcome: string; post: Post }>(org.manager, "posts.submit", { id, acknowledgeWarnings: true, approveNow: true });
+    expect(out).toMatchObject({ outcome: "approved" });
+    expect(out.post.status).toBe("publishing");
+    expect(await notifs()).toBe(before);
+    expect(await jobsFor(POST_SEND_QUEUE, id)).toBe(1);
+    const id2 = await mk();
+    await run(org.manager, "posts.submit", { id: id2, acknowledgeWarnings: true });
+    expect(await notifs()).toBeGreaterThan(before); // plain submit still notifies
+  });
+
+  it("a refused schedule leaves the post pending approval (nothing half done)", async () => {
+    const id = await pending();
+    expect(
+      await codeOf(
+        run(org.owner, "posts.approve", { id, scheduledFor: new Date(Date.now() - 3 * hour).toISOString() }),
+      ),
+    ).toBe("INVALID_INPUT");
+    expect((await rowOf(id)).status).toBe("pending_approval");
+  });
+
+  it("an approver may send a legacy approved post (posts.schedule needs approval rights now)", async () => {
+    const id = await approvedPost(org, org.a, [loc.id]);
+    const r = await run<{ post: Post }>(org.approverA, "posts.schedule", { id });
+    expect(r.post.status).toBe("publishing");
+  });
+
+  it("posts.schedule on a legacy post: sendNow beats scheduledFor-less default, both together are refused, a client approver cannot change anything", async () => {
+    const id = await approvedPost(org, org.a, [loc.id]);
+    expect(await codeOf(run(org.manager, "posts.schedule", { id, sendNow: true, scheduledFor: future(hour).toISOString() }))).toBe("INVALID_INPUT");
+    for (const extra of [{ scheduledFor: future(hour).toISOString() }, { locationIds: [loc.id] }, { recurrence: { freq: "weekly", count: 2 } }, { sendNow: true }]) {
+      expect(await codeOf(run(org.approverA, "posts.schedule", { id, ...extra })), JSON.stringify(extra)).toBe("FORBIDDEN");
+    }
+    expect((await rowOf(id)).status).toBe("approved");
+    const r = await run<{ post: Post; sendQueued: boolean }>(org.manager, "posts.schedule", { id, sendNow: true });
+    expect(r).toMatchObject({ sendQueued: true });
+    expect(r.post.status).toBe("publishing");
+  });
+
+  it("the posts.approve preview reflects sendNow", async () => {
+    const id = await pending();
+    const { executeToolCall } = await import("./executor");
+    const out = (await executeToolCall(db, { ...org.owner, surface: "mcp", actorType: "api_token" }, "posts.approve", { id, sendNow: true, dryRun: true })) as { dryRun: boolean; preview: { summary: string; diff: { sendNow: boolean } } };
+    expect(out.dryRun).toBe(true);
+    expect(out.preview.summary).toContain("now");
+    expect(out.preview.diff.sendNow).toBe(true);
+    expect((await rowOf(id)).status).toBe("pending_approval");
   });
 });

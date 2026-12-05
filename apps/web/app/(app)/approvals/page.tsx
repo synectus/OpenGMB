@@ -134,6 +134,8 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
             </Link>
           ),
         })}
+        {" "}
+        <Link href="/approvals/not-posted" className="underline">{t("notPosted.title")}</Link>.
         {locOption ? ` ${t("showingInLocation", { shown: items.length, total: ofTab.length, location: locOption.label })}` : ""}{truncated ? ` ${t("showingOldest", { shown: all.length, total: counts.total })}` : ""}
       </p>
 

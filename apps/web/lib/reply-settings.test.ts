@@ -83,6 +83,7 @@ describe("settingsUpdate", () => {
     expect(settingsUpdate(base, chooseAuto(formFromSettings(base), "5"))).toEqual({
       workspaceId: base.workspaceId,
       autoApproveMinStars: 5,
+      autoPublish: true,
     });
     const on = { ...base, autoApproveMinStars: 4 as const, autoPublish: true };
     expect(settingsUpdate(on, chooseAuto(formFromSettings(on), "off"))).toEqual({
@@ -94,10 +95,11 @@ describe("settingsUpdate", () => {
 });
 
 describe("chooseAuto", () => {
-  it("turns auto-publish off with auto-approve, and leaves it alone otherwise", () => {
+  it("OM1: a star rule is automatic posting, so the two always move together", () => {
     const on = formFromSettings({ ...base, autoApproveMinStars: 5, autoPublish: true });
     expect(chooseAuto(on, "off").autoPublish).toBe(false);
     expect(chooseAuto(on, "4").autoPublish).toBe(true);
+    expect(chooseAuto(formFromSettings(base), "5").autoPublish).toBe(true);
   });
 });
 

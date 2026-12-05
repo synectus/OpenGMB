@@ -175,14 +175,19 @@ describe("decideApproval with real settings (R4)", () => {
       expect(decideApproval(s({}), r)).toEqual({ autoApprove: false, autoPublish: false });
     }
   });
-  it("min 4 auto-approves 4 and 5 but never 3", () => {
-    expect(decideApproval(s({ autoApproveMinStars: 4 }), 4).autoApprove).toBe(true);
-    expect(decideApproval(s({ autoApproveMinStars: 4 }), 5).autoApprove).toBe(true);
-    expect(decideApproval(s({ autoApproveMinStars: 4 }), 3).autoApprove).toBe(false);
-    expect(decideApproval(s({ autoApproveMinStars: 5 }), 4).autoApprove).toBe(false);
-    expect(decideApproval(s({ autoApproveMinStars: 5 }), 5).autoApprove).toBe(true);
+  it("min 4 auto-approves 4 and 5 but never 3 (with automatic posting on)", () => {
+    const on = (n: 4 | 5) => s({ autoApproveMinStars: n, autoPublish: true });
+    expect(decideApproval(on(4), 4).autoApprove).toBe(true);
+    expect(decideApproval(on(4), 5).autoApprove).toBe(true);
+    expect(decideApproval(on(4), 3).autoApprove).toBe(false);
+    expect(decideApproval(on(5), 4).autoApprove).toBe(false);
+    expect(decideApproval(on(5), 5).autoApprove).toBe(true);
   });
-  it("autoPublish only applies together with autoApprove, never for 1-3 stars", () => {
+  it("OM1: a star rule without automatic posting approves nothing, because approved means posted", () => {
+    expect(decideApproval(s({ autoApproveMinStars: 4 }), 5)).toEqual({ autoApprove: false, autoPublish: false });
+    expect(decideApproval(s({ autoApproveMinStars: 4, autoPublish: false }), 4).autoApprove).toBe(false);
+  });
+  it("auto-approve and auto-publish are the same decision, never for 1-3 stars", () => {
     expect(decideApproval(s({ autoPublish: true }), 5)).toEqual({
       autoApprove: false,
       autoPublish: false,
@@ -191,7 +196,6 @@ describe("decideApproval with real settings (R4)", () => {
       autoApprove: true,
       autoPublish: true,
     });
-    expect(decideApproval(s({ autoApproveMinStars: 4 }), 5).autoPublish).toBe(false);
     expect(decideApproval(s({ autoApproveMinStars: 4, autoPublish: true }), 3)).toEqual({
       autoApprove: false,
       autoPublish: false,

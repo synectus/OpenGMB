@@ -58,7 +58,7 @@ describe("change sets name who drafted and who approved them", () => {
     const cs = await propose(org.manager);
     expect(cs).toMatchObject({ status: "pending_approval", createdByName: "Marcus", approvedByName: null });
     const ok = await run<{ changeSet: CS }>(org.approverA, "profile.approve", { id: cs.id });
-    expect(ok.changeSet).toMatchObject({ status: "approved", approvedByName: "Dr. Ramos" });
+    expect(ok.changeSet).toMatchObject({ status: "queued", approvedByName: "Dr. Ramos" }); // OM1: approving applies
     const got = await run<{ changeSet: CS }>(org.owner, "profile.changeSets.get", { id: cs.id });
     expect(got.changeSet).toMatchObject({ createdByName: "Marcus", approvedByName: "Dr. Ramos" });
     const listed = await run<{ changeSets: CS[] }>(org.owner, "profile.changeSets.list", { workspaceId: org.a });
