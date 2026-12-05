@@ -91,7 +91,7 @@ describe("R6 assign reviews and internal notes", () => {
   it("assigns with a due date and a note, notifies the assignee, and audits without the note text", async () => {
     const t = await setup();
     const r = await t.review();
-    const due = "2026-12-01T10:00:00.000Z";
+    const due = new Date(Date.now() + 7 * 86_400_000).toISOString(); // relative to the clock so "not overdue" stays true
     const out = (await run(t.owner.actor, "reviews.assign", {
       reviewId: r.id,
       assigneeUserId: t.manager.id,
