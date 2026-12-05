@@ -47,7 +47,13 @@ export function mapOverview(result: unknown): DomainOverview | null {
   };
 }
 
-/** `result[0]` of ranked_keywords: DataForSEO's order is kept. */
+/** Null sorts after any number (a missing position is 0 and also sorts last). */
+const cmpDesc = (a: number | null, b: number | null) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : b - a);
+
+const pos = (n: number) => (n > 0 ? n : Number.POSITIVE_INFINITY);
+const cmpPos = (a: number, b: number) => (pos(a) === pos(b) ? 0 : pos(a) - pos(b));
+
+/** `result[0]` of ranked_keywords, ordered by estimated visits desc, position asc (best rank first, missing last), monthly searches desc, keyword asc. The provider picks the 100 rows by the same first two keys (see run-domain.ts), so this sort only orders what it returned. */
 export function mapRankedKeywords(result: unknown): { total: number; items: RankedKeyword[] } {
   const r = rec(result);
   const raw = Array.isArray(r.items) ? r.items : [];
@@ -68,10 +74,17 @@ export function mapRankedKeywords(result: unknown): { total: number; items: Rank
       isNew: rec(serp.rank_changes).is_new === true,
     });
   }
+  items.sort(
+    (a, b) =>
+      cmpDesc(a.etv, b.etv) ||
+      cmpPos(a.position, b.position) ||
+      cmpDesc(a.searchVolume, b.searchVolume) ||
+      (a.keyword < b.keyword ? -1 : a.keyword > b.keyword ? 1 : 0),
+  );
   return { total: num(r.total_count) || items.length, items };
 }
 
-/** `result[0]` of relevant_pages, highest estimated traffic first (the order DataForSEO was asked for is not guaranteed). */
+/** `result[0]` of relevant_pages: estimated traffic desc, then keyword count desc, then URL asc (the order DataForSEO was asked for is not guaranteed). */
 export function mapTopPages(result: unknown): { total: number; items: TopPage[] } {
   const r = rec(result);
   const raw = Array.isArray(r.items) ? r.items : [];
@@ -82,6 +95,6 @@ export function mapTopPages(result: unknown): { total: number; items: TopPage[] 
     const o = rec(rec(rec(it).metrics).organic);
     items.push({ url, etv: num(o.etv), keywords: num(o.count), top3: num(o.pos_1) + num(o.pos_2_3) });
   }
-  items.sort((a, b) => b.etv - a.etv);
+  items.sort((a, b) => b.etv - a.etv || b.keywords - a.keywords || (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
   return { total: num(r.total_count) || items.length, items };
 }

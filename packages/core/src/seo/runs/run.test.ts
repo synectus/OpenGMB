@@ -1,11 +1,12 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createDb, platformDfsSpend, seoDomainSnapshots, seoKeywordLists, seoRuns, seoSavedKeywords, seoSites } from "@opengmb/db";
-import { SEO_RUNS } from "../../config/seo";
+import { SEO_PLANNER, SEO_RUNS } from "../../config/seo";
 import { DfsRetryableError } from "../../geogrid/drivers/errors";
 import { MockGoogleClient } from "../../google/mock-client";
 import { bumpCounter, readCounter } from "../../limits/counters";
 import { makeKit } from "../../testkit";
+import { plannerSelection, type PlannerResult } from "../planner/cells";
 import { ADS_COUNTER_KIND } from "../keywords/run";
 import { fixtureKeywordTransport, type SeoRunTransport } from "../keywords/transport";
 import { runSeoJob, sweepStaleSeoRuns } from "./run";
@@ -402,6 +403,164 @@ describe("SEO2 paid run job", () => {
 
   it("16. the sweep fails a stale queued domain run with charge 0", async () => {
     const { run, org } = await mkDomain({ dataSource: "live", withSpend: true });
+    const now = freshNow();
+    await db.update(seoRuns).set({ createdAt: new Date(now.getTime() - SEO_RUNS.sweepQueuedAfterMs - 60_000) }).where(eq(seoRuns.id, run.id));
+    expect((await sweepStaleSeoRuns(db, { now, orgIds: [org.orgId] })).failed).toBe(1);
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "failed", error: "stale" });
+    expect(Number(r.chargedUsd)).toBe(0);
+  });
+});
+
+/** SEO4 planner runs. */
+const CITIES = ["Austin", "Dallas", "New York", "Travis County", "Austin TX"].map((c) => `${c},Texas,United States`);
+const SERVICES = Array.from({ length: 10 }, (_, i) => `service ${String.fromCharCode(97 + i)}`);
+async function mkPlanner(p: { dataSource?: "fixture" | "live"; byo?: boolean; withSpend?: boolean; services?: string[]; orgId?: { org: Awaited<ReturnType<typeof kit.makeOrg>> } } = {}) {
+  const org = p.orgId?.org ?? (await kit.makeOrg());
+  const sel = plannerSelection({ services: p.services ?? SERVICES, cities: CITIES });
+  let spendId: string | null = null;
+  if (p.withSpend) spendId = (await db.insert(platformDfsSpend).values({ kind: "seo_planner", costUsd: "0.0900" }).returning({ id: platformDfsSpend.id }))[0]!.id;
+  const [run] = await db.insert(seoRuns).values({
+    orgId: org.orgId, workspaceId: org.a, kind: "planner", countryIso: "US", languageCode: SEO_PLANNER.languageCode,
+    cacheKey: `planner|${Math.random()}`, dataSource: p.dataSource ?? "fixture", byo: p.byo ?? false, status: "queued",
+    estimateChargeUsd: "0.1200", providerEstimateUsd: "0.090000", spendId, result: sel,
+  }).returning();
+  return { org, sel, run: run! };
+}
+type AdsArg = Parameters<SeoRunTransport["adsVolume"]>[0];
+function adsT(p: { cost?: number; nulls?: boolean; fail?: boolean; log?: AdsArg[] } = {}): SeoRunTransport {
+  const fx = fixtureKeywordTransport();
+  return {
+    ...fx,
+    fixture: false,
+    adsVolume: async (q) => {
+      p.log?.push(q);
+      if (p.fail) throw new DfsRetryableError(50000, "down");
+      const r = await fx.adsVolume(q);
+      return { items: p.nulls ? r.items.map((i) => ({ ...i, search_volume: null })) : r.items, costUsd: p.cost ?? 0 };
+    },
+  };
+}
+const resultOf = (r: { result: unknown }) => r.result as PlannerResult;
+
+describe("SEO4 planner run job", () => {
+  it("P1. fixture, 10 services x 5 cities: queued, running with started_at, done; 50 cells with a number; no ledger row, no Ads counter", async () => {
+    const { run } = await mkPlanner();
+    const now = freshNow();
+    const counter = () => readCounter(db, "platform", ADS_COUNTER_KIND, now.toISOString().slice(0, 16));
+    const before = await counter();
+    expect(await runSeoJob(db, run.id, { now })).toEqual({ outcome: "done" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "done", note: null, startedAt: now });
+    console.log("planner cells", resultOf(r).cells.length);
+    expect(resultOf(r).cells).toHaveLength(50);
+    expect(resultOf(r).cells.every((c) => typeof c.volume === "number")).toBe(true);
+    expect(Number(r.chargedUsd)).toBe(0);
+    expect(await counter()).toBe(before);
+  });
+
+  it("P2. live source with a call log: exactly one adsVolume call at the country code, no location name, only the sent keywords", async () => {
+    const { run, sel } = await mkPlanner({ dataSource: "live", withSpend: true, services: ["crown", "bridge (x)", "implant"] });
+    const log: AdsArg[] = [];
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: adsT({ log, cost: 0.09 }) })).toEqual({ outcome: "done" });
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({ locationCode: 2840, languageCode: "en" });
+    expect(log[0]!.locationName).toBeUndefined();
+    expect(log[0]!.keywords).toEqual(sel.keywords);
+    expect(log[0]!.keywords).toHaveLength(10);
+    expect(sel.cells.filter((c) => !c.sent)).toHaveLength(5);
+    const cells = resultOf(await reload(run.id)).cells;
+    expect(cells.filter((c) => !c.sent).every((c) => c.volume === null)).toBe(true);
+  });
+
+  it("P3. every answer has search_volume null: done with note no_data, 50 cells with null", async () => {
+    const { run } = await mkPlanner({ dataSource: "live", withSpend: true });
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: adsT({ nulls: true, cost: 0.09 }) })).toEqual({ outcome: "done" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "done", note: "no_data" });
+    expect(resultOf(r).cells).toHaveLength(50);
+    expect(resultOf(r).cells.every((c) => c.volume === null)).toBe(true);
+  });
+
+  it("P4. the call throws: failed, charge 0, the requested selection is kept without values", async () => {
+    const { run, sel } = await mkPlanner({ dataSource: "live", withSpend: true });
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: adsT({ fail: true }) })).toEqual({ outcome: "failed" });
+    const r = await reload(run.id);
+    expect(r.status).toBe("failed");
+    expect(Number(r.chargedUsd)).toBe(0);
+    expect(resultOf(r)).toEqual(sel);
+  });
+
+  it("P5. minute full in scope platform: deferred 60 s and still queued; with room it takes exactly one slot", async () => {
+    const full = await mkPlanner({ dataSource: "live", withSpend: true });
+    const now = freshNow();
+    for (let i = 0; i < 10; i++) await bumpCounter(db, "platform", ADS_COUNTER_KIND, now.toISOString().slice(0, 16));
+    const enq: number[] = [];
+    const log: AdsArg[] = [];
+    expect(await runSeoJob(db, full.run.id, { now, transport: adsT({ log }), enqueue: async (_id, sec) => void enq.push(sec) })).toEqual({ outcome: "deferred" });
+    expect(enq).toEqual([60]);
+    expect(log).toHaveLength(0);
+    expect((await reload(full.run.id)).status).toBe("queued");
+
+    const room = await mkPlanner({ dataSource: "live", withSpend: true });
+    const t2 = freshNow();
+    const counter = () => readCounter(db, "platform", ADS_COUNTER_KIND, t2.toISOString().slice(0, 16));
+    const before = await counter();
+    expect(await runSeoJob(db, room.run.id, { now: t2, clock: () => t2, transport: adsT({ cost: 0.09 }) })).toEqual({ outcome: "done" });
+    expect(await counter()).toBe(before + 1);
+  });
+
+  it("P6. BYO: the org's credentials sign the one call, the platform counter is not taken, charge 0; a removed key fails with byo_key_missing", async () => {
+    const org = await kit.makeOrg();
+    const login = `byo-${Math.random().toString(36).slice(2, 8)}@example.com`;
+    await kit.run(org.owner, "geogrid.byoKey.set", { login, password: `pw-${Math.random()}-SECRET` });
+    const { run } = await mkPlanner({ dataSource: "live", byo: true, orgId: { org } });
+    const logins: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+      const u = new URL(String(input));
+      if (!u.hostname.endsWith("dataforseo.com")) throw new Error(`unexpected request to ${u.hostname}`);
+      logins.push(Buffer.from(String((init?.headers as Record<string, string>).authorization).replace("Basic ", ""), "base64").toString().split(":")[0]!);
+      const body = (JSON.parse(String(init!.body)) as Record<string, unknown>[])[0]!;
+      expect(body.location_code).toBe(2840);
+      const items = (await fixtureKeywordTransport().adsVolume({ keywords: body.keywords as string[], locationCode: 2840, languageCode: "en" })).items;
+      return new Response(JSON.stringify({ status_code: 20000, tasks: [{ status_code: 20000, cost: 0.09, result: items }] }));
+    });
+    const now = freshNow();
+    const counter = () => readCounter(db, "platform", ADS_COUNTER_KIND, now.toISOString().slice(0, 16));
+    const before = await counter();
+    expect(await runSeoJob(db, run.id, { now, clock: () => now })).toEqual({ outcome: "done" });
+    expect(logins).toEqual([login]);
+    expect(await counter()).toBe(before);
+    expect(Number((await reload(run.id)).chargedUsd)).toBe(0);
+    const gone = await mkPlanner({ dataSource: "live", byo: true });
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("no request may be made");
+    });
+    expect(await runSeoJob(db, gone.run.id, { now: freshNow() })).toEqual({ outcome: "failed" });
+    expect(await reload(gone.run.id)).toMatchObject({ status: "failed", error: "byo_key_missing" });
+  });
+
+  it("P7. a stale running planner run is reclaimed; a late settle from an older claim changes nothing", async () => {
+    const { run } = await mkPlanner();
+    const t0 = freshNow();
+    await db.update(seoRuns).set({ status: "running", startedAt: new Date(t0.getTime() - SEO_RUNS.staleRunningMs - 1000) }).where(eq(seoRuns.id, run.id));
+    const fx = fixtureKeywordTransport();
+    const slow: SeoRunTransport = {
+      ...fx,
+      adsVolume: async (q) => {
+        await db.update(seoRuns).set({ startedAt: new Date(t0.getTime() + 1000) }).where(eq(seoRuns.id, run.id));
+        return fx.adsVolume(q);
+      },
+    };
+    expect(await runSeoJob(db, run.id, { now: t0, transport: slow })).toEqual({ outcome: "not_queued" });
+    const r = await reload(run.id);
+    expect(r.status).toBe("running");
+    expect(resultOf(r).cells.every((c) => c.volume === null)).toBe(true);
+    expect(await runSeoJob(db, run.id, { now: new Date(t0.getTime() + SEO_RUNS.staleRunningMs + 5000) })).toEqual({ outcome: "done" });
+  });
+
+  it("P8. the sweep fails a stale queued planner run with charge 0", async () => {
+    const { run, org } = await mkPlanner({ dataSource: "live", withSpend: true });
     const now = freshNow();
     await db.update(seoRuns).set({ createdAt: new Date(now.getTime() - SEO_RUNS.sweepQueuedAfterMs - 60_000) }).where(eq(seoRuns.id, run.id));
     expect((await sweepStaleSeoRuns(db, { now, orgIds: [org.orgId] })).failed).toBe(1);

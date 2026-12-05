@@ -179,6 +179,7 @@ export { aiVisibilityGet, aiVisibilityRunNow, aiVisibilityUpdate } from "./aiVis
 export { seoCitiesSearch, seoKeywordsEstimate, seoKeywordsGet, seoKeywordsResearch } from "./seoKeywords";
 export { seoListsGet, seoListsRefresh, seoListsRemove, seoListsSave } from "./seoLists";
 export { seoSerpCheck, seoSerpGet } from "./seoSerp";
+export { seoPlannerGet, seoPlannerRun } from "./seoPlanner";
 export { seoSitesGet, seoSitesRefresh, seoSitesRemove, seoSitesSave } from "./seoSites";
 export { rankingsList, rankingsSetFavorite, rankingsTrack, rankingsUntrack } from "./rankings";
 export {
@@ -397,6 +398,7 @@ import { aiVisibilityGet, aiVisibilityRunNow, aiVisibilityUpdate } from "./aiVis
 import { seoCitiesSearch, seoKeywordsEstimate, seoKeywordsGet, seoKeywordsResearch } from "./seoKeywords";
 import { seoListsGet, seoListsRefresh, seoListsRemove, seoListsSave } from "./seoLists";
 import { seoSerpCheck, seoSerpGet } from "./seoSerp";
+import { seoPlannerGet, seoPlannerRun } from "./seoPlanner";
 import { seoSitesGet, seoSitesRefresh, seoSitesRemove, seoSitesSave } from "./seoSites";
 import {
   geogridCompetitors,
@@ -587,6 +589,8 @@ export const actions: readonly AnyAction[] = [
   seoSitesSave,
   seoSitesRemove,
   seoSitesRefresh,
+  seoPlannerGet,
+  seoPlannerRun,
   geogridByoKeyGet,
   geogridByoKeySet,
   geogridByoKeyDelete,

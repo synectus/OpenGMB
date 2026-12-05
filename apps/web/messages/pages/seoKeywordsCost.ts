@@ -42,6 +42,11 @@ export default namespace({
       noData: "Google data has no rankings for this domain in {country}. This check cost {price}.",
       failed: "The check failed. You were not charged.",
     },
+    planner: {
+      cached: "Free now: stored result from {date}.",
+      noData: "Google has no search volume for these phrases in {country}. This check cost {price}.",
+      failed: "The check failed. You were not charged.",
+    },
     history: { charged: "Charged {price}" },
   },
   hi: {
@@ -82,6 +87,11 @@ export default namespace({
       noData: "Google डेटा में {country} में इस डोमेन की कोई रैंकिंग नहीं है। इस जाँच की लागत {price} रही।",
       failed: "जाँच पूरी नहीं हुई। आपसे कुछ चार्ज नहीं हुआ।",
     },
+    planner: {
+      cached: "अभी मुफ्त: {date} का सहेजा हुआ नतीजा।",
+      noData: "{country} में इन वाक्यांशों के लिए Google के पास खोज संख्या नहीं है। इस जांच में {price} लगे।",
+      failed: "जांच पूरी नहीं हुई। आपसे कुछ चार्ज नहीं हुआ।",
+    },
     history: { charged: "{price} चार्ज हुआ" },
   },
   es: {
@@ -121,6 +131,11 @@ export default namespace({
       cached: "Gratis ahora: resultado guardado del {date}.",
       noData: "Los datos de Google no tienen posiciones para este dominio en {country}. Esta revisión costó {price}.",
       failed: "La revisión no terminó. No se te cobró nada.",
+    },
+    planner: {
+      cached: "Gratis ahora: resultado guardado del {date}.",
+      noData: "Google no tiene volumen de búsqueda para estas frases en {country}. Esta comprobación costó {price}.",
+      failed: "La comprobación no terminó. No se te cobró nada.",
     },
     history: { charged: "Se cobraron {price}" },
   },

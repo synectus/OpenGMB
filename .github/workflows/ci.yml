@@ -86,6 +86,7 @@ jobs:
           packages/core/src/seoLists.test.ts
           packages/core/src/seoSerp.test.ts
           packages/core/src/seoSites.test.ts
+          packages/core/src/seoPlanner.test.ts
           packages/core/src/seo/runs/run.test.ts
           apps/web/lib/public-paths.test.ts
           apps/web/lib/rank-live-badge.test.ts

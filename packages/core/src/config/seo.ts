@@ -20,7 +20,7 @@ export const SEO_PRICES = {
     perMinutePerAccount: 12,
     sourceUrl: "https://dataforseo.com/pricing/keywords-data/google-ads",
     docsUrl: "https://docs.dataforseo.com/v3/keywords_data/google_ads/search_volume/live/",
-    verifiedOn: "2026-11-12",
+    verifiedOn: "2026-11-17",
   },
   serpLive: {
     /** Google Organic SERP API, Live mode: USD per SERP page of 10 results (depth above 10 adds one page per 10). */
@@ -104,6 +104,19 @@ export const SEO_SITES = {
   cacheDays: 7,
   // A transient provider failure heals the next day, and a customer never pays twice in a day for the same incomplete result.
   partialCacheHours: 24,
+  historyShown: 10,
+  languageCode: "en",
+} as const;
+
+/** SEO4 service x city planner (our own choices). One Google Ads task per run; data is monthly, so 7 days matches SEO1 and SEO2. */
+export const SEO_PLANNER = {
+  maxServices: 20,
+  maxCities: 10,
+  serviceMinChars: 2,
+  serviceMaxChars: 80,
+  /** v1 keyword pattern: "{service} {city}", asked at the country. Part of the cache key. */
+  pattern: "service_city",
+  cacheDays: 7,
   historyShown: 10,
   languageCode: "en",
 } as const;

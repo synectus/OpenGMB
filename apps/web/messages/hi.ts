@@ -78,6 +78,7 @@ const hi: Messages = {
       "Keyword research": "कीवर्ड रिसर्च",
       "Keyword lists": "कीवर्ड सूचियाँ",
       Sites: "साइटें",
+      "Service planner": "सेवा प्लानर",
       Reports: "रिपोर्ट",
       "AI agents": "एआई एजेंट",
       Settings: "सेटिंग्स",

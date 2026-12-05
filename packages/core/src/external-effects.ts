@@ -61,6 +61,7 @@ export const INTERNAL_ACTIONS: ReadonlySet<string> = new Set([
   "seo.sites.save",
   "seo.sites.remove",
   "seo.sites.refresh",
+  "seo.planner.run",
   "ai.draftPost",
   "ai.draftPostVariants",
   "ai.draftReplies",

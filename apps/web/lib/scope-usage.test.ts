@@ -60,6 +60,7 @@ const MANIFEST: Record<string, { mode: Mode; files?: string[] }> = {
   "seo/lists/page.tsx": { mode: "works" },
   "seo/serp/page.tsx": { mode: "works" },
   "seo/sites/page.tsx": { mode: "works" },
+  "seo/planner/page.tsx": { mode: "works" },
   "account/page.tsx": { mode: "org-wide" },
   "workspaces/page.tsx": { mode: "org-wide" },
   "settings/page.tsx": { mode: "org-wide" },

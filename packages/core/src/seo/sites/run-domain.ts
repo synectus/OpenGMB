@@ -27,7 +27,7 @@ export async function runDomainCalls(transport: SeoRunTransport, run: { targetDo
   const base = { target: run.targetDomain, locationCode: run.locationCode, languageCode: run.languageCode };
   const [ov, rk, pg] = await Promise.allSettled([
     transport.labsDomain("overview", { ...base, limit: 1 }),
-    transport.labsDomain("ranked_keywords", { ...base, limit: SEO_SITES.rankedKeywordsLimit, orderBy: ["ranked_serp_element.serp_item.etv,desc", "keyword_data.keyword_info.search_volume,desc"] }),
+    transport.labsDomain("ranked_keywords", { ...base, limit: SEO_SITES.rankedKeywordsLimit, orderBy: ["ranked_serp_element.serp_item.etv,desc", "ranked_serp_element.serp_item.rank_group,asc", "keyword_data.keyword_info.search_volume,desc"] }),
     transport.labsDomain("relevant_pages", { ...base, limit: SEO_SITES.topPagesLimit, orderBy: ["metrics.organic.etv,desc"] }),
   ]);
   const snapshots: DomainSnapshot[] = [];

@@ -22,7 +22,7 @@ export function assertCountry(countryIso: string): string {
 }
 
 /** Fill the country's geotargets when it has none or the newest row is older than registryMaxAgeDays. Free call. */
-async function ensureRegistry(db: Db, iso: string, now: Date, transport: KeywordTransport): Promise<void> {
+export async function ensureRegistry(db: Db, iso: string, now: Date, transport: KeywordTransport): Promise<void> {
   const [row] = await db.select({ newest: max(dfsGeoLocations.fetchedAt) }).from(dfsGeoLocations).where(eq(dfsGeoLocations.countryIso, iso));
   const newest = row?.newest;
   if (newest && now.getTime() - newest.getTime() < SEO_KEYWORDS.registryMaxAgeDays * 86_400_000) return;

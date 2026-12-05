@@ -76,6 +76,7 @@ const en = {
       "Keyword research": "Keyword research",
       "Keyword lists": "Keyword lists",
       Sites: "Sites",
+      "Service planner": "Service planner",
       Reports: "Reports",
       "AI agents": "AI agents",
       Settings: "Settings",

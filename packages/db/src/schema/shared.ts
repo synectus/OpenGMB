@@ -2051,7 +2051,7 @@ export const seoSites = pgTable(
   (t) => [uniqueIndex("seo_sites_ws_domain_unique").on(t.workspaceId, t.domain), index("seo_sites_org_idx").on(t.orgId)],
 );
 
-export const seoRunKinds = ["serp", "list_metrics", "domain"] as const;
+export const seoRunKinds = ["serp", "list_metrics", "domain", "planner"] as const;
 /** SEO2: a paid SEO call (SERP view or list refresh). Same lifecycle and money columns as seo_keyword_research_runs. */
 export const seoRuns = pgTable(
   "seo_runs",
@@ -2081,7 +2081,7 @@ export const seoRuns = pgTable(
     providerCostUsd: numeric("provider_cost_usd", { precision: 12, scale: 6 }),
     chargedUsd: numeric("charged_usd", { precision: 12, scale: 4 }),
     spendId: uuid("spend_id"),
-    /** serp: { items, own }; list_metrics: { keywords }; domain: { missing?: string[] } */
+    /** serp: { items, own }; list_metrics: { keywords }; domain: { missing?: string[] }; planner: PlannerResult (services, cities, keywords, cells) */
     result: jsonb("result").notNull().default({}),
     note: text("note"),
     error: text("error"),

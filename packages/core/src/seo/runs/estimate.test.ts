@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SEO_PRICES, SEO_SERP, SEO_SITES } from "../../config/seo";
 import { chargeShownUsd } from "../money";
-import { domainCacheKey, domainEstimateUsd, listCacheKey, listEstimateUsd, serpCacheKey, serpEstimateUsd } from "./estimate";
+import { domainCacheKey, domainEstimateUsd, listCacheKey, listEstimateUsd, plannerCacheKey, plannerEstimateUsd, serpCacheKey, serpEstimateUsd } from "./estimate";
 
 describe("SEO2 estimates", () => {
   it("SERP: one page price per 10 results of depth", () => {
@@ -42,5 +42,21 @@ describe("SEO2 estimates", () => {
     expect(k).not.toBe(domainCacheKey({ ...base, countryIso: "GB" }));
     expect(k).not.toBe(domainCacheKey({ ...base, workspaceId: "w2" }));
     expect(k).not.toBe(domainCacheKey({ ...base, languageCode: "es" }));
+  });
+});
+
+describe("SEO4 planner estimate and cache key", () => {
+  it("one Google Ads task, whatever the matrix size", () => {
+    expect(plannerEstimateUsd()).toBe(SEO_PRICES.googleAdsLive.perTaskUsd);
+    console.log("planner shown", chargeShownUsd(plannerEstimateUsd(), 28));
+    expect(chargeShownUsd(plannerEstimateUsd(), 28)).toBeGreaterThan(0);
+  });
+  it("cache key ignores keyword order and changes with every part", () => {
+    const base = { workspaceId: "w", locationId: "l", countryIso: "us", languageCode: "EN", keywords: ["b", "a"] };
+    const k = plannerCacheKey(base);
+    expect(k.startsWith("planner|")).toBe(true);
+    expect(k).toBe(plannerCacheKey({ ...base, keywords: ["a", "b"], countryIso: "US", languageCode: "en" }));
+    for (const o of [{ workspaceId: "x" }, { locationId: "x" }, { countryIso: "IN" }, { languageCode: "es" }, { keywords: ["a", "c"] }]) expect(plannerCacheKey({ ...base, ...o })).not.toBe(k);
+    expect(plannerCacheKey({ ...base, keywords: Array.from({ length: 200 }, (_, i) => "keyword number " + i) }).length).toBeLessThanOrEqual(200);
   });
 });

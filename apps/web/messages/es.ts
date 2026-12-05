@@ -78,6 +78,7 @@ const es: Messages = {
       "Keyword research": "Investigación de palabras clave",
       "Keyword lists": "Listas de palabras clave",
       Sites: "Sitios",
+      "Service planner": "Planificador de servicios",
       Reports: "Informes",
       "AI agents": "Agentes de IA",
       Settings: "Ajustes",

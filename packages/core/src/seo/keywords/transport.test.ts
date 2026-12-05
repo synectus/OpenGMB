@@ -65,4 +65,19 @@ describe("keyword transport", () => {
     const some = liveKeywordTransport({ fetch: answer({ status_code: 20000, result: [{ items: [{ keyword: "a" }, { keyword: "b" }] }] }), credentials: creds });
     expect((await some.labs("ideas", { seed: "x", locationCode: 1, languageCode: "en", limit: 5 })).costUsd).toBeCloseTo(SEO_PRICES.labs.perTaskUsd + 2 * SEO_PRICES.labs.perRowUsd, 6);
   });
+  it("SEO4: adsVolume posts location_code for a country and no location_name; location_name still works", async () => {
+    const calls: Record<string, unknown>[] = [];
+    const fake: typeof fetch = async (_url, init) => {
+      calls.push((JSON.parse(String(init!.body)) as Record<string, unknown>[])[0]!);
+      return new Response(JSON.stringify({ status_code: 20000, tasks: [{ status_code: 20000, cost: 0.09, result: [] }] }));
+    };
+    const t = liveKeywordTransport({ fetch: fake, credentials: async () => ({ login: "l", password: "p" }) });
+    await t.adsVolume({ keywords: ["a"], locationCode: 2840, languageCode: "en" });
+    expect(calls[0]).toEqual({ keywords: ["a"], location_code: 2840, language_code: "en" });
+    await t.adsVolume({ keywords: ["a"], locationName: "Austin,Texas,United States", languageCode: "en" });
+    expect(calls[1]).toEqual({ keywords: ["a"], location_name: "Austin,Texas,United States", language_code: "en" });
+    const ads = await fixtureKeywordTransport().adsVolume({ keywords: ["a", "b"], locationCode: 2840, languageCode: "en" });
+    expect(ads.items.map((i) => i.keyword)).toEqual(["a", "b"]);
+    expect(ads.costUsd).toBe(0);
+  });
 });

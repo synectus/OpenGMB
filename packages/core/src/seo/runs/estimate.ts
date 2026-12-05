@@ -1,4 +1,5 @@
-import { SEO_PRICES, SEO_SERP, SEO_SITES } from "../../config/seo";
+import { createHash } from "node:crypto";
+import { SEO_PLANNER, SEO_PRICES, SEO_SERP, SEO_SITES } from "../../config/seo";
 import { normalizeSeed } from "../keywords/estimate";
 
 /** DataForSEO cost upper bound (USD, before markup) of one SERP view: one page per 10 results of depth. */
@@ -29,4 +30,15 @@ export function domainEstimateUsd(): number {
 /** One stored result per workspace, domain, country and language: another workspace never reuses it. */
 export function domainCacheKey(p: { workspaceId: string; domain: string; countryIso: string; languageCode: string }): string {
   return ["domain", p.workspaceId, p.domain.toLowerCase(), p.countryIso.toUpperCase(), p.languageCode.toLowerCase()].join("|");
+}
+
+/** One Google Ads Live task whatever the number of keywords. */
+export function plannerEstimateUsd(): number {
+  return SEO_PRICES.googleAdsLive.perTaskUsd;
+}
+
+/** The keyword set is hashed (200 keywords can pass the btree entry limit of the cache index). Shared by the same workspace and location only. */
+export function plannerCacheKey(p: { workspaceId: string; locationId: string; countryIso: string; languageCode: string; keywords: string[] }): string {
+  const hash = createHash("sha256").update(JSON.stringify([...p.keywords].sort())).digest("hex");
+  return ["planner", p.workspaceId, p.locationId, p.countryIso.toUpperCase(), p.languageCode.toLowerCase(), SEO_PLANNER.pattern, hash].join("|");
 }

@@ -24,7 +24,8 @@ export type KeywordTransport = {
   /** True for the offline transport: its data is sample data and must never be stored as the real thing. */
   fixture?: boolean;
   labs(kind: LabsKind, q: { seed: string; locationCode: number; languageCode: string; limit: number }): Promise<{ items: LabsItem[]; costUsd: number }>;
-  adsVolume(q: { keywords: string[]; locationName: string; languageCode: string }): Promise<{ items: AdsItem[]; costUsd: number }>;
+  /** One location: a city geotarget name (SEO1, SEO2) or a country location code (SEO4). */
+  adsVolume(q: { keywords: string[]; languageCode: string } & ({ locationName: string; locationCode?: never } | { locationCode: number; locationName?: never })): Promise<{ items: AdsItem[]; costUsd: number }>;
   adsLocations(countryIso: string): Promise<GeoRow[]>;
 };
 
@@ -99,7 +100,7 @@ export function liveKeywordTransport(opts: { fetch?: typeof fetch; credentials?:
       return { items, costUsd: cost ?? SEO_PRICES.labs.perTaskUsd + items.length * SEO_PRICES.labs.perRowUsd };
     },
     async adsVolume(q) {
-      const { task, cost } = await call(SEO_ENDPOINTS.adsSearchVolume, { keywords: q.keywords, location_name: q.locationName, language_code: q.languageCode });
+      const { task, cost } = await call(SEO_ENDPOINTS.adsSearchVolume, { keywords: q.keywords, ...(q.locationCode !== undefined ? { location_code: q.locationCode } : { location_name: q.locationName }), language_code: q.languageCode });
       return { items: (task.result ?? []) as AdsItem[], costUsd: cost ?? SEO_PRICES.googleAdsLive.perTaskUsd };
     },
     async labsOverview(q) {
@@ -158,7 +159,7 @@ export function fixtureKeywordTransport(): SeoRunTransport {
       return { items: [...(seed ? [seed] : []), ...items], costUsd: 0 };
     },
     async adsVolume(q) {
-      return { items: q.keywords.map((k) => fixtureAdsItem(k, q.locationName)), costUsd: 0 };
+      return { items: q.keywords.map((k) => fixtureAdsItem(k, q.locationName ?? String(q.locationCode))), costUsd: 0 };
     },
     async labsOverview(q) {
       return { items: q.keywords.map(fixtureLabsItem), costUsd: 0 };

@@ -16,6 +16,7 @@ import { workerAudit } from "../../reviews/reply-state";
 import { isAdsKeyword } from "../ported/openseo/ads-keyword";
 import { mapLabsItems } from "../ported/openseo/labs-items";
 import { adsMinuteFull, adsScope, takeSlotWithWait, type KeywordRunDeps, type SeoKeywordRow } from "../keywords/run";
+import { fillCells, type PlannerResult } from "../planner/cells";
 import { runDomainCalls, type DomainSnapshot } from "../sites/run-domain";
 import { fixtureKeywordTransport, liveKeywordTransport, type SeoRunTransport } from "../keywords/transport";
 
@@ -61,10 +62,11 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
   const live = run.dataSource === "live" && !byo;
   const scope = adsScope(run, byo);
   const hasCity = run.kind === "list_metrics" && !!run.cityLocationName;
+  const usesAds = hasCity || run.kind === "planner";
 
   // Google Ads Live is limited per minute: wait and stay queued. The slot itself is taken just before the Ads call;
   // this look only avoids paying for Labs when the minute is already full.
-  if (hasCity && run.dataSource !== "fixture" && (await adsMinuteFull(db, now, scope))) {
+  if (usesAds && run.dataSource !== "fixture" && (await adsMinuteFull(db, now, scope))) {
     await enqueueLater(db, runId, 60, deps);
     return { outcome: "deferred" };
   }
@@ -142,6 +144,19 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
     } catch (e) {
       error = note(e);
     }
+  } else if (run.kind === "planner") {
+    // One Google Ads task at the country for every sent keyword: a single answer or a single failure, never a partial matrix.
+    const requested = run.result as PlannerResult;
+    try {
+      if (run.dataSource !== "fixture" && !(await takeSlotWithWait(db, deps, scope))) throw Object.assign(new Error("ads_rate_limit"), { name: "ads_rate_limit" });
+      const ads = await transport.adsVolume({ keywords: requested.keywords, locationCode, languageCode: run.languageCode });
+      providerTotal += ads.costUsd;
+      const cells = fillCells(requested.cells, ads.items);
+      if (!cells.some((c) => c.sent && c.volume !== null)) resultNote = "no_data";
+      result = { ...requested, cells };
+    } catch (e) {
+      error = note(e);
+    }
   } else {
     const requested = ((run.result as { requested?: string[] }).requested ?? []).slice(0, 700);
     try {
@@ -181,7 +196,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
   if (accountError && !byo) {
     const e = accountError as DfsAccountError;
     await (deps.alert ?? sendAlert)(
-      `SEO ${run.kind === "serp" ? "Google results" : run.kind === "domain" ? "domain overview" : "keyword list"}: DataForSEO refused our account (${e.code})`,
+      `SEO ${run.kind === "serp" ? "Google results" : run.kind === "domain" ? "domain overview" : run.kind === "planner" ? "service planner" : "keyword list"}: DataForSEO refused our account (${e.code})`,
       `Run ${runId} could not be completed: ${e.message}. Check the balance, the daily cost limit and the IP whitelist in the DataForSEO dashboard.`,
     ).catch((err) => console.error("[seo-runs] alert failed", err));
   }
@@ -201,7 +216,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
       .set({
         status: failed ? "failed" : "done",
         // A failed run keeps what it was requested for, so the history still says where it was to search.
-        result: failed ? (run.kind === "serp" ? { searched: (run.result as { searched?: unknown }).searched ?? null } : {}) : result,
+        result: failed ? (run.kind === "serp" ? { searched: (run.result as { searched?: unknown }).searched ?? null } : run.kind === "planner" ? run.result : {}) : result,
         error,
         note: resultNote,
         providerCostUsd: providerTotal.toFixed(6),
@@ -236,7 +251,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
     }
     if (live) {
       if (run.spendId) await tx.update(platformDfsSpend).set({ costUsd: providerTotal.toFixed(4) }).where(eq(platformDfsSpend.id, run.spendId));
-      await debit(tx, { orgId: run.orgId, reason: "scan", refId: `${{ serp: "seo_serp", list_metrics: "seo_list", domain: "seo_domain" }[run.kind]}:${run.id}`, microUsd: usdToMicro(charged), now });
+      await debit(tx, { orgId: run.orgId, reason: "scan", refId: `${{ serp: "seo_serp", list_metrics: "seo_list", domain: "seo_domain", planner: "seo_planner" }[run.kind]}:${run.id}`, microUsd: usdToMicro(charged), now });
     }
     await workerAudit(tx, run.orgId)({
       action: failed ? "seo.run.failed" : "seo.run.done",

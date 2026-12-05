@@ -68,6 +68,7 @@ const NAV: { label: string | null; items: Def[] }[] = [
       { href: "/seo/keywords", label: "Keyword research", icon: "chart", permission: "geogrid:read" },
       { href: "/seo/lists", label: "Keyword lists", icon: "chart", permission: "geogrid:read" },
       { href: "/seo/sites", label: "Sites", icon: "chart", permission: "geogrid:read" },
+      { href: "/seo/planner", label: "Service planner", icon: "chart", permission: "geogrid:read" },
     ],
   },
   {
