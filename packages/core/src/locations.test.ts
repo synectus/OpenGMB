@@ -256,6 +256,7 @@ describe("locations.import", () => {
       status: "active",
     });
     expect(row!.addressSummary).toContain("100 Sample Street");
+    expect(row!.primaryCategory).toBe("categories/gcid:dentist"); // OM3: kept at import, it decides the healthcare lock
     expect(row!.importedAt).toBeInstanceOf(Date);
 
     const audits = await db
@@ -438,10 +439,7 @@ describe("activate / deactivate", () => {
     })) as { results: { locationId: string; result: string }[] };
     expect(off.results.map((r) => r.result)).toEqual(["updated", "not_found"]);
 
-    // Same org, inactive: told to activate instead of importing a duplicate.
-    const same = await importAs(org1, org1.a, [loc(L1, A1)]);
-    expect(same.results[0]).toMatchObject({ result: "exists_inactive", locationId: row!.id });
-
+    // Another org imports it: the removed row is no obstacle.
     const other = await importAs(org2, org2.a, [loc(L1, A1)]);
     expect(other.results[0]!.result).toBe("imported");
 
@@ -845,5 +843,203 @@ describe("re-linking an orphaned location", () => {
     } finally {
       await db.delete(locations).where(eq(locations.googleLocationId, L3));
     }
+  });
+});
+
+describe("FX6: remove from OpenGMB, re-import, and claiming a stale copy", () => {
+  type Avail = { accounts: { locations: { locationName: string; claim: string | null; activeInAnotherOrg: boolean; importedLocationId: string | null }[] }[] };
+  const listed = async (o: Org, name: string) =>
+    ((await run(o.owner, "locations.listAvailable", { connectionId: o.connectionId })) as Avail).accounts
+      .flatMap((a) => a.locations)
+      .find((l) => l.locationName === name)!;
+  const rowsOf = (orgId: string) =>
+    db.select().from(locations).where(and(eq(locations.googleLocationId, L3), eq(locations.orgId, orgId)));
+  const actionsOf = async (orgId: string) =>
+    (await db.select().from(auditLog).where(eq(auditLog.orgId, orgId))).map((a) => a.action);
+
+  const daysAgo = (n: number) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
+  const disconnect = (o: Org) => run(o.owner, "googleConnections.disconnect", { id: o.connectionId });
+  const lostAtOf = async (orgId: string) => (await rowsOf(orgId))[0]!.connectionLostAt;
+
+  async function pair() {
+    await purge("locations", `google_location_id = '${L3}'`);
+    const owner = await makeOrg();
+    const taker = await makeOrg();
+    const first = await importAs(owner, owner.a, [loc(L3, A2)]);
+    expect(first.results[0]!.result).toBe("imported");
+    return { owner, taker, id: first.results[0]!.locationId! };
+  }
+  afterAll(async () => {
+    await purge("locations", `google_location_id = '${L3}'`);
+  });
+
+  it("a healthy copy of someone else is never taken: conflict, claim null, nothing changes", async () => {
+    const { owner, taker, id } = await pair();
+    expect(await listed(taker, L3)).toMatchObject({ activeInAnotherOrg: true, claim: null });
+    expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result).toBe("conflict");
+    expect((await rowsOf(owner.orgId))[0]).toMatchObject({ id, status: "active" });
+    expect(await rowsOf(taker.orgId)).toHaveLength(0);
+  });
+
+  it("a stale copy (disconnected for over a week) moves to the importer, history kept, both audited", async () => {
+    const { owner, taker, id } = await pair();
+    await disconnect(owner);
+    expect(await lostAtOf(owner.orgId)).toBeInstanceOf(Date);
+    await db.update(locations).set({ connectionLostAt: daysAgo(8) }).where(eq(locations.id, id));
+    expect(await listed(taker, L3)).toMatchObject({ activeInAnotherOrg: true, claim: "stale", importedLocationId: null });
+    const res = (await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!;
+    expect(res.result).toBe("taken_over");
+    expect((await rowsOf(owner.orgId))[0]).toMatchObject({ id, status: "inactive" });
+    const [mine] = await rowsOf(taker.orgId);
+    expect(mine).toMatchObject({ id: res.locationId, status: "active", connectionId: taker.connectionId });
+    expect(await actionsOf(owner.orgId)).toContain("location.released_by_claim");
+    expect(await actionsOf(taker.orgId)).toContain("location.claimed");
+    // Neither log names the other organization, its people or its location row.
+    const rowsFor = (orgId: string, action: string) =>
+      db.select().from(auditLog).where(and(eq(auditLog.orgId, orgId), eq(auditLog.action, action)));
+    const released = JSON.stringify(await rowsFor(owner.orgId, "location.released_by_claim"));
+    const claimed = JSON.stringify(await rowsFor(taker.orgId, "location.claimed"));
+    for (const other of [taker.orgId, taker.ownerUser.id, res.locationId!]) expect(released).not.toContain(other);
+    for (const other of [owner.orgId, owner.ownerUser.id, id]) expect(claimed).not.toContain(other);
+    expect(released).toContain("stale_copy");
+    expect((await verifyAuditChain(db, owner.orgId)).ok).toBe(true);
+    expect((await verifyAuditChain(db, taker.orgId)).ok).toBe(true);
+    // The old organization can no longer reactivate it (the one-active rule), and the new one can remove it again.
+    const back = (await run(owner.owner, "locations.setStatus", { locationIds: [id], status: "active" })) as { results: { result: string }[] };
+    expect(back.results[0]!.result).toBe("conflict");
+  });
+
+  it("a copy whose Google access was lost over a week ago is stale too", async () => {
+    const { owner, taker } = await pair();
+    await db.update(googleConnections).set({ accessLostAt: daysAgo(8) }).where(eq(googleConnections.id, owner.connectionId));
+    expect(await listed(taker, L3)).toMatchObject({ claim: "stale" });
+    expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result).toBe("taken_over");
+  });
+
+  it("a single bad refresh or a short gap never makes a copy claimable (7 day window)", async () => {
+    const { owner, taker, id } = await pair();
+    // A single invalid_grant, just now, and one 6 days ago: not stale.
+    for (const days of [0, 6]) {
+      await db.update(googleConnections).set({ accessLostAt: daysAgo(days) }).where(eq(googleConnections.id, owner.connectionId));
+      expect(await listed(taker, L3), `access lost ${days}d ago`).toMatchObject({ claim: null });
+      expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result).toBe("conflict");
+    }
+    // Disconnected just now / 6 days ago: not stale either.
+    await db.update(googleConnections).set({ accessLostAt: null }).where(eq(googleConnections.id, owner.connectionId));
+    await disconnect(owner);
+    for (const days of [0, 6]) {
+      await db.update(locations).set({ connectionLostAt: daysAgo(days) }).where(eq(locations.id, id));
+      expect(await listed(taker, L3), `disconnected ${days}d ago`).toMatchObject({ claim: null });
+      expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result).toBe("conflict");
+    }
+    expect((await rowsOf(owner.orgId))[0]).toMatchObject({ id, status: "active" });
+    expect(await rowsOf(taker.orgId)).toHaveLength(0);
+  });
+
+  it("the old org reconnecting inside the window keeps its location and clears the clock", async () => {
+    const { owner, taker, id } = await pair();
+    await disconnect(owner);
+    const { connectionId } = await seedMockGoogleConnection(db, owner.ownerUser.email);
+    const relinked = (await importAs({ ...owner, connectionId }, owner.a, [loc(L3, A2)])).results[0]!;
+    expect(relinked).toEqual({ locationName: L3, result: "relinked", locationId: id });
+    expect(await lostAtOf(owner.orgId)).toBeNull();
+    // Even 30 days later the location is linked, so it is not claimable.
+    expect(await listed(taker, L3)).toMatchObject({ claim: null });
+    expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result).toBe("conflict");
+  });
+
+  it("a location with no connection and no recorded time (legacy) is never claimable", async () => {
+    const { owner, taker, id } = await pair();
+    await db.update(locations).set({ connectionId: null, connectionLostAt: null }).where(eq(locations.id, id));
+    expect(await listed(taker, L3)).toMatchObject({ claim: null });
+    expect(owner.orgId).not.toBe(taker.orgId);
+  });
+
+  it("the same person owning both organizations can move it", async () => {
+    const { owner, taker, id } = await pair();
+    await db.insert(memberships).values({ orgId: owner.orgId, userId: taker.ownerUser.id, role: "owner" });
+    expect(await listed(taker, L3)).toMatchObject({ claim: "yours" });
+    expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result).toBe("taken_over");
+    expect((await rowsOf(owner.orgId))[0]).toMatchObject({ id, status: "inactive" });
+    expect(await actionsOf(owner.orgId)).toContain("location.released_by_claim");
+    expect(await actionsOf(taker.orgId)).toContain("location.claimed");
+  });
+
+  it("a co-manager (manager, admin or client role) in the healthy org cannot pull it", async () => {
+    for (const [role, ws] of [["manager", null], ["admin", null], ["client_viewer", "a"]] as const) {
+      const { owner, taker } = await pair();
+      await db.insert(memberships).values({ orgId: owner.orgId, userId: taker.ownerUser.id, role, workspaceId: ws ? owner.a : null });
+      expect(await listed(taker, L3), role).toMatchObject({ claim: null });
+      expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result, role).toBe("conflict");
+      expect((await rowsOf(owner.orgId))[0]!.status).toBe("active");
+    }
+  }, 30_000);
+
+  it("an owner of the old org who is only a manager in the importing org cannot pull it", async () => {
+    const { owner, taker } = await pair();
+    const u = `u-${uniq()}`;
+    await db.insert(users).values({ id: u, name: "M", email: `${u}@example.test` });
+    await db.insert(memberships).values([
+      { orgId: owner.orgId, userId: u, role: "owner" },
+      { orgId: taker.orgId, userId: u, role: "manager" },
+    ]);
+    const mgr = await loadActor(db, { userId: u, surface: "ui", actorType: "user", orgId: taker.orgId });
+    const avail = (await run(mgr, "locations.listAvailable", { connectionId: taker.connectionId })) as Avail;
+    expect(avail.accounts.flatMap((a) => a.locations).find((l) => l.locationName === L3)).toMatchObject({ claim: null });
+  });
+
+  it("the list says nothing about who holds a healthy copy", async () => {
+    const { owner, taker } = await pair();
+    const found = ((await run(taker.owner, "locations.listAvailable", { connectionId: taker.connectionId })) as Avail).accounts
+      .flatMap((a) => a.locations)
+      .find((l) => l.locationName === L3);
+    const entry = JSON.stringify(found);
+    for (const secret of [owner.orgId, owner.a, owner.b, owner.ownerUser.id, owner.ownerUser.email]) expect(entry).not.toContain(secret);
+    expect(found).toMatchObject({ importedWorkspace: null, importedLocationId: null, claim: null });
+  });
+
+  it("removing a location never calls Google", async () => {
+    const { owner, id } = await pair();
+    // Every queued job that mentions this location, whatever the queue: removing it must add none.
+    const jobsFor = async () => (await sql`select count(*)::int as n from pgboss.job where data::text like ${"%" + id + "%"}`)[0]!.n as number;
+    const syncsFor = async () => (await db.select().from(reviewSyncs).where(eq(reviewSyncs.locationId, id))).length;
+    const [jobsBefore, syncsBefore] = [await jobsFor(), await syncsFor()];
+    expect(jobsBefore).toBeGreaterThan(0); // canary: the import queued jobs for it, so the counter can see this location's jobs
+    const mode = process.env.GOOGLE_BUSINESS_API_MODE;
+    process.env.GOOGLE_BUSINESS_API_MODE = "live"; // any Google client built now would need credentials and fail
+    try {
+      const off = (await run(owner.owner, "locations.setStatus", { locationIds: [id], status: "inactive" })) as { results: { result: string }[] };
+      expect(off.results[0]!.result).toBe("updated");
+    } finally {
+      process.env.GOOGLE_BUSINESS_API_MODE = mode;
+    }
+    expect([await jobsFor(), await syncsFor()]).toEqual([jobsBefore, syncsBefore]);
+  });
+
+  it("no takeover when the importer's Google list does not contain the location", async () => {
+    const { owner, taker, id } = await pair();
+    await disconnect(owner);
+    await db.update(locations).set({ connectionLostAt: daysAgo(8) }).where(eq(locations.id, id));
+    // Right location id, wrong account: not under the named account on this connection.
+    expect((await importAs(taker, taker.a, [loc(L3, A1)])).results[0]!.result).toBe("not_found");
+    expect((await rowsOf(owner.orgId))[0]!.status).toBe("active");
+  });
+
+  it("Remove from OpenGMB (setStatus inactive) then importing again brings it back with its history and syncs", async () => {
+    const { owner, id } = await pair();
+    const off = (await run(owner.manager, "locations.setStatus", { locationIds: [id], status: "inactive" })) as { results: { result: string }[] };
+    expect(off.results[0]!.result).toBe("updated");
+    const syncsBefore = await db.select().from(reviewSyncs).where(eq(reviewSyncs.locationId, id));
+    const again = (await importAs(owner, owner.a, [loc(L3, A2)])).results[0]!;
+    expect(again).toEqual({ locationName: L3, result: "reactivated", locationId: id });
+    expect((await rowsOf(owner.orgId))[0]).toMatchObject({ id, status: "active", connectionId: owner.connectionId });
+    expect(await db.select().from(reviewSyncs).where(eq(reviewSyncs.locationId, id))).toHaveLength(syncsBefore.length + 1);
+    expect(await actionsOf(owner.orgId)).toEqual(expect.arrayContaining(["location.deactivate", "location.reactivated"]));
+  });
+
+  it("a removed location can be imported by another organization at once", async () => {
+    const { owner, taker, id } = await pair();
+    await run(owner.owner, "locations.setStatus", { locationIds: [id], status: "inactive" });
+    expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result).toBe("imported");
   });
 });

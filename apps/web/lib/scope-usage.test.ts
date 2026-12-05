@@ -39,6 +39,7 @@ type Mode = "works" | "picker" | "org-wide";
 const MANIFEST: Record<string, { mode: Mode; files?: string[] }> = {
   "page.tsx": { mode: "works" },
   "approvals/page.tsx": { mode: "works" },
+  "approvals/not-posted/page.tsx": { mode: "works" },
   "locations/page.tsx": { mode: "works" },
   "locations/alerts/page.tsx": { mode: "works" },
   "locations/health/page.tsx": { mode: "works" },
@@ -63,6 +64,7 @@ const MANIFEST: Record<string, { mode: Mode; files?: string[] }> = {
   "seo/planner/page.tsx": { mode: "works" },
   "account/page.tsx": { mode: "org-wide" },
   "workspaces/page.tsx": { mode: "org-wide" },
+  "welcome/page.tsx": { mode: "org-wide" },
   "settings/page.tsx": { mode: "org-wide" },
   "settings/branding/page.tsx": { mode: "org-wide" },
   "settings/google/page.tsx": { mode: "org-wide" },

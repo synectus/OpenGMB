@@ -3,18 +3,10 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import {
-  locations_import,
-  locations_importStatus,
-  locations_listAvailable,
-} from "../app/_generated/actions";
-import { firstImportPick, importResultLabel, importResultTone, locationLabel, type Available } from "../lib/locations";
+import { locations_import, locations_listAvailable } from "../app/_generated/actions";
+import { firstImportPick, importResultLabel, importResultTone, isPickable, locationLabel, type Available } from "../lib/locations";
+import { pollImport, type ImportResult as Result } from "./import-poll";
 import { buttonClass, ErrorText, linkClass, secondaryButtonClass } from "./ui";
-
-type Result = { locationName: string; result: string };
-
-const POLL_MS = 1500;
-const POLL_TRIES = 40;
 
 const TONE = {
   good: "bg-good-bg text-good",
@@ -90,6 +82,11 @@ export function ImportLocations({
   // Only a definite false counts as unverified; unknown (null) rows are never hidden.
   const unverified = (l: { hasVoiceOfMerchant: boolean | null }) => l.hasVoiceOfMerchant === false;
   const unverifiedCount = (available ?? []).reduce((n, a) => n + a.locations.filter(unverified).length, 0);
+  // Held by someone else's working account: not movable, so say what to do instead of leaving a dead end.
+  const otherAccountCount = (available ?? []).reduce(
+    (n, a) => n + a.locations.filter((l) => l.alreadyImported && !l.importedWorkspace && !l.claim).length,
+    0,
+  );
   function toggleHideUnverified(on: boolean) {
     setHideUnverified(on);
     if (!on || !available) return;
@@ -113,25 +110,13 @@ export function ImportLocations({
       return fail(r.error);
     }
     const { importId } = r.data as { importId: string };
-    for (let i = 0; i < POLL_TRIES; i++) {
-      await new Promise((res) => setTimeout(res, POLL_MS));
-      const s = await locations_importStatus({ importId });
-      if (!s.ok) {
-        fail(s.error);
-        break;
-      }
-      const d = s.data as { status: string; results: Result[] | null; error: string | null };
-      if (d.status === "done") {
-        setResults(d.results);
-        setAvailable(null);
-        break;
-      }
-      if (d.status === "failed") {
-        setError(t("importFailed", { error: d.error ?? "" }));
-        break;
-      }
-      if (i === POLL_TRIES - 1) setError(t("stillImporting"));
-    }
+    const p = await pollImport(importId);
+    if (p.state === "done") {
+      setResults(p.results);
+      setAvailable(null);
+    } else if (p.state === "error") fail(p.error);
+    else if (p.state === "failed") setError(t("importFailed", { error: p.error }));
+    else setError(t("stillImporting"));
     setBusy(false);
     setQueued(null);
     router.refresh();
@@ -149,15 +134,25 @@ export function ImportLocations({
   }
 
   const note = { text: count > max ? t("pickUpTo", { max }) : t("selectedUpTo", { count, max }), over: count > max };
-  const resultKnown = ["imported", "already_imported", "relinked", "exists_inactive", "conflict", "not_found"];
-  const resultText = (r: string) => (resultKnown.includes(r) ? t(`result_${r}` as "result_imported") : importResultLabel(r));
-  const pickerNoteText = (l: { alreadyImported: boolean; needsRelink: boolean; importedWorkspace: { name: string } | null }) => {
+  const resultKnown = ["imported", "already_imported", "relinked", "exists_inactive", "reactivated", "taken_over", "conflict", "not_found"];
+  const resultText = (r: Result) =>
+    r.result === "exists_inactive" && r.workspaceName
+      ? t("result_exists_inactive_in", { client: r.workspaceName })
+      : r.result === "conflict" && r.reason === "other_client" && r.workspaceName
+        ? t("result_conflict_other_client", { client: r.workspaceName })
+        : r.result === "conflict" && r.reason === "lost_race"
+          ? t("result_conflict_lost_race")
+          : resultKnown.includes(r.result)
+            ? t(`result_${r.result}` as "result_imported")
+            : importResultLabel(r.result);
+  const pickerNoteText = (l: { alreadyImported: boolean; needsRelink: boolean; importedWorkspace: { name: string } | null; claim?: "stale" | "yours" | null }) => {
     if (!l.alreadyImported) return "";
     if (l.needsRelink) return t("pickerImportedNeedsRelink", { client: l.importedWorkspace?.name ?? "" });
+    if (l.claim) return t(l.claim === "stale" ? "pickerMoveStale" : "pickerMoveYours");
     return l.importedWorkspace ? t("pickerAlreadyImported", { client: l.importedWorkspace.name }) : t("pickerOtherOrg");
   };
   const fresh = (results ?? [])
-    .filter((r) => r.result === "imported" || r.result === "relinked")
+    .filter((r) => ["imported", "relinked", "reactivated", "taken_over"].includes(r.result))
     .map((r) => titleOf(r.locationName));
   const queuedText =
     fresh.length === 0
@@ -210,11 +205,17 @@ export function ImportLocations({
         </label>
       )}
 
+      {available && otherAccountCount > 0 && (
+        <p role="status" className="rounded-control bg-info-bg px-3 py-2 text-sm text-info">
+          {t("otherAccountHelp")}
+        </p>
+      )}
+
       {available?.map((a) => (
         <fieldset key={a.accountName} className="flex flex-col gap-1 rounded-control border border-border p-3 text-sm">
           <legend className="px-1 font-semibold text-foreground">{t("loadedLine", { account: a.displayName, count: a.locations.length })}</legend>
           {a.locations.filter((l) => !(hideUnverified && unverified(l))).map((l) => {
-            const disabled = l.alreadyImported && !l.needsRelink;
+            const disabled = !isPickable(l);
             return (
               <label key={l.locationName} className={`flex items-start gap-2 py-1 ${disabled ? "text-muted-foreground" : "text-foreground"}`}>
                 <input
@@ -232,6 +233,14 @@ export function ImportLocations({
                 <span>
                   {locationLabel(l)}
                   {pickerNoteText(l)}
+                  {disabled && l.importedLocationId && (
+                    <>
+                      {" "}
+                      <Link href={`/locations/${l.importedLocationId}#remove`} className={linkClass}>
+                        {t("pickerRemoveLink")}
+                      </Link>
+                    </>
+                  )}
                   {unverified(l) && (
                     <span title={t("notVerifiedTitle")} className="ml-2 rounded-control bg-warn-bg px-2 py-0.5 text-xs font-semibold text-warn">
                       {t("notVerified")}
@@ -281,7 +290,7 @@ export function ImportLocations({
           <ul className="flex flex-col gap-1 text-sm" aria-label={t("importResults")}>
             {results.map((r) => (
               <li key={r.locationName} className={`rounded-control px-3 py-1.5 ${TONE[importResultTone(r.result)]}`}>
-                <span className="font-semibold">{titleOf(r.locationName)}:</span> {resultText(r.result)}
+                <span className="font-semibold">{titleOf(r.locationName)}:</span> {resultText(r)}
               </li>
             ))}
           </ul>

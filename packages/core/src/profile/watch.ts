@@ -269,6 +269,12 @@ export async function processProfileSnapshot(
 
   const outcome = await db.transaction(async (tx): Promise<SnapshotOutcome> => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${loc.id}::text, 1))`);
+    // OM3: this nightly read (PROFILE_LIMITS.readMask already asks for categories, so no extra Google call) keeps the primary
+    // category that decides the healthcare lock (config/healthcare-categories). By id and org, before the unchanged return below.
+    const category = (snapshot.fields.categories as { primaryCategory?: { name?: string } } | undefined)?.primaryCategory?.name ?? null;
+    if (category && category !== loc.primaryCategory) {
+      await tx.update(locations).set({ primaryCategory: category }).where(and(eq(locations.id, loc.id), eq(locations.orgId, loc.orgId)));
+    }
     // Stored coordinates follow the address: look them up again only when the address differs from
     // the one they were resolved for. A location never resolved (no hash) is the backfill's job, and a
     // manual centre is never replaced (the job itself refuses it).

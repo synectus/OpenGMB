@@ -22,14 +22,17 @@ export function SetupProgress({ steps }: { steps: Step[] }) {
 }
 
 /** Full checklist: owner Home while any step is open. */
-export function SetupChecklist({ steps, canDismiss }: { steps: Step[]; canDismiss: boolean }) {
+export function SetupChecklist({ steps, canDismiss, finishHref }: { steps: Step[]; canDismiss: boolean; finishHref?: string }) {
   const t = useTranslations("home");
   const next = steps.find((s) => !s.done);
   return (
     <section aria-labelledby="setup-h" className="flex flex-col gap-3 rounded-panel border border-border bg-card p-(--panel-p) shadow-card">
       <div className="flex items-center justify-between gap-3">
         <h2 id="setup-h" className="font-display text-base font-bold text-foreground">{t("setup.gettingStarted")}</h2>
-        {canDismiss ? <DismissSetup /> : null}
+        <span className="flex items-center gap-3">
+          {finishHref ? <Link href={finishHref} className={secondaryButtonClass}>{t("setup.finish")}</Link> : null}
+          {canDismiss ? <DismissSetup /> : null}
+        </span>
       </div>
       <SetupProgress steps={steps} />
       <p className="text-sm text-muted-foreground">{setupLine(steps, t)}</p>

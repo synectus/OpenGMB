@@ -13,9 +13,11 @@
     "./admin-capture": "./src/admin-capture/index.ts",
     "./view-as": "./src/view-as/index.ts",
     "./account-state": "./src/account-state/index.ts",
+    "./owner-mode": "./src/owner-mode.ts",
     "./google-oauth-brand": "./src/config/google-oauth-brand.ts",
     "./fonts/inter-bold": "./src/postImages/fonts/inter-bold.ts",
-    "./post-image-templates": "./src/config/post-image-templates.ts"
+    "./post-image-templates": "./src/config/post-image-templates.ts",
+    "./sentry-scrub": "./src/monitoring/sentry-scrub.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

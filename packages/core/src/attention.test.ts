@@ -356,8 +356,8 @@ describe("attention.queue", () => {
     q = await queue(org);
     expect(q.setup).toMatchObject({ teamInvited: false, timeZoneSet: true });
 
-    const r = await run<{ healthReportSeen: boolean; dismissed: boolean }>(org.owner, "onboarding.update", { healthReportSeen: true });
-    expect(r).toEqual({ healthReportSeen: true, dismissed: false });
+    const r = await run<{ healthReportSeen: boolean; dismissed: boolean; accountKind: string | null }>(org.owner, "onboarding.update", { healthReportSeen: true });
+    expect(r).toEqual({ healthReportSeen: true, dismissed: false, accountKind: null });
     await run(org.owner, "onboarding.update", { dismissed: true });
     q = await queue(org);
     expect(q.setup).toMatchObject({ healthReportSeen: true, setupDismissed: true });

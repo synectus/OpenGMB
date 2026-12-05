@@ -10,7 +10,7 @@
 import { privateSets } from "./client-private";
 
 // Rendered by the (app) layout: the sidebar, header, command palette, bell, scope switcher.
-const SHELL = ["assistant", "common", "liveStatus", "nav", "notifications", "scope", "search", "shell"];
+const SHELL = ["assistant", "common", "liveStatus", "nav", "notifications", "problems", "scope", "search", "shell"];
 const app = (...more: string[]) => [...SHELL, ...more];
 
 export const MESSAGE_SETS = {
@@ -51,6 +51,7 @@ export const MESSAGE_SETS = {
   settingsTeam: app("settingsTeam", "toolsets"),
   settingsWebhooks: app("settingsWebhooks"),
   settingsWorkspace: app("aiVoice", "approvals", "settings"),
+  welcome: app("locations", "welcome"),
   workspaces: app("settings", "workspaces"),
 } satisfies Record<string, string[]>;
 

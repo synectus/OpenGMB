@@ -315,19 +315,25 @@ export const membershipRole = pgEnum("membership_role", [
 ]);
 export const auditSurface = pgEnum("audit_surface", ["ui", "mcp", "worker", "cli"]);
 
-export const organizations = pgTable("organizations", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  name: text("name").notNull(),
-  /** First-run checklist: when anyone first opened a location's health report. The report itself is read live from Google, so this is the only trace. */
-  healthReportSeenAt: timestamp("health_report_seen_at", { withTimezone: true }),
-  /** First-run checklist: when an owner or admin hid the checklist before finishing it. */
-  setupDismissedAt: timestamp("setup_dismissed_at", { withTimezone: true }),
-  /** An owner switched AI features off for the whole account. While set, no content is sent to Anthropic or OpenAI. */
-  aiDisabledAt: timestamp("ai_disabled_at", { withTimezone: true }),
-  /** ON2: the review the one free first reply draft was written for; set once per organization, on the user's click. */
-  firstDraftReviewId: uuid("first_draft_review_id").references((): AnyPgColumn => reviews.id, { onDelete: "set null" }),
-  createdAt: createdAt(),
-});
+export const organizations = pgTable(
+  "organizations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    /** First-run checklist: when anyone first opened a location's health report. The report itself is read live from Google, so this is the only trace. */
+    healthReportSeenAt: timestamp("health_report_seen_at", { withTimezone: true }),
+    /** First-run checklist: when an owner or admin hid the checklist before finishing it. */
+    setupDismissedAt: timestamp("setup_dismissed_at", { withTimezone: true }),
+    /** An owner switched AI features off for the whole account. While set, no content is sent to Anthropic or OpenAI. */
+    aiDisabledAt: timestamp("ai_disabled_at", { withTimezone: true }),
+    /** ON2: the review the one free first reply draft was written for; set once per organization, on the user's click. */
+    firstDraftReviewId: uuid("first_draft_review_id").references((): AnyPgColumn => reviews.id, { onDelete: "set null" }),
+    /** OM3: asked once at sign-up. own_business turns on the owner layout, agency the multi-client one; null (every account made before OM3) means decide by how many locations are active. */
+    accountKind: text("account_kind", { enum: ["own_business", "agency"] }),
+    createdAt: createdAt(),
+  },
+  (t) => [check("organizations_account_kind_check", sql`${t.accountKind} IS NULL OR ${t.accountKind} IN ('own_business', 'agency')`)],
+);
 
 const orgId = () =>
   uuid("org_id")
@@ -421,10 +427,24 @@ export const locations = pgTable(
     connectionId: uuid("connection_id").references(() => googleConnections.id, {
       onDelete: "set null",
     }),
+    /**
+     * FX6: when this location lost its Google connection (connection_id went null). Set by the disconnect action,
+     * cleared when the location is linked again. Null while it has a connection. A copy that has been without one for
+     * CLAIM_STALE_DAYS may be claimed by another organization; see core/src/locations/claim.ts.
+     */
+    connectionLostAt: timestamp("connection_lost_at", { withTimezone: true }),
+    /**
+     * FX6: the Google account (google_connections.google_account_id) whose connection this location lost. Set with
+     * connection_lost_at on disconnect; connecting that same Google account again in this org relinks the location.
+     * Null for rows that lost their connection before this was recorded: nothing proves who they belong to.
+     */
+    connectionLostAccountId: text("connection_lost_account_id"),
     title: text("title"),
     /** Primary phone from Google; used by reply templates. */
     phone: text("phone"),
     addressSummary: text("address_summary"),
+    /** OM3: Google's primary category id at import, e.g. `categories/gcid:dentist`. Null for rows imported before it was kept. */
+    primaryCategory: text("primary_category"),
     status: text("status", { enum: locationStatus }).notNull().default("active"),
     importedAt: timestamp("imported_at", { withTimezone: true }),
     /** Stored coordinates (resolved once at onboarding; refreshed only when the storefront address changes). Null until resolved. */
@@ -1602,6 +1622,23 @@ export const workspaceReplySettings = pgTable(
     check("workspace_reply_settings_h2_severity_check", sql`${t.h2Severity} IN ('block', 'warn')`),
   ],
 );
+
+/**
+ * OM1: one row per workspace whose automatic-reply rule the OM1 migration switched off (a star rule with
+ * auto_publish false: "approve automatically, a person publishes", which no longer exists because approving
+ * posts). The audit log is a signed chain SQL must not write to, so this is the record of who lost what.
+ * Written once by the migration; nothing reads it but the support team.
+ */
+export const om1AutoReplyTurnedOff = pgTable("om1_auto_reply_turned_off", {
+  workspaceId: uuid("workspace_id")
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  orgId: orgId(),
+  autoApproveMinStars: smallint("auto_approve_min_stars").notNull(),
+  enabledBy: text("enabled_by"),
+  enabledAt: timestamp("enabled_at", { withTimezone: true }),
+  turnedOffAt: timestamp("turned_off_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 /** Reply templates, per workspace. `generic` is computed from the body (no reviewer-specific variable). */
 export const replyTemplates = pgTable(

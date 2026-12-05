@@ -357,8 +357,8 @@ describe("legal batch B: sender identity, list source, healthcare, throttle", ()
     expect(await upd({ autoApproveMinStars: 4, autoPublish: true })).toMatchObject({ autoApproveMinStars: 4, autoApproveLocked: false });
     await kit.run(org.owner, "workspaces.setHipaa", { workspaceId: org.a, hipaaCoveredEntity: true });
     expect(await kit.run(org.owner, "workspaceSettings.get", { workspaceId: org.a })).toMatchObject({ autoApproveMinStars: null, autoPublish: false, autoApproveLocked: true });
-    expect(await codeOf(upd({ autoApproveMinStars: 5 }))).toBe("INVALID_INPUT");
-    expect(await codeOf(upd({ autoPublish: true }))).toBe("INVALID_INPUT");
+    expect(await codeOf(upd({ autoApproveMinStars: 5 }))).toBe("FORBIDDEN");
+    expect(await codeOf(upd({ autoPublish: true }))).toBe("FORBIDDEN");
     await expect(upd({ autoApproveMinStars: null, skipPositiveReviews: true })).resolves.toMatchObject({ autoApproveLocked: true });
     await db.update(workspaceReplySettings).set({ autoApproveMinStars: 4, autoPublish: true }).where(eq(workspaceReplySettings.workspaceId, org.a));
     const s = await db.transaction((tx) => getWorkspaceReplySettings(tx, org.a));

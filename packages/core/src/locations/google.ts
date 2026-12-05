@@ -2,7 +2,7 @@ import { GOOGLE_LIMITS } from "../config/google-limits";
 import type { GoogleLocation, ListLocationsResponse } from "../google/client";
 
 /** The fields import needs; Google requires a readMask on list. */
-export const IMPORT_READ_MASK = "name,title,phoneNumbers,storefrontAddress,metadata";
+export const IMPORT_READ_MASK = "name,title,phoneNumbers,storefrontAddress,metadata,categories";
 /** Our own bound (not a Google number): stop following nextPageToken after this many pages. */
 export const MAX_LOCATION_PAGES = 20;
 
