@@ -27,6 +27,7 @@ export default namespace({
       refreshLabel: "Default for new trackers: refresh competitor profiles",
       refreshOff: "Off, refresh by hand",
       refreshWeekly: "Refresh weekly",
+      refreshHintOwnKey: "Weekly is paid from your DataForSEO account, about {amount} per tracker per week at their price. OpenGMB charges nothing. This only sets the starting choice for new trackers.",
       refreshHint: "Weekly uses credits on live data: about {amount} per tracker per week. This only sets the starting choice for new trackers; trackers you already have keep theirs.",
     },
     cost: {
@@ -39,7 +40,7 @@ export default namespace({
       none: "No key set: runs use our key with the markup.",
       resold: "Our key (with markup)",
       explain:
-        "With your own key, Maps-rank runs are paid from your DataForSEO account, billed here at cost with no markup, and do not count against the monthly budget.",
+        "With your own key, rank tracking runs, keyword research and the weekly competitor refresh are paid from your DataForSEO account at their price. OpenGMB charges nothing for them and they do not count against the monthly budget.",
       confirmRemove: "Remove your DataForSEO key? Runs will use our key with the markup.",
     },
     usage: {
@@ -74,6 +75,7 @@ export default namespace({
       refreshLabel: "नए ट्रैकर के लिए डिफ़ॉल्ट: प्रतिस्पर्धी प्रोफ़ाइल ताज़ा करना",
       refreshOff: "बंद, हाथ से ताज़ा करें",
       refreshWeekly: "हर हफ़्ते ताज़ा करें",
+      refreshHintOwnKey: "साप्ताहिक विकल्प का भुगतान आपके DataForSEO खाते से होता है, उनकी कीमत पर प्रति ट्रैकर प्रति सप्ताह लगभग {amount}। OpenGMB कुछ चार्ज नहीं करता। यह केवल नए ट्रैकर की शुरुआती पसंद तय करता है।",
       refreshHint: "हर हफ़्ते वाला विकल्प लाइव डेटा पर क्रेडिट इस्तेमाल करता है: प्रति ट्रैकर प्रति सप्ताह लगभग {amount}। यह केवल नए ट्रैकर की शुरुआती पसंद तय करता है; आपके मौजूदा ट्रैकर अपनी पसंद रखते हैं।",
     },
     cost: {
@@ -86,7 +88,7 @@ export default namespace({
       none: "कोई कुंजी सेट नहीं: रन हमारी कुंजी और मार्कअप के साथ चलते हैं।",
       resold: "हमारी कुंजी (मार्कअप के साथ)",
       explain:
-        "अपनी कुंजी के साथ, Maps-रैंक रन का भुगतान आपके DataForSEO खाते से होता है, यहाँ बिना मार्कअप के लागत पर बिल बनता है, और ये मासिक बजट में नहीं गिने जाते।",
+        "अपनी कुंजी के साथ, रैंक ट्रैकिंग रन, कीवर्ड रिसर्च और साप्ताहिक प्रतिस्पर्धी रिफ्रेश का भुगतान आपके DataForSEO खाते से उनकी कीमत पर होता है। OpenGMB इनके लिए कुछ चार्ज नहीं करता और ये मासिक बजट में नहीं गिने जाते।",
       confirmRemove: "अपनी DataForSEO कुंजी हटाएँ? रन हमारी कुंजी और मार्कअप के साथ चलेंगे।",
     },
     usage: {
@@ -121,6 +123,7 @@ export default namespace({
       refreshLabel: "Predeterminado para rastreadores nuevos: actualizar perfiles de competidores",
       refreshOff: "Desactivado, actualizar a mano",
       refreshWeekly: "Actualizar cada semana",
+      refreshHintOwnKey: "La opcion semanal se paga desde tu cuenta de DataForSEO, unos {amount} por rastreador a la semana a su precio. OpenGMB no cobra nada. Solo fija la opcion inicial de los rastreadores nuevos.",
       refreshHint: "Cada semana usa creditos con datos reales: unos {amount} por rastreador a la semana. Solo fija la opcion inicial de los rastreadores nuevos; los que ya tienes conservan la suya.",
     },
     cost: {
@@ -133,7 +136,7 @@ export default namespace({
       none: "Sin clave: las ejecuciones usan nuestra clave con el margen.",
       resold: "Nuestra clave (con margen)",
       explain:
-        "Con tu propia clave, las ejecuciones de posición en Maps se pagan desde tu cuenta de DataForSEO, se facturan aquí a costo y sin margen, y no cuentan para el presupuesto mensual.",
+        "Con tu propia clave, el seguimiento de posiciones, la investigación de palabras clave y la actualización semanal de competidores se pagan desde tu cuenta de DataForSEO a su precio. OpenGMB no cobra nada por ellos y no cuentan para el presupuesto mensual.",
       confirmRemove: "¿Quitar tu clave de DataForSEO? Las ejecuciones usarán nuestra clave con el margen.",
     },
     usage: {

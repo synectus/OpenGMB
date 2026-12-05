@@ -4,16 +4,22 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { apiTokens_create } from "../app/_generated/actions";
 import { mcpCommand } from "../lib/mcp-connect";
+import { ToolsetPicker, type ToolsetOption } from "./toolset-picker";
 import { ErrorText, buttonClass, inputClass, secondaryButtonClass } from "./ui";
 
 export function CreateTokenForm({
   readOnlyOnly = false,
   mcpUrl,
+  toolsets,
 }: {
   readOnlyOnly?: boolean;
   mcpUrl: string | null;
+  /** The tool set checkboxes (names and counts), computed on the server. */
+  toolsets: ToolsetOption[];
 }) {
   const t = useTranslations("settingsTeam.createToken");
+  const ts = useTranslations("toolsets");
+  const [sets, setSets] = useState<string[]>(() => toolsets.map((s) => s.key));
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -32,11 +38,14 @@ export function CreateTokenForm({
       name: String(data.get("name")),
       scopes: data.get("access") === "read" || readOnlyOnly ? ["read"] : ["read", "write"],
       mode: data.get("mode") === "full_autonomy" ? "full_autonomy" : "human_in_the_loop",
+      // Every set ticked is the default: leave it out, so sets added later are included.
+      ...(sets.length === toolsets.length ? {} : { toolsets: sets as ("business_profile" | "reviews" | "rank_tracking" | "seo" | "reports" | "settings")[] }),
     });
     setPending(false);
     if (!result.ok) return setError(`${result.error.code}: ${result.error.message}`);
     setCreated((result.data as { token: string }).token);
     form.reset();
+    setSets(toolsets.map((s) => s.key));
     router.refresh();
   }
 
@@ -80,7 +89,10 @@ export function CreateTokenForm({
             <option value="full_autonomy">{t("modeFullAutonomy")}</option>
           </select>
         </div>
-        <button type="submit" className={buttonClass} disabled={pending}>
+        <div className="basis-full">
+          <ToolsetPicker options={toolsets} selected={sets} onChange={setSets} legend={ts("column")} idPrefix="token-set" />
+        </div>
+        <button type="submit" className={buttonClass} disabled={pending || sets.length === 0}>
           {t("create")}
         </button>
       </form>

@@ -1,15 +1,17 @@
 import { getTranslations } from "next-intl/server";
-import { roleHasPermission, type locationsList, type seoKeywordsGet, type workspacesList } from "@opengmb/core";
+import { billingMode, integrationEnv, orgRankSource, roleHasPermission, type locationsList, type seoKeywordsGet, type seoListsGet, type workspacesList } from "@opengmb/core";
+import { SampleKeyHelpProvider } from "../../../../components/rank-tracking/sample-key-help";
 import { KeywordResearchForm } from "../../../../components/seo/keyword-research-form";
-import { KeywordResults } from "../../../../components/seo/keyword-results";
+import { KeywordResults, type ResultActions } from "../../../../components/seo/keyword-results";
 import { ResearchHistory } from "../../../../components/seo/research-history";
 import { SeoStaffMessages } from "../../../../components/seo/staff-messages";
 import { EmptyState, ErrorText, PageHeader } from "../../../../components/ui";
-import { actorContextFor } from "../../../../lib/auth";
+import { actorContextFor, getDb } from "../../../../lib/auth";
 import { requireUser } from "../../../../lib/guard";
 import { currentScope } from "../../../../lib/scope-server";
 import { cityFromAddress, countryFromAddress } from "../../../../lib/seo-keywords";
-import { locations_list, seo_keywords_get, workspaces_list } from "../../../_generated/actions";
+import { trackPriceLine } from "../../../../lib/seo-track-price";
+import { locations_list, seo_keywords_get, seo_lists_get, workspaces_list } from "../../../_generated/actions";
 
 type Handler<T extends { handler: (...a: never[]) => unknown }> = Awaited<ReturnType<T["handler"]>>;
 type Search = { ws?: string; location?: string; run?: string };
@@ -19,11 +21,14 @@ const uuid = (v: string | undefined) => (v && UUID.test(v) ? v : undefined);
 export default async function SeoKeywordsPage({ searchParams }: { searchParams: Promise<Search> }) {
   const t = await getTranslations("seoKeywords");
   const { userId } = await requireUser();
-  const { role } = await actorContextFor(userId);
+  const { role, organization } = await actorContextFor(userId);
   const sp = await searchParams;
   const canManage = roleHasPermission(role, "geogrid:manage");
   // Prices and charged amounts are agency numbers: client roles never see them (core refuses them too).
   const canCost = roleHasPermission(role, "geogrid:cost");
+  // Sample data unless the server has a key or this organization saved its own; people who can save a key get the link.
+  const sample = (await orgRankSource(getDb(), organization.id, integrationEnv())) !== "live";
+  const canAddKey = roleHasPermission(role, "google:manage") && sample;
 
   const wsRes = await workspaces_list({});
   const workspaces = wsRes.ok ? (wsRes.data as Handler<typeof workspacesList>).workspaces.map((w) => ({ id: w.id, name: w.name })) : [];
@@ -56,6 +61,22 @@ export default async function SeoKeywordsPage({ searchParams }: { searchParams: 
   const histRes = await seo_keywords_get({ workspaceId });
   const history = histRes.ok ? (histRes.data as Handler<typeof seoKeywordsGet>).history : [];
 
+  // Staff extras on an open result (SEO2): lists of the same client and place to save into, and the client's locations for Track.
+  let actions: ResultActions | undefined;
+  if (canManage && open?.run?.status === "done") {
+    const [listsRes, locRes] = await Promise.all([seo_lists_get({ workspaceId }), locations_list({ workspaceId, status: "active" })]);
+    const lists = listsRes.ok ? (listsRes.data as Handler<typeof seoListsGet>).lists.filter((l) => l.countryIso === open.run!.countryIso && (l.city ?? null) === (open.run!.city ?? null)) : [];
+    const locs = locRes.ok ? (locRes.data as Handler<typeof locationsList>).locations : [];
+    actions = {
+      runId: open.run.id,
+      workspaceId,
+      locationId: open.run.locationId ?? undefined,
+      lists: lists.map((l) => ({ id: l.id, name: l.name })),
+      trackPrice: canCost ? await trackPriceLine() : null,
+      locations: locs.map((l) => ({ id: l.id, title: l.title ?? l.name, addressSummary: l.addressSummary, phone: l.phone })),
+    };
+  }
+
   let charged: Record<string, string> | undefined;
   if (canCost) {
     const tc = await getTranslations("seoKeywordsCost");
@@ -82,6 +103,7 @@ export default async function SeoKeywordsPage({ searchParams }: { searchParams: 
         <KeywordResults
           run={{ seed: open.run.seed, countryIso: open.run.countryIso, city: open.run.city, status: open.run.status, dataSource: open.run.dataSource, localVolumeNote: open.run.localVolumeNote }}
           rows={open.rows}
+          actions={actions}
         />
       )}
       <ResearchHistory runs={history} workspaceId={workspaceId} charged={charged} />
@@ -91,7 +113,7 @@ export default async function SeoKeywordsPage({ searchParams }: { searchParams: 
   return (
     <div className="flex flex-col gap-5">
       <PageHeader title={t("page.title")} description={t("page.description")} />
-      {canCost ? <SeoStaffMessages>{body}</SeoStaffMessages> : body}
+      <SampleKeyHelpProvider value={canAddKey ? { env: billingMode() === "off" } : null}>{canCost ? <SeoStaffMessages>{body}</SeoStaffMessages> : body}</SampleKeyHelpProvider>
     </div>
   );
 }

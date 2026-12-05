@@ -5,6 +5,7 @@ import { MCP_CONFIG, oauthAddresses, type apiTokensList } from "@opengmb/core";
 import { apiTokens_list } from "../../app/_generated/actions";
 import { claudeDesktopConfig, mcpCommand } from "../../lib/mcp-connect";
 import { getTimeFormat } from "../../lib/time-format-server";
+import { toolsetOptions } from "../../lib/toolset-options";
 import { CreateTokenForm } from "../create-token-form";
 import { Pill, TableWrap, tdClass, thClass } from "../page-parts";
 import { EmptyState, ErrorText, Panel, linkClass } from "../ui";
@@ -67,7 +68,7 @@ export async function ConnectView({
       <Panel title={tc("stepsTitle")}>
         <ol className="flex flex-col gap-3">
           <Step n={1} title={tc("step1")}>
-            <CreateTokenForm readOnlyOnly={readOnlyOnly} mcpUrl={url} />
+            <CreateTokenForm readOnlyOnly={readOnlyOnly} mcpUrl={url} toolsets={toolsetOptions("token")} />
             <p className="text-sm text-muted-foreground">
               {tc("readOnlyNote")}
             </p>

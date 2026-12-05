@@ -5,7 +5,13 @@ export const shouldNoindex = (pathname: string): boolean => !/^\/l\/[a-z0-9][a-z
 
 export const isHostedPublicPath = (_pathname: string): boolean => false;
 
+/** Community edition: no hosted-only bearer paths. */
+export const isHostedBearerPath = (_pathname: string): boolean => false;
+
 export const isProductSitePath = (_pathname: string): boolean => false;
+
+/** Community edition: no retired marketing pages to redirect. */
+export const RETIRED_PAGE_REDIRECTS: { source: string; destination: string; permanent: true }[] = [];
 
 /** Community edition: no staging gate. */
 export const stagingGate = (_request: NextRequest): NextResponse | null => null;

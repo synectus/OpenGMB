@@ -37,3 +37,5 @@ export function createMcpLimiters(cfg: McpRateLimits) {
     requests: new WindowLimiter(cfg.requestsPerMinute, 60_000, cfg.now),
   };
 }
+
+export type McpLimiters = ReturnType<typeof createMcpLimiters>;

@@ -4,7 +4,11 @@ import { DfsAccountError, DfsHttpError, DfsRetryableError } from "../../geogrid/
 import { dataForSeoBaseUrl, platformDataForSeoCredentials } from "../../geogrid/drivers/source";
 import type { DfsCredentials } from "../../geogrid/drivers/fixtures";
 import type { LabsItem } from "../ported/openseo/labs-items";
-import { fixtureAdsItem, fixtureGeoRows, fixtureLabsItems, type AdsItem, type GeoRow } from "./fixtures";
+import { parseSerpTaskGet } from "../../geogrid/drivers/dataforseo";
+import { serpFixtureItems, type DfsTaskGetResponse } from "../../geogrid/drivers/fixtures";
+import type { RankedResult } from "../../geogrid/drivers/types";
+import { fixtureDomainOverview, fixtureRankedKeywords, fixtureRelevantPages } from "../sites/fixtures";
+import { fixtureAdsItem, fixtureGeoRows, fixtureLabsItem, fixtureLabsItems, type AdsItem, type GeoRow } from "./fixtures";
 
 export type { AdsItem, GeoRow };
 export type LabsKind = "suggestions" | "ideas";
@@ -24,6 +28,27 @@ export type KeywordTransport = {
   adsLocations(countryIso: string): Promise<GeoRow[]>;
 };
 
+/** SEO2: the keyword transport plus the two calls the paid runs add. */
+export type SeoRunTransport = KeywordTransport & {
+  labsOverview(q: { keywords: string[]; locationCode: number; languageCode: string }): Promise<{ items: LabsItem[]; costUsd: number }>;
+  /** One Google results page (Live). `locationCoordinate` ("lat,lng,radius") wins over `locationCode`. `target` is read by the offline transport only. */
+  serpLive(q: {
+    keyword: string;
+    locationCode: number;
+    locationCoordinate: string | null;
+    languageCode: string;
+    device: string;
+    depth: number;
+    target?: { name: string; domain: string | null };
+  }): Promise<{ results: RankedResult[]; costUsd: number }>;
+  /** One Labs Live call about a domain (SEO5). Never asks for clickstream data (it doubles the price). */
+  labsDomain(kind: LabsDomainKind, q: LabsDomainQuery): Promise<{ result: unknown; costUsd: number }>;
+};
+
+/** The three Labs domain answers (SEO5): `result` is `tasks[0].result[0]`, parsed by seo/sites/map.ts. */
+export type LabsDomainKind = "overview" | "ranked_keywords" | "relevant_pages";
+export type LabsDomainQuery = { target: string; locationCode: number; languageCode: string; limit: number; orderBy?: string[] };
+
 const OK = 20000;
 
 type Envelope = {
@@ -33,7 +58,7 @@ type Envelope = {
 };
 
 /** Live transport on our DataForSEO key. Credentials never reach a message or a log. */
-export function liveKeywordTransport(opts: { fetch?: typeof fetch; credentials?: () => Promise<DfsCredentials | null> } = {}): KeywordTransport {
+export function liveKeywordTransport(opts: { fetch?: typeof fetch; credentials?: () => Promise<DfsCredentials | null> } = {}): SeoRunTransport {
   const doFetch = opts.fetch ?? globalThis.fetch;
   const credentials = opts.credentials ?? platformDataForSeoCredentials;
 
@@ -77,6 +102,46 @@ export function liveKeywordTransport(opts: { fetch?: typeof fetch; credentials?:
       const { task, cost } = await call(SEO_ENDPOINTS.adsSearchVolume, { keywords: q.keywords, location_name: q.locationName, language_code: q.languageCode });
       return { items: (task.result ?? []) as AdsItem[], costUsd: cost ?? SEO_PRICES.googleAdsLive.perTaskUsd };
     },
+    async labsOverview(q) {
+      const { task, cost } = await call(SEO_ENDPOINTS.labsOverview, {
+        keywords: q.keywords,
+        location_code: q.locationCode,
+        language_code: q.languageCode,
+        include_serp_info: false,
+        include_clickstream_data: false,
+      });
+      const first = task?.result?.[0] as { items?: LabsItem[] | null } | undefined;
+      const items = first?.items ?? [];
+      return { items, costUsd: cost ?? SEO_PRICES.labs.perTaskUsd + items.length * SEO_PRICES.labs.perRowUsd };
+    },
+    async serpLive(q) {
+      const { task, cost } = await call(SEO_ENDPOINTS.serpLive, {
+        keyword: q.keyword,
+        ...(q.locationCoordinate ? { location_coordinate: q.locationCoordinate } : { location_code: q.locationCode }),
+        language_code: q.languageCode,
+        device: q.device,
+        depth: q.depth,
+      });
+      // call() has checked the task code is 20000; parseSerpTaskGet reads the same envelope as the rank tracker's task_get.
+      const results = parseSerpTaskGet({ tasks: [{ id: "live", status_code: OK, status_message: "Ok.", cost: cost ?? 0, result: task.result as never }] } as unknown as DfsTaskGetResponse);
+      // No reported cost: count the configured price (per page of 10) so platform-cap accounting is never skipped.
+      return { results, costUsd: cost ?? SEO_PRICES.serpLive.perPageUsd * Math.ceil(q.depth / SEO_PRICES.serpLive.resultsPerPage) };
+    },
+    async labsDomain(kind, q) {
+      const path = kind === "overview" ? SEO_ENDPOINTS.labsDomainOverview : kind === "ranked_keywords" ? SEO_ENDPOINTS.labsRankedKeywords : SEO_ENDPOINTS.labsRelevantPages;
+      const { task, cost } = await call(path, {
+        target: q.target,
+        location_code: q.locationCode,
+        language_code: q.languageCode,
+        limit: q.limit,
+        ...(kind === "overview" ? {} : { item_types: ["organic"] }),
+        ...(q.orderBy ? { order_by: q.orderBy } : {}),
+      });
+      const result = task.result?.[0] ?? null;
+      const count = Array.isArray((result as { items?: unknown[] } | null)?.items) ? (result as { items: unknown[] }).items.length : 0;
+      // No reported cost: count the configured price so platform-cap accounting is never skipped.
+      return { result, costUsd: cost ?? SEO_PRICES.labs.perTaskUsd + count * SEO_PRICES.labs.perRowUsd };
+    },
     async adsLocations(countryIso) {
       const { task } = await call(`${SEO_ENDPOINTS.adsLocations}${countryIso.toLowerCase()}`, null);
       return (task.result ?? []) as GeoRow[];
@@ -85,7 +150,7 @@ export function liveKeywordTransport(opts: { fetch?: typeof fetch; credentials?:
 }
 
 /** Offline transport (no key set, and every test): documented shapes, every cost 0. */
-export function fixtureKeywordTransport(): KeywordTransport {
+export function fixtureKeywordTransport(): SeoRunTransport {
   return {
     fixture: true,
     async labs(kind, q) {
@@ -94,6 +159,17 @@ export function fixtureKeywordTransport(): KeywordTransport {
     },
     async adsVolume(q) {
       return { items: q.keywords.map((k) => fixtureAdsItem(k, q.locationName)), costUsd: 0 };
+    },
+    async labsOverview(q) {
+      return { items: q.keywords.map(fixtureLabsItem), costUsd: 0 };
+    },
+    async serpLive(q) {
+      const items = serpFixtureItems({ keyword: q.keyword, target: { name: q.target?.name ?? "Sample Plumbing Co", placeId: null, domain: q.target?.domain ?? null } });
+      return { results: parseSerpTaskGet({ tasks: [{ id: "fixture", status_code: OK, status_message: "Ok.", cost: 0, result: [{ keyword: q.keyword, type: "organic", items_count: items.length, items }] }] } as unknown as DfsTaskGetResponse), costUsd: 0 };
+    },
+    async labsDomain(kind, q) {
+      const result = kind === "overview" ? fixtureDomainOverview() : kind === "ranked_keywords" ? fixtureRankedKeywords(q.target, q.limit) : fixtureRelevantPages(q.target, q.limit);
+      return { result, costUsd: 0 };
     },
     async adsLocations(countryIso) {
       return fixtureGeoRows(countryIso);

@@ -47,6 +47,15 @@ describe("seo keyword display helpers", () => {
     expect(running).toBe("This search is already running. It costs nothing more.");
     expect(running).not.toMatch(/ran this search/);
   });
+  it("an own-key search says DataForSEO bills the customer's account and shows no OpenGMB price", () => {
+    const own = { chargedUsd: 0, providerUsd: 0.21, byo: true, cached: false, cachedAt: null, source: "live" as const, balanceUsd: 9.4 };
+    const line = priceLineText(own, tc);
+    expect(line).toBe("Billed by DataForSEO to your own account, up to $0.21. OpenGMB charges nothing.");
+    // The figure is rounded up to whole cents, never down.
+    expect(priceLineText({ ...own, providerUsd: 0.2101 }, tc)).toContain("up to $0.22");
+    expect(line).not.toMatch(/credit|balance/i);
+    expect(priceLineText({ ...own, cached: true, cachedAt: "2026-11-10T01:00:00Z" }, tc)).toBe("Free: you ran this search on 2026-11-10.");
+  });
   it("refusals become plain sentences, not CODE: message", () => {
     const cases: [{ code: string; message: string }, string | null][] = [
       [{ code: "FORBIDDEN", message: "CREDIT_EXHAUSTED: need 210000, have 0" }, "credit"],

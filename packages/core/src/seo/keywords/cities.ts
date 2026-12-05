@@ -3,11 +3,17 @@ import { dfsGeoLocations, type Db, type Tx } from "@opengmb/db";
 import { DFS_COUNTRY_LOCATIONS } from "../../config/dfs-locations";
 import { SEO_KEYWORDS } from "../../config/seo";
 import { CoreError } from "../../errors";
-import { rankSource } from "../../geogrid/drivers/source";
+import { orgDataForSeoCredentials, orgDfsMode, rankSource } from "../../geogrid/drivers/source";
 import { fixtureGeoRows } from "./fixtures";
 import { fixtureKeywordTransport, liveKeywordTransport, type KeywordTransport } from "./transport";
 
 export const defaultKeywordTransport = (): KeywordTransport => (rankSource() === "fixture" ? fixtureKeywordTransport() : liveKeywordTransport());
+
+/** The transport for one organization: its own key when it saved one (even on a server with none), else the server's default. */
+export async function keywordTransportFor(db: Db | Tx, orgId: string | undefined): Promise<KeywordTransport> {
+  if (orgId && (await orgDfsMode(db, orgId)).byo) return liveKeywordTransport({ credentials: orgDataForSeoCredentials(db, orgId) });
+  return defaultKeywordTransport();
+}
 
 export function assertCountry(countryIso: string): string {
   const iso = countryIso.trim().toUpperCase();
@@ -34,12 +40,12 @@ async function ensureRegistry(db: Db, iso: string, now: Date, transport: Keyword
 
 export async function searchCities(
   db: Db,
-  p: { countryIso: string; query: string; now?: Date; transport?: KeywordTransport },
+  p: { countryIso: string; query: string; now?: Date; transport?: KeywordTransport; orgId?: string },
 ): Promise<{ locationName: string; locationType: string }[]> {
   const iso = assertCountry(p.countryIso);
   const q = p.query.trim();
   if (q.length < 2) return [];
-  const transport = p.transport ?? defaultKeywordTransport();
+  const transport = p.transport ?? (await keywordTransportFor(db, p.orgId));
   if (transport.fixture) {
     // Sample cities are served from memory and never stored, so a later real key gets the real list.
     const needle = q.toLowerCase();

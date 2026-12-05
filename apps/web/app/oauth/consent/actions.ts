@@ -5,7 +5,7 @@ import { approveConnection, clearOrgChoice, connectableOrgs, oauthClientName, re
 import { getAuth, getDb } from "../../../lib/auth";
 import { parseConsentChoice, redirectHostOf } from "../../../lib/oauth-consent";
 
-export type ConsentResult = { ok: true; url: string } | { ok: false; error: "expired" | "noAccount" | "failed" };
+export type ConsentResult = { ok: true; url: string } | { ok: false; error: "expired" | "noAccount" | "toolsets" | "failed" };
 
 async function context(oauthQuery: string) {
   const auth = getAuth();
@@ -33,7 +33,7 @@ async function finish(auth: ReturnType<typeof getAuth>, h: Headers, sessionId: s
   }
 }
 
-export async function approveConsent(oauthQuery: string, form: { orgId?: string; access?: string; fullAutonomy?: boolean }): Promise<ConsentResult> {
+export async function approveConsent(oauthQuery: string, form: { orgId?: string; access?: string; fullAutonomy?: boolean; toolsets?: string[] }): Promise<ConsentResult> {
   const c = await context(oauthQuery);
   if (!c) return { ok: false, error: "expired" };
   const db = getDb();
@@ -43,7 +43,7 @@ export async function approveConsent(oauthQuery: string, form: { orgId?: string;
   const client = clientId ? await oauthClientName(db, clientId) : null;
   if (!clientId || !client || !redirectHost) return { ok: false, error: "failed" };
   const choice = parseConsentChoice(form, await connectableOrgs(db, c.session.user.id));
-  if ("error" in choice) return { ok: false, error: "noAccount" };
+  if ("error" in choice) return { ok: false, error: choice.error === "toolsets" ? "toolsets" : "noAccount" };
   // The row first: if consent then fails, the person sees an unused connection they can disconnect, never a token without a row.
   await approveConnection(db, { userId: c.session.user.id, clientId, clientName: client.name ?? redirectHost, redirectHost, ...choice });
   // Always stored, one organization or many: the consent hook (oauth/provider.ts) refuses accept without a stored choice.

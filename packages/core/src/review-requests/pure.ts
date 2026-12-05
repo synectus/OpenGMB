@@ -2,7 +2,9 @@ import { randomBytes } from "node:crypto";
 import { MAX_RECIPIENTS_PER_IMPORT, SEND_FROM_HOUR, SEND_UNTIL_HOUR } from "../config/review-requests";
 import { parseCsv } from "../posts/bulk/csv";
 import { localParts } from "../time";
-import { escapeHtml, renderBrandedEmail, type EmailBrand } from "../email";
+import { appBaseUrl, escapeHtml, renderBrandedEmail, type EmailBrand } from "../email";
+
+export { appBaseUrl };
 import { OPERATOR_LEGAL_ENTITY, OPERATOR_REGISTERED_OFFICE } from "../config/operator";
 import type { SenderIdentity } from "./identity";
 
@@ -106,7 +108,7 @@ export function reviewRequestFooter(p: {
   const tail = `Sent by OpenGMB for ${p.business}; OpenGMB is operated by ${OPERATOR_LEGAL_ENTITY}, ${OPERATOR_REGISTERED_OFFICE}.`;
   return {
     text: `${head} ${addr} ${unsubLabel}: ${p.unsubscribeUrl} (one click, no sign-in). ${tail}`,
-    html: `<p style="font-size:12px;color:#555">${escapeHtml(head)} ${escapeHtml(addr)} <a href="${escapeHtml(p.unsubscribeUrl)}">${escapeHtml(unsubLabel)}</a> (one click, no sign-in). ${escapeHtml(tail)}</p>`,
+    html: `<p style="margin:0 0 6px">${escapeHtml(head)} ${escapeHtml(addr)} <a href="${escapeHtml(p.unsubscribeUrl)}" style="color:inherit;text-decoration:underline">${escapeHtml(unsubLabel)}</a> (one click, no sign-in). ${escapeHtml(tail)}</p>`,
   };
 }
 
@@ -120,7 +122,7 @@ export function buildReviewRequestEmail(p: {
   listPhrase?: string | null;
   listDate?: Date | null;
   recipientName: string | null;
-  brand: Pick<EmailBrand, "logoUrl" | "primaryColor">;
+  brand: Pick<EmailBrand, "logoUrl" | "primaryColor" | "logoSize">;
   clickUrl: string;
   unsubscribeUrl: string;
   reminder: boolean;
@@ -129,14 +131,13 @@ export function buildReviewRequestEmail(p: {
   const subject = (p.reminder ? "Reminder: " : "") + fill(p.subject, v);
   const paragraphs = fill(p.body, v).split(/\n{2,}/).map((x) => x.trim()).filter(Boolean);
   const { html, text } = renderBrandedEmail(
-    { agencyName: p.business, logoUrl: p.brand.logoUrl, primaryColor: p.brand.primaryColor },
-    { heading: p.business, paragraphs, cta: { label: "Leave a Google review", url: p.clickUrl } },
+    { agencyName: p.business, logoUrl: p.brand.logoUrl, logoSize: p.brand.logoSize, primaryColor: p.brand.primaryColor },
+    { heading: p.business, paragraphs, cta: { label: "Leave a Google review", url: p.clickUrl }, legal: reviewRequestFooter(p) },
   );
-  const foot = reviewRequestFooter(p);
   return {
     subject,
-    html: html.replace(/<\/div>$/, `${foot.html}</div>`),
-    text: `${text}\n\n${foot.text}`,
+    html,
+    text,
     headers: {
       "List-Unsubscribe": `<${p.unsubscribeUrl}>`,
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
@@ -144,10 +145,5 @@ export function buildReviewRequestEmail(p: {
   };
 }
 
-/** Public base URL for links in emails, or null when not configured (then nothing is sent). */
-export function appBaseUrl(env: Record<string, string | undefined> = process.env): string | null {
-  const b = env.BETTER_AUTH_URL?.trim().replace(/\/+$/, "");
-  return b && /^https?:\/\//.test(b) ? b : null;
-}
 export const clickUrl = (base: string, token: string) => `${base}/e/${token}`;
 export const unsubscribeUrl = (base: string, token: string) => `${base}/e/${token}/unsubscribe`;

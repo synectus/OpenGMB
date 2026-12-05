@@ -9,6 +9,7 @@ import {
   memberships,
   notificationDigests,
   notifications,
+  orgBranding,
   organizations,
   users,
   workspaces,
@@ -207,6 +208,7 @@ describe("daily digest", () => {
     expect(mine).toHaveLength(2);
     const m = mine.find((x) => x.to === `${w.u}@example.test`)!;
     expect(m.subject).toBe("OpenGMB: 2 new notifications");
+    expect(m.text).toContain("You have 2 new notifications in OpenGMB.");
     expect(m.from).toBe("OpenGMB <notifications@example.test>");
     expect(m.text).toContain("New reviews: 1");
     expect(m.text).toContain("Google suggested edits: 1");
@@ -243,6 +245,44 @@ describe("daily digest", () => {
     expect(sent.filter((x) => x.to.endsWith("@example.test") && x.to.includes(w.u)).length).toBe(1);
     expect(mineCount()).toBe(before);
     expect(await auditFor(w.org, "notification.digest_sent")).toHaveLength(2);
+  });
+
+  it("an agency's client gets the agency's look, subject and link; staff in the same run get OpenGMB's", async () => {
+    const w = await world();
+    const staff = await w.mk("owner", null);
+    const client = await w.mk("client_approver", w.wsA);
+    await db.insert(orgBranding).values({ orgId: w.org, agencyName: "Brightline Media", primaryColor: "#ffe600" });
+    await processGoogleNotification(db, await w.gn("NEW_REVIEW"));
+    await db.update(notifications).set({ createdAt: ago(2) }).where(eq(notifications.orgId, w.org));
+    const sent: EmailMessage[] = [];
+    await runDigest(db, deps(w.org, sent));
+    const to = (id: string) => sent.find((m) => m.to === `${id}@example.test`)!;
+    const c = to(client);
+    expect(c.subject).toBe("Brightline Media: 1 new notification");
+    expect(c.text).toContain("You have 1 new notification from Brightline Media.");
+    expect(c.text).toContain("View notifications: https://app.example.test");
+    expect(c.text).toContain("You get this email because you have unread notifications from Brightline Media.");
+    expect(c.html).not.toMatch(/by Synectus|#f96535|#c2410c/);
+    expect(c.html).toContain('bgcolor="#ffe600"');
+    expect(c.attachments ?? []).toHaveLength(0);
+    expect(c.html).toMatch(/>1 new notification<\/h1>/);
+    const s = to(staff);
+    expect(s.subject).toBe("OpenGMB: 1 new notification");
+    expect(s.text).toContain("You have 1 new notification in OpenGMB.");
+    expect(s.text).toContain("Open OpenGMB: https://app.example.test");
+    expect(s.html).toContain("by Synectus");
+  });
+
+  it("a 100 character agency name stays whole in the client's digest subject", async () => {
+    const w = await world();
+    const client = await w.mk("client_approver", w.wsA);
+    const name = `Brightline ${"x".repeat(89)}`;
+    await db.insert(orgBranding).values({ orgId: w.org, agencyName: name });
+    await processGoogleNotification(db, await w.gn("NEW_REVIEW"));
+    await db.update(notifications).set({ createdAt: ago(2) }).where(eq(notifications.orgId, w.org));
+    const sent: EmailMessage[] = [];
+    await runDigest(db, deps(w.org, sent));
+    expect(sent.find((m) => m.to === `${client}@example.test`)!.subject).toBe(`${name}: 1 new notification`);
   });
 
   it("goes out at 08:00 in the client's zone, once per local day", async () => {
@@ -341,7 +381,7 @@ describe("daily digest", () => {
     expect(sent.filter((m) => m.to.includes(u))).toHaveLength(0);
     const mv = sent.filter((m) => m.to.includes(v));
     expect(mv).toHaveLength(1);
-    expect(mv[0]!.subject).toBe("OpenGMB: 1 new notifications");
+    expect(mv[0]!.subject).toBe("OpenGMB: 1 new notification");
     expect((await digestRows(w.org)).map((r) => r.userId)).toEqual([v]);
   });
 

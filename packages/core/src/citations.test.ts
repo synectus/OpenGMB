@@ -22,7 +22,8 @@ type Entry = { id: string; status: string; listingUrl: string | null; notes: str
 type Listing = {
   country: string;
   countrySource: string;
-  sites: { key: string; entry: Entry | null }[];
+  listVerifiedOn: string;
+  sites: { key: string; verifiedOn: string; entry: Entry | null }[];
   custom: { name: string; url: string | null; entry: Entry }[];
   summary: { total: number; live: number; submitted: number; needsFix: number; notStarted: number };
 };
@@ -41,6 +42,16 @@ describe("citations", () => {
     expect(r.countrySource).toBe("fallback");
     expect(r.sites.map((s) => s.key)).toEqual(citationSitesFor("US").map((s) => s.key));
     expect(r.summary).toMatchObject({ total: r.sites.length, live: 0, submitted: 0, notStarted: r.sites.length });
+  });
+
+  it("each site carries its own source date, else the list date", async () => {
+    const { org, id } = await setup();
+    const r = await kit.run<Listing>(org.owner, "citations.list", { locationId: id });
+    const dateOf = (key: string) => r.sites.find((s) => s.key === key)?.verifiedOn;
+    expect(dateOf("apple-business-connect")).toBe("2026-11-13");
+    expect(dateOf("bing-places")).toBe("2026-11-13");
+    expect(dateOf("yelp")).toBe(r.listVerifiedOn); // untouched site: the list date
+    expect(r.listVerifiedOn).not.toBe("2026-11-13");
   });
 
   it("a chosen country switches the list", async () => {

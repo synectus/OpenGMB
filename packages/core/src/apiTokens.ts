@@ -13,6 +13,7 @@ import {
 import { isOrgBlocked, isUserBlocked } from "./account-state";
 import { writeAudit } from "./audit";
 import { CoreError } from "./errors";
+import { normalizeToolsets } from "./mcp-tool-meta";
 import { roleHasPermission } from "./permissions";
 import type { ActionAuditEntry } from "./registry";
 import { AuthError, requireAuthenticatedUser } from "./session";
@@ -40,6 +41,7 @@ function publicRow(r: TokenRow) {
     name: r.name,
     scopes: r.scopes,
     mode: r.mode,
+    toolsets: r.toolsets,
     oauthClientId: r.oauthClientId,
     redirectHost: r.redirectHost,
     createdAt: r.createdAt,
@@ -55,6 +57,7 @@ const toView = (r: TokenRow, ownerEmail: string) => ({
   ownerEmail,
   scopes: r.scopes as TokenScope[],
   mode: r.mode as TokenMode,
+  toolsets: r.toolsets,
   createdAt: r.createdAt.toISOString(),
   lastUsedAt: r.lastUsedAt?.toISOString() ?? null,
   revokedAt: r.revokedAt?.toISOString() ?? null,
@@ -130,6 +133,7 @@ export async function createApiTokenFor(
   audit: AuditFn,
   requestedScopes?: readonly TokenScope[],
   mode: TokenMode = DEFAULT_TOKEN_MODE,
+  toolsets?: readonly string[] | null,
 ) {
   authorize(actor, "api_token:manage_own");
   assertNotApiTokenCaller(actor);
@@ -145,6 +149,7 @@ export async function createApiTokenFor(
       name,
       scopes,
       mode,
+      toolsets: normalizeToolsets(toolsets),
       tokenHash: hashApiToken(token),
     })
     .returning();
@@ -214,7 +219,7 @@ function cliAudit(tx: Tx, actor: Actor): AuditFn {
 /** `pnpm token:create`: same core function as the action, audited as surface 'cli'. */
 export async function createApiToken(
   db: Db,
-  input: { email: string; name?: string; readOnly?: boolean; mode?: TokenMode },
+  input: { email: string; name?: string; readOnly?: boolean; mode?: TokenMode; toolsets?: readonly string[] | null },
 ) {
   const [user] = await db.select().from(users).where(eq(users.email, input.email));
   if (!user) throw new CoreError("NOT_FOUND", `No user with email ${input.email}`);
@@ -230,6 +235,7 @@ export async function createApiToken(
       cliAudit(tx, actor),
       input.readOnly ? ["read"] : undefined,
       input.mode,
+      input.toolsets,
     ),
   );
   return { token, row: apiToken };
@@ -333,6 +339,7 @@ export async function actorFromTokenRow(db: Db, row: TokenRow, now: Date = new D
     ...actor,
     scopes: effectiveScopes(actor.role, row.scopes),
     tokenMode: row.mode as TokenMode,
+    toolsets: row.toolsets,
   };
 }
 

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import { PgBoss } from "pg-boss";
 import {
@@ -139,6 +139,9 @@ let org: Org;
 let other: Org;
 
 beforeAll(async () => {
+  // Live-source runs draw on the shared platform daily cap. This file does not test the cap, and in a parallel full run
+  // other files leave large fill rows for today, so lift it (the cap itself is tested in geogridLive.test.ts).
+  vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", "1000000000");
   setGeogridDriversForTests(drivers);
   await boss.start();
   await boss.createQueue(GRID_RUN_QUEUE);
@@ -147,6 +150,7 @@ beforeAll(async () => {
   other = await makeOrg();
 });
 afterAll(async () => {
+  vi.unstubAllEnvs();
   // Live-source runs count toward the platform's daily cap; a reused test database must not accumulate them.
   await db.delete(gridRuns).where(inArray(gridRuns.orgId, madeOrgs));
   setGeogridDriversForTests(null);

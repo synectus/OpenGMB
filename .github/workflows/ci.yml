@@ -81,5 +81,13 @@ jobs:
           packages/core/src/oauth/flow.test.ts
           packages/core/src/oauth/connections.test.ts
           packages/core/src/geogridByoKeyNoEnv.test.ts
+          packages/core/src/seoKeywordsOwnKey.test.ts
+          packages/core/src/competitorsOwnKey.test.ts
+          packages/core/src/seoLists.test.ts
+          packages/core/src/seoSerp.test.ts
+          packages/core/src/seoSites.test.ts
+          packages/core/src/seo/runs/run.test.ts
           apps/web/lib/public-paths.test.ts
           apps/web/lib/rank-live-badge.test.ts
+          packages/core/src/mcp-toolsets.test.ts
+          apps/mcp/src/toolsets.test.ts

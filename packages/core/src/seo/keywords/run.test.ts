@@ -161,7 +161,7 @@ describe("keyword research worker job", () => {
     await db.update(seoKeywordResearchRuns).set({ createdAt: now }).where(eq(seoKeywordResearchRuns.id, fresh.run.id));
     const before = await monthToDateUsd(db, org.orgId, old);
     expect(before).toBeCloseTo(0.5, 4);
-    const out = await sweepStaleKeywordRuns(db, { now });
+    const out = await sweepStaleKeywordRuns(db, { now, orgIds: [org.orgId, running.org.orgId, fresh.org.orgId] });
     expect(out.failed).toBeGreaterThanOrEqual(2);
     for (const id of [run.id, running.run.id]) {
       const r = await reload(id);
@@ -185,27 +185,29 @@ describe("keyword research worker job", () => {
 
   it("10. an Ads task failure sets the note and does not charge the Ads cost; no Ads slot is spent when Labs failed", async () => {
     const { run } = await mkRun({ dataSource: "live", withSpend: true, estimate: "5.0000" });
-    const key = new Date().toISOString().slice(0, 16);
+    // The clock is the test's own minute, so no other file's Ads calls fall in the counter it reads.
+    const now = freshNow();
+    const key = now.toISOString().slice(0, 16);
     const used = () => readCounter(db, "platform", ADS_COUNTER_KIND, key);
     const t0 = await used();
-    await runKeywordResearch(db, run.id, { now: freshNow(), transport: costed({ sugg: 0.03, ideas: 0.02, ads: 0.09 }, { ads: true }) });
+    await runKeywordResearch(db, run.id, { now, clock: () => now, transport: costed({ sugg: 0.03, ideas: 0.02, ads: 0.09 }, { ads: true }) });
     const r = await reload(run.id);
     expect(r.localVolumeNote).toBe("local_volume_failed");
     expect(Number(r.providerCostUsd)).toBeCloseTo(0.05, 6);
     expect(await used()).toBe(t0 + 1);
     const second = await mkRun({ dataSource: "live", withSpend: true, estimate: "5.0000" });
-    await runKeywordResearch(db, second.run.id, { now: freshNow(), alert: async () => undefined, transport: costed({ sugg: 0, ideas: 0, ads: 0.09 }, { sugg: true, ideas: true }) });
+    await runKeywordResearch(db, second.run.id, { now, clock: () => now, alert: async () => undefined, transport: costed({ sugg: 0, ideas: 0, ads: 0.09 }, { sugg: true, ideas: true }) });
     expect(await used()).toBe(t0 + 1);
   });
 
   it("11. the sweep fails a run while its job is still working: the job's late settle changes nothing", async () => {
-    const { run } = await mkRun({ dataSource: "live", withSpend: true, estimate: "5.0000", city: null });
+    const { org, run } = await mkRun({ dataSource: "live", withSpend: true, estimate: "5.0000", city: null });
     const t0 = freshNow();
     const fx = costed({ sugg: 0.03, ideas: 0.02, ads: 0 });
     const transport: KeywordTransport = {
       ...fx,
       labs: async (kind, q) => {
-        if (kind === "suggestions") await sweepStaleKeywordRuns(db, { now: new Date(t0.getTime() + K.sweepRunningAfterMs + 60_000) });
+        if (kind === "suggestions") await sweepStaleKeywordRuns(db, { now: new Date(t0.getTime() + K.sweepRunningAfterMs + 60_000), orgIds: [org.orgId] });
         return fx.labs(kind, q);
       },
     };

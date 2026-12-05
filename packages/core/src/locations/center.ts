@@ -3,8 +3,9 @@ import { gridConfigs, locations, platformDfsSpend, type Db, type Tx } from "@ope
 import { canonicalJson } from "../audit";
 import { dfsLocationCodeFor } from "../config/dfs-locations";
 import { LOCATION_CENTER } from "../config/location-center";
+import type { DfsCredentials } from "../geogrid/drivers/fixtures";
 import { PlatformCapExceededError, assertWithinPlatformCap } from "../geogrid/cost";
-import { dataForSeoBaseUrl, platformDataForSeoCredentials, rankSource } from "../geogrid/drivers/source";
+import { dataForSeoBaseUrl, orgDataForSeoCredentials, orgDfsMode, platformDataForSeoCredentials, rankSource } from "../geogrid/drivers/source";
 import type { GoogleClient } from "../google/client";
 import { getIntegrationFresh } from "../integrations";
 import { deferIfBlocked, enqueueJob } from "../jobs";
@@ -116,12 +117,12 @@ export function livePlacesCenter(opts: { key?: () => Promise<string | null | und
   };
 }
 
-/** DataForSEO Business Data, Google My Business Info (Live), on our key. Never logs or throws the credentials. */
-export function liveDfsCenter(opts: { fetch?: typeof fetch } = {}): DfsLookup {
+/** DataForSEO Business Data, Google My Business Info (Live), on our key or the credentials given (an organization's own key). Never logs or throws the credentials. */
+export function liveDfsCenter(opts: { fetch?: typeof fetch; credentials?: () => Promise<DfsCredentials | null> } = {}): DfsLookup {
   const cfg = LOCATION_CENTER.dataforseo;
   const doFetch = opts.fetch ?? globalThis.fetch;
   return async (placeId, locationCode) => {
-    const creds = await platformDataForSeoCredentials();
+    const creds = await (opts.credentials ?? platformDataForSeoCredentials)();
     if (!creds) return null;
     const res = await doFetch(`${dataForSeoBaseUrl()}${cfg.path}`, {
       method: "POST",
@@ -182,8 +183,16 @@ export async function processLocationCenter(db: Db, job: LocationCenterJob, deps
     const hit = await (deps.places ?? livePlacesCenter())({ placeId, query }).catch(() => null);
     if (hit) found = { ...hit, source: "places" };
   }
-  if (!found && placeId && (deps.dfsEnabled ?? (() => rankSource() === "live"))()) {
-    found = await dfsStep(db, loc.id, placeId, deps.dfs ?? liveDfsCenter(), now, dfsLocationCodeFor(regionCodeOf(google?.storefrontAddress)));
+  if (!found && placeId) {
+    // A job the customer did not start (import, nightly address watch, backfill): the platform key pays when it is live, as before.
+    // Only when the server has no live key does the organization's own key (if it saved one) pay: no platform cap, no spend row.
+    const mode = await orgDfsMode(db, loc.orgId);
+    const byo = mode.byo && rankSource() !== "live";
+    const source = byo ? mode.source : rankSource();
+    if ((deps.dfsEnabled ?? (() => source === "live"))()) {
+      const lookup = deps.dfs ?? liveDfsCenter(byo ? { credentials: orgDataForSeoCredentials(db, loc.orgId) } : {});
+      found = await dfsStep(db, loc.id, placeId, lookup, now, dfsLocationCodeFor(regionCodeOf(google?.storefrontAddress)), byo);
+    }
   }
   if (!found) {
     const [tracker] = await db
@@ -224,7 +233,11 @@ export async function processLocationCenter(db: Db, job: LocationCenterJob, deps
 }
 
 /** Reserve the price under the platform's daily cap, call DataForSEO, then settle the recorded cost. */
-async function dfsStep(db: Db, locationId: string, placeId: string, lookup: DfsLookup, now: Date, locationCode: number): Promise<(Coord & { source: "dataforseo" }) | null> {
+async function dfsStep(db: Db, locationId: string, placeId: string, lookup: DfsLookup, now: Date, locationCode: number, byo = false): Promise<(Coord & { source: "dataforseo" }) | null> {
+  if (byo) {
+    const hit = await lookup(placeId, locationCode).catch(() => null);
+    return hit ? { lat: hit.lat, lng: hit.lng, source: "dataforseo" } : null;
+  }
   const price = LOCATION_CENTER.dataforseo.perProfileUsd;
   let spendId: string;
   try {

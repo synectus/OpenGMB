@@ -8,7 +8,7 @@
 import { isEmailVerificationRequired } from "../auth";
 import { signupMode } from "../signup";
 import { oauthStartupLines } from "../oauth/addresses";
-import { HOSTED_SECRETS, hostedWebStartupFields } from "./startup-hosted";
+import { HOSTED_SECRETS, hostedMcpStartupFields, hostedWebStartupFields } from "./startup-hosted";
 import { alertEmail } from "./monitoring";
 import { DATAFORSEO_ENDPOINTS } from "./geogrid";
 import {
@@ -177,7 +177,7 @@ export function buildStartupReport(service: ServiceName, env: Env = process.env)
       `[startup] worker: port=${env.WORKER_PORT || 3200} public_url=${env.WORKER_PUBLIC_URL || "unset"} email_from=${env.EMAIL_FROM ? "set" : "unset"} pubsub_webhook=${secrets.PUBSUB_AUDIENCE === "present" && secrets.PUBSUB_SERVICE_ACCOUNT_EMAIL === "present" ? "on" : "off (answers 503)"} email_digest=${secrets.RESEND_API_KEY === "present" ? "on" : "off"} webhooks: retry_limit=${WEBHOOK_QUEUE_OPTIONS.retryLimit} max_age_days=${WEBHOOK_REVIEW_MAX_AGE_DAYS} retention_days=${WEBHOOK_DELIVERY_RETENTION_DAYS}`,
     );
   } else {
-    lines.push(`[startup] mcp: port=${env.MCP_PORT || 3100}`);
+    lines.push(`[startup] mcp: port=${env.MCP_PORT || 3100}${hostedMcpStartupFields(env)}`);
   }
   if (service === "web" || service === "mcp") lines.push(...oauthStartupLines(service, env));
   if (service !== "mcp") {

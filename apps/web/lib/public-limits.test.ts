@@ -19,6 +19,7 @@ describe("public endpoint limits", () => {
     ["/api/widget/my-slug", "widget", 2],
     ["/m/" + "a".repeat(48), "image", 2],
     ["/api/tools/check", "tools", 2],
+    ["/api/status", "status", 2],
   ])("%s: over the limit is 429 with Retry-After; another IP is unaffected", (path, _name, max) => {
     const check = createPublicLimiter(cfg, () => 0);
     for (let i = 0; i < max; i++)
@@ -37,6 +38,21 @@ describe("public endpoint limits", () => {
     expect(check(req("/go/slug", "198.51.100.1"))).toBeNull();
     t = 60_000;
     expect(check(req("/r/tok", "198.51.100.1"))).toBeNull();
+  });
+
+  it("ST1: the status page and its open JSON share one bucket", () => {
+    const check = createPublicLimiter(cfg, () => 0);
+    expect(check(req("/status", "198.51.100.1"))).toBeNull();
+    expect(check(req("/api/status", "198.51.100.1"))).toBeNull();
+    expect(check(req("/api/status", "198.51.100.1"))?.status).toBe(429);
+  });
+
+  it("N6: the 429 for the open JSON endpoint carries the open CORS header, other 429s do not", () => {
+    const check = createPublicLimiter(cfg, () => 0);
+    for (let i = 0; i < 2; i++) check(req("/api/status", "198.51.100.5"));
+    expect(check(req("/api/status", "198.51.100.5"))?.headers.get("access-control-allow-origin")).toBe("*");
+    for (let i = 0; i < 2; i++) check(req("/status", "198.51.100.6"));
+    expect(check(req("/status", "198.51.100.6"))?.headers.get("access-control-allow-origin")).toBeNull();
   });
 
   it("never limits a path that is not a public endpoint", () => {

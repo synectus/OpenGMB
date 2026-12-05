@@ -1,5 +1,5 @@
 import { and, eq, gte, lt, sql } from "drizzle-orm";
-import { aiVisibilityRuns, competitorProfileTasks, gridRuns, orgGridSettings, platformDfsSpend, seoKeywordResearchRuns, type Db, type Tx } from "@opengmb/db";
+import { aiVisibilityRuns, competitorProfileTasks, gridRuns, orgGridSettings, platformDfsSpend, seoKeywordResearchRuns, seoRuns, type Db, type Tx } from "@opengmb/db";
 import { meteredMarkupPercent } from "../billing";
 import { platformLimit } from "../limits/platform-limits";
 import { DEFAULT_GRID_SPEED, GEOGRID_DEFAULTS, taskPriceUsd, type GEOGRID_PRICING, type GridSpeed } from "../config/geogrid";
@@ -132,8 +132,13 @@ export async function monthToDateUsd(db: Db | Tx, orgId: string, now: Date): Pro
   const [seo] = await db
     .select({ total: sql<string>`coalesce(sum(case when ${seoKeywordResearchRuns.status} in ('queued','running') then ${seoKeywordResearchRuns.estimateChargeUsd} else coalesce(${seoKeywordResearchRuns.chargedUsd}, 0) end), 0)` })
     .from(seoKeywordResearchRuns)
-    .where(and(eq(seoKeywordResearchRuns.orgId, orgId), eq(seoKeywordResearchRuns.dataSource, "live"), gte(seoKeywordResearchRuns.createdAt, start), lt(seoKeywordResearchRuns.createdAt, end)));
-  return Number(row?.total ?? 0) + Number(profiles?.total ?? 0) + Number(ai?.total ?? 0) + Number(seo?.total ?? 0);
+    .where(and(eq(seoKeywordResearchRuns.orgId, orgId), eq(seoKeywordResearchRuns.byo, false), eq(seoKeywordResearchRuns.dataSource, "live"), gte(seoKeywordResearchRuns.createdAt, start), lt(seoKeywordResearchRuns.createdAt, end)));
+  // SEO2: SERP views and keyword list refreshes, the same rule (an own-key or sample-data run counts nothing).
+  const [seo2] = await db
+    .select({ total: sql<string>`coalesce(sum(case when ${seoRuns.status} in ('queued','running') then ${seoRuns.estimateChargeUsd} else coalesce(${seoRuns.chargedUsd}, 0) end), 0)` })
+    .from(seoRuns)
+    .where(and(eq(seoRuns.orgId, orgId), eq(seoRuns.byo, false), eq(seoRuns.dataSource, "live"), gte(seoRuns.createdAt, start), lt(seoRuns.createdAt, end)));
+  return Number(row?.total ?? 0) + Number(profiles?.total ?? 0) + Number(ai?.total ?? 0) + Number(seo?.total ?? 0) + Number(seo2?.total ?? 0);
 }
 
 /** Throws BudgetExceededError when `estimateUsd` does not fit in what is left this month. */

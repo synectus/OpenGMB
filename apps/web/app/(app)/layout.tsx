@@ -12,9 +12,10 @@ import {
   integrationEnv,
 } from "@opengmb/core";
 import { ClientMessages } from "../../components/client-messages";
+import { FeedbackButton } from "../../components/feedback";
 import { AppShell } from "../../components/app-shell";
 import { NotificationBell } from "../../components/notification-bell";
-import { roleLabel } from "../../lib/account";
+import { isClientRole, roleLabel } from "../../lib/account";
 import { actorContextFor, currentViewAs, getDb } from "../../lib/auth";
 import { brandingFor } from "../../lib/branding";
 import { currentDensity } from "../../lib/density";
@@ -106,6 +107,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         density={density}
         scope={ctx && data.workspaces.length > 0 && !data.error ? shellScopeOptions(data, scope.value) : null}
         ask={ctx && can("review:read") ? { client: scope.onlyWorkspaceId ? { id: scope.onlyWorkspaceId, name: data.workspaces.find((w) => w.id === scope.onlyWorkspaceId)?.name ?? scope.label } : null } : null}
+        feedback={ctx && !isClientRole(ctx.role) && !viewing ? <FeedbackButton /> : null}
         bell={bell ? <NotificationBell initial={bell} allHref="/settings/notifications" /> : null}
       >
         {viewing && <ViewAsBanner orgName={viewing.orgName} expiresAt={viewing.expiresAt} />}

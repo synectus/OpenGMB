@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { actions as registry } from "./actions";
+import { toolsetOf, type Toolset } from "./mcp-tool-meta";
 import { ROLE_PERMISSIONS, type Permission, type Role } from "./permissions";
 import { approvalOf, toolNameFor, type AnyAction, type ApprovalMode } from "./registry";
 
 export type McpToolDoc = {
   name: string;
   group: string;
+  /** The MCP tool set this tool belongs to (mcp-tool-meta.ts). Tool sets choose what a connection lists; they are not permissions. */
+  toolset: Toolset;
   description: string;
   kind: "read" | "write";
   approval: ApprovalMode | null;
@@ -31,6 +34,7 @@ export function mcpToolCatalog(list: readonly AnyAction[] = registry): McpToolDo
     return {
       name: toolNameFor(a.name),
       group: a.name.split(".")[0]!,
+      toolset: toolsetOf(a.name),
       description: a.description,
       kind: a.kind,
       approval,

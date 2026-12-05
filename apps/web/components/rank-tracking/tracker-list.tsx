@@ -29,6 +29,7 @@ export type TrackerRow = {
   competitorRefresh: keyof typeof SCHEDULE_LABEL;
   /** Null unless the role may see prices. */
   competitorRefreshEstimateUsd: number | null;
+  competitorRefreshOwnKey?: boolean;
   driverId: "dataforseo_standard" | "places_relevance" | "dataforseo_serp";
   driverLabel: string;
   isMapsRank: boolean;
@@ -140,7 +141,7 @@ function TrackerCard({ t, selected, canManage, sample }: { t: TrackerRow; select
             <span className="block text-xs text-muted-foreground">
               {t.competitorRefreshEstimateUsd === null
                 ? tr("trackers.competitorRefreshFree")
-                : tr("trackers.competitorRefreshCost", { amount: usd(t.competitorRefreshEstimateUsd) })}
+                : tr(t.competitorRefreshOwnKey ? "trackers.competitorRefreshOwnKey" : "trackers.competitorRefreshCost", { amount: usd(t.competitorRefreshEstimateUsd) })}
             </span>
           </span>
         </label>

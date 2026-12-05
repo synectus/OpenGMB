@@ -16,6 +16,7 @@ import { AccessError, authorize, loadActor, type Actor, type TokenMode } from ".
 import { assertNotApiTokenCaller, hashApiToken, resolveNewTokenScopes } from "../apiTokens";
 import { writeAudit } from "../audit";
 import { CoreError } from "../errors";
+import { normalizeToolsets, type SelectableToolset } from "../mcp-tool-meta";
 import { roleHasPermission } from "../permissions";
 import type { ActionAuditEntry } from "../registry";
 
@@ -29,6 +30,7 @@ const auditView = (r: typeof apiTokens.$inferSelect) => ({
   redirectHost: r.redirectHost,
   scopes: r.scopes,
   mode: r.mode,
+  toolsets: r.toolsets,
   revokedAt: r.revokedAt,
 });
 
@@ -36,6 +38,18 @@ const auditView = (r: typeof apiTokens.$inferSelect) => ({
 export async function oauthClientName(db: Db, clientId: string): Promise<{ name: string | null } | null> {
   const [row] = await db.select({ name: oauthClients.name }).from(oauthClients).where(eq(oauthClients.clientId, clientId)).limit(1);
   return row ?? null;
+}
+
+/**
+ * The tool sets of this person's live connections of one app, by org (null = all). The consent page starts from them, so
+ * reconnecting a narrowed app keeps it narrow unless the person ticks more. An org with no live row is left out.
+ */
+export async function liveConnectionToolsets(db: Db, userId: string, clientId: string): Promise<Record<string, SelectableToolset[] | null>> {
+  const rows = await db
+    .select({ orgId: apiTokens.orgId, toolsets: apiTokens.toolsets })
+    .from(apiTokens)
+    .where(and(eq(apiTokens.userId, userId), eq(apiTokens.oauthClientId, clientId), isNull(apiTokens.revokedAt)));
+  return Object.fromEntries(rows.map((r) => [r.orgId, r.toolsets as SelectableToolset[] | null]));
 }
 
 /** The organizations a person may connect an app to, for the consent page. */
@@ -88,6 +102,8 @@ export async function approveConnection(
     redirectHost: string;
     access: ConnectionAccess;
     fullAutonomy: boolean;
+    /** Omitted keeps a reconnecting app's sets (a new row gets all); null or every set means all. */
+    toolsets?: readonly string[] | null;
   },
 ): Promise<{ id: string; created: boolean }> {
   const actor = await loadActor(db, {
@@ -119,7 +135,13 @@ export async function approveConnection(
         ),
       )
       .for("update");
-    const values = { name, scopes, mode, redirectHost: input.redirectHost };
+    const values = {
+      name,
+      scopes,
+      mode,
+      redirectHost: input.redirectHost,
+      ...(input.toolsets === undefined ? {} : { toolsets: normalizeToolsets(input.toolsets) }),
+    };
     const [row] = live
       ? await tx.update(apiTokens).set(values).where(eq(apiTokens.id, live.id)).returning()
       : await tx
@@ -206,6 +228,7 @@ const appView = (r: typeof apiTokens.$inferSelect, ownerEmail: string) => ({
   ownerEmail,
   access: (r.scopes.includes("write") ? "write" : "read") as ConnectionAccess,
   fullAutonomy: r.mode === "full_autonomy",
+  toolsets: r.toolsets,
   createdAt: r.createdAt.toISOString(),
   lastUsedAt: r.lastUsedAt?.toISOString() ?? null,
 });
@@ -243,11 +266,11 @@ async function lockedApp(tx: Tx, actor: Actor, id: string) {
   return found;
 }
 
-/** Change a connection's access and autonomy. Only its owner, in the web app: an API-token or connected-app caller must not raise its own rights. */
+/** Change a connection's access, autonomy and tool sets. Only its owner, in the web app: an API-token or connected-app caller must not raise its own rights. */
 export async function updateConnectedApp(
   tx: Tx,
   actor: Actor,
-  input: { id: string; access: ConnectionAccess; fullAutonomy: boolean },
+  input: { id: string; access: ConnectionAccess; fullAutonomy: boolean; toolsets?: readonly string[] | null },
   audit: AuditFn,
 ) {
   authorize(actor, "api_token:manage_own");
@@ -257,7 +280,7 @@ export async function updateConnectedApp(
   if (found.t.revokedAt) throw new CoreError("CONFLICT", "This app is disconnected");
   const scopes = resolveNewTokenScopes(actor, input.access === "write" ? ["read", "write"] : ["read"]);
   const mode: TokenMode = input.fullAutonomy && scopes.includes("write") ? "full_autonomy" : "human_in_the_loop";
-  const [row] = await tx.update(apiTokens).set({ scopes, mode }).where(eq(apiTokens.id, input.id)).returning();
+  const [row] = await tx.update(apiTokens).set({ scopes, mode, ...(input.toolsets === undefined ? {} : { toolsets: normalizeToolsets(input.toolsets) }) }).where(eq(apiTokens.id, input.id)).returning();
   await audit({ action: "oauth_app.update", entityType: "api_token", entityId: input.id, before: auditView(found.t), after: auditView(row!) });
   return { app: appView(row!, found.email) };
 }

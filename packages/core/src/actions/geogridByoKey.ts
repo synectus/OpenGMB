@@ -36,7 +36,7 @@ async function readKey(tx: Tx, actor: Actor): Promise<z.input<typeof keyOut>> {
 export const geogridByoKeyGet = defineAction({
   name: "geogrid.byoKey.get",
   description:
-    "Whether this organization has its own DataForSEO API key (bring your own key) and the masked login. Never returns the password. With a key, geo-grid Maps-rank runs use it, are billed at cost with no markup, and do not count against the monthly resold-spend budget. Needs google:manage (owner, admin).",
+    "Whether this organization has its own DataForSEO API key (bring your own key) and the masked login. Never returns the password. With a key, geo-grid Maps-rank runs, keyword research, competitor profile refreshes and location centre lookups use it, even on a server with no DataForSEO key in its environment; DataForSEO bills the customer's own account, and OpenGMB charges no markup and does not count them against the monthly resold-spend budget. Needs google:manage (owner, admin).",
   input: z.object({}),
   output: keyOut,
   permission: PERMISSION,

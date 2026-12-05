@@ -59,6 +59,7 @@ export default namespace({
       profilesOff: "Competitor profile refresh is off for this tracker.",
       profilesSkipped: "{count, plural, one {# top competitor was skipped} other {# top competitors were skipped}}: Google gave no place id.",
       profilesCost: "One refresh costs up to {amount}.",
+      profilesCostOwnKey: "One refresh is paid from your DataForSEO account, up to {amount}. OpenGMB charges nothing.",
       profilesSample: "Sample profiles, not real Google data.",
     },
     keywords: {
@@ -269,6 +270,7 @@ export default namespace({
       favoriteMark: "(favorite)",
       inactive: "Inactive",
       competitorRefresh: "Refresh competitor profiles weekly",
+      competitorRefreshOwnKey: "Paid from your DataForSEO account at their price, up to {amount} each time. OpenGMB charges nothing. Shows categories, photos and posts on the Competitors tab.",
       competitorRefreshCost: "Uses credits on live data, up to {amount} each time. Shows categories, photos and posts on the Competitors tab.",
       competitorRefreshFree: "Shows categories, photos and posts on the Competitors tab.",
       open: "Open",
@@ -440,6 +442,7 @@ export default namespace({
       profilesOff: "इस ट्रैकर के लिए प्रतिस्पर्धी प्रोफ़ाइल ताज़ा करना बंद है।",
       profilesSkipped: "{count, plural, one {# शीर्ष प्रतिस्पर्धी} other {# शीर्ष प्रतिस्पर्धी}} छोड़े गए: Google ने प्लेस आईडी नहीं दी।",
       profilesCost: "एक बार ताज़ा करने की लागत {amount} तक।",
+      profilesCostOwnKey: "एक बार ताज़ा करने का भुगतान आपके DataForSEO खाते से होता है, {amount} तक। OpenGMB कुछ चार्ज नहीं करता।",
       profilesSample: "नमूना प्रोफ़ाइल, असली Google डेटा नहीं।",
     },
     keywords: {
@@ -650,6 +653,7 @@ export default namespace({
       favoriteMark: "(पसंदीदा)",
       inactive: "निष्क्रिय",
       competitorRefresh: "प्रतिस्पर्धी प्रोफ़ाइल हर हफ़्ते ताज़ा करें",
+      competitorRefreshOwnKey: "आपके DataForSEO खाते से उनकी कीमत पर भुगतान, हर बार {amount} तक। OpenGMB कुछ चार्ज नहीं करता। प्रतिस्पर्धी टैब पर श्रेणियाँ, फ़ोटो और पोस्ट दिखती हैं।",
       competitorRefreshCost: "लाइव डेटा पर क्रेडिट लगते हैं, हर बार {amount} तक। प्रतिस्पर्धी टैब पर श्रेणियाँ, फ़ोटो और पोस्ट दिखती हैं।",
       competitorRefreshFree: "प्रतिस्पर्धी टैब पर श्रेणियाँ, फ़ोटो और पोस्ट दिखती हैं।",
       open: "खोलें",
@@ -821,6 +825,7 @@ export default namespace({
       profilesOff: "La actualizacion de perfiles de competidores esta desactivada para este rastreador.",
       profilesSkipped: "{count, plural, one {# competidor principal omitido} other {# competidores principales omitidos}}: Google no dio un id de lugar.",
       profilesCost: "Una actualizacion cuesta hasta {amount}.",
+      profilesCostOwnKey: "Una actualizacion se paga desde tu cuenta de DataForSEO, hasta {amount}. OpenGMB no cobra nada.",
       profilesSample: "Perfiles de muestra, no son datos reales de Google.",
     },
     keywords: {
@@ -1031,6 +1036,7 @@ export default namespace({
       favoriteMark: "(favorita)",
       inactive: "Inactivo",
       competitorRefresh: "Actualizar cada semana los perfiles de competidores",
+      competitorRefreshOwnKey: "Se paga desde tu cuenta de DataForSEO a su precio, hasta {amount} cada vez. OpenGMB no cobra nada. Muestra categorias, fotos y publicaciones en la pestana Competidores.",
       competitorRefreshCost: "Usa creditos con datos reales, hasta {amount} cada vez. Muestra categorias, fotos y publicaciones en la pestana Competidores.",
       competitorRefreshFree: "Muestra categorias, fotos y publicaciones en la pestana Competidores.",
       open: "Abrir",

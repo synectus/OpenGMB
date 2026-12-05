@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PgBoss } from "pg-boss";
-import { eq, notLike } from "drizzle-orm";
+import { and, eq, gte, inArray, like, lte, or } from "drizzle-orm";
 import { createDb, errorEvents, googleApiCalls, memberships, monitorState, organizations, users } from "@opengmb/db";
 import { loadActor } from "./actor";
 import { executeAction } from "./executor";
@@ -21,15 +21,27 @@ import {
 const { db, sql } = createDb(process.env.DATABASE_URL_TEST!);
 afterAll(() => sql.end());
 
+// The messages this file's tests create (stored as "<Name>: <message>"). It deletes and reads only these.
+const OWN_ERRORS = or(
+  like(errorEvents.message, "%Connection to%"),
+  like(errorEvents.message, "%: first"),
+  like(errorEvents.message, "%: second"),
+  like(errorEvents.message, "%logged only"),
+  like(errorEvents.message, "%visible to platform admins only"),
+  like(errorEvents.message, "%job:h2-test-fail%"),
+  like(errorEvents.message, "%job:ops3-test-fail%"),
+)!;
+const ownErrors = () => db.select().from(errorEvents).where(OWN_ERRORS);
+
 const sent: { to: string; subject: string; text: string }[] = [];
 beforeEach(async () => {
   sent.length = 0;
   process.env.ALERT_EMAIL = "ops@example.test";
   setEmailSender(async (m) => void sent.push({ to: m.to, subject: m.subject, text: m.text }));
-  await db.delete(errorEvents);
-  // Leave other suites' keys alone: platformLimits.test claims limit_alert:* rows in the same table.
-  await db.delete(monitorState).where(notLike(monitorState.key, "limit_alert:%"));
-  await db.delete(googleApiCalls);
+  // Only this file's own rows: the same tables are used by other files running at the same time (parallel files share one database).
+  await db.delete(errorEvents).where(OWN_ERRORS);
+  await db.delete(monitorState).where(inArray(monitorState.key, ["worker_heartbeat", "worker_down", "failed_jobs_cursor"]));
+  await db.delete(googleApiCalls).where(or(and(gte(googleApiCalls.day, "2001-01-01"), lte(googleApiCalls.day, "2001-12-31")), and(eq(googleApiCalls.day, new Date().toISOString().slice(0, 10)), eq(googleApiCalls.method, "listAccounts"))));
 });
 afterAll(() => {
   setEmailSender(null);
@@ -46,7 +58,7 @@ describe("recordError (forced error)", () => {
     for (let i = 1; i <= 5; i++) expect(await recordError(db, "web", boom(), after(i * 1000))).toBe(false);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toBe("ops@example.test");
-    const [row] = await db.select().from(errorEvents);
+    const [row] = await ownErrors();
     expect(row!.count).toBe(6);
     // canary: just inside the window still stays quiet, exactly at the window sends again
     expect(await recordError(db, "web", boom(), after(MONITORING.alertWindowMs - 1))).toBe(false);
@@ -63,12 +75,12 @@ describe("recordError (forced error)", () => {
   it("racing writers send one email", async () => {
     await Promise.all(Array.from({ length: 8 }, () => recordError(db, "worker", boom(), T0)));
     expect(sent).toHaveLength(1);
-    expect((await db.select().from(errorEvents))[0]!.count).toBe(8);
+    expect((await ownErrors())[0]!.count).toBe(8);
   });
 
   it("stores and mails no secret, email address or connection string", async () => {
     await recordError(db, "web", boom(), T0);
-    const stored = (await db.select().from(errorEvents))[0]!.message;
+    const stored = (await ownErrors())[0]!.message;
     for (const text of [stored, sent[0]!.text]) {
       expect(text).not.toContain("hunter2");
       expect(text).not.toContain("jane@acme.com");
@@ -142,7 +154,7 @@ describe("collectFailedJobs", () => {
     await boss.stop();
     expect(await collectFailedJobs(db)).toBe(1);
     expect(await collectFailedJobs(db)).toBe(0);
-    const [row] = await db.select().from(errorEvents);
+    const [row] = await db.select().from(errorEvents).where(like(errorEvents.message, `%job:${queue}%`));
     expect(row!.source).toBe("worker");
     expect(row!.message).toContain(`job:${queue}`);
     expect(sent).toHaveLength(1);
@@ -179,7 +191,7 @@ describe("job context (OPS3)", () => {
     }
     await boss.stop();
     expect(await collectFailedJobs(db)).toBe(2);
-    const rows = await db.select().from(errorEvents);
+    const rows = await db.select().from(errorEvents).where(like(errorEvents.message, "%job:ops3-test-fail%"));
     expect(rows).toHaveLength(1); // same fingerprint for both
     expect(rows[0]!.count).toBe(2);
     expect(rows[0]!.lastContext).toMatch(/^locationId=[0-9a-f-]{36}$/);
@@ -237,8 +249,8 @@ describe("monitoring.overview", () => {
       const call = (a: Awaited<ReturnType<typeof owner>>) => executeAction(db, a, "monitoring.overview", {});
       await expect(call(await owner(`o-${uniq()}@example.test`))).rejects.toMatchObject({ code: "FORBIDDEN" });
       const out = (await call(await owner(admin))) as { errors: { message: string }[]; google: { limitPerMinute: number } };
-      expect(out.errors).toHaveLength(1);
-      expect(out.errors[0]!.message).toContain("visible to platform admins only");
+      const mine = out.errors.filter((e) => e.message.includes("visible to platform admins only"));
+      expect(mine).toHaveLength(1);
       expect(out.google.limitPerMinute).toBe(300);
     } finally {
       delete process.env.PLATFORM_ADMIN_EMAILS;

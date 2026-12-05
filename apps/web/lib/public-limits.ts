@@ -29,7 +29,12 @@ export function createPublicLimiter(cfg = publicLimits(), now?: () => number) {
     if (wait === 0) return null;
     return new NextResponse("Too many requests, try again shortly.", {
       status: 429,
-      headers: { "retry-after": String(wait), "cache-control": "no-store" },
+      headers: {
+        "retry-after": String(wait),
+        "cache-control": "no-store",
+        // The open JSON endpoint is read from other origins: its 429 must be readable there too.
+        ...(request.nextUrl.pathname === "/api/status" ? { "access-control-allow-origin": "*" } : {}),
+      },
     });
   };
 }

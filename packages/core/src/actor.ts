@@ -74,6 +74,8 @@ export type Actor = {
   scopes?: readonly TokenScope[];
   /** API-token actors only. Absent means human_in_the_loop (the safe reading). */
   tokenMode?: TokenMode;
+  /** API-token actors only: the MCP tool sets this connection lists (mcp-tool-meta.ts). Null or absent means all. Not access control. */
+  toolsets?: readonly string[] | null;
   /**
    * A support view of someone else's organization: the actor may read what the owner reads and nothing else.
    * authorizeAction refuses every write action for it and the executor opens its transactions READ ONLY.

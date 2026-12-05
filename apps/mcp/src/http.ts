@@ -6,6 +6,7 @@ import {
   CoreError,
   actions as registry,
   directoryActions,
+  toolsetActions,
   oauthAddresses,
   recordError,
   startIntegrations,
@@ -18,6 +19,7 @@ import {
 import { createDb, type Db } from "@opengmb/db";
 import { createMcpServer } from "./server";
 import { clientIp, createMcpLimiters, rateLimitsFromEnv, type McpRateLimits } from "./rateLimit";
+import { handlePrivateMcpRoute } from "./private-routes";
 import { handleRest, restError } from "./rest";
 
 function json(
@@ -68,6 +70,8 @@ export async function startServer(port: number, opts: StartOptions = {}) {
     try {
       const path = (req.url ?? "").split("?")[0] ?? "";
       if (req.method === "GET" && path === "/healthz") return json(res, 200, { ok: true });
+      // Hosted-only paths (the community stand-in handles none). Before the /mcp-or-/v1 check, and answers its own 404s.
+      if (await handlePrivateMcpRoute(path, req, res, { db: useDb, limits })) return;
       const isRest = path === "/v1" || path.startsWith("/v1/");
       if (path !== "/mcp" && !isRest) return json(res, 404, { error: "not_found" });
       if (!isRest && req.method !== "POST") {
@@ -122,8 +126,11 @@ export async function startServer(port: number, opts: StartOptions = {}) {
 
       // OAuth connections (claude.ai, ChatGPT, the Connectors Directory) get the directory profile: no AI image generation,
       // no billing, no tools that are always refused to a token (mcp-tool-meta.ts). sgmb_ tokens and /v1 keep every tool.
-      const toolset = oauthCaller ? directoryActions(useActions) : useActions;
-      const mcp = createMcpServer({ db: useDb, actor, actions: toolset });
+      // SEO3: the connection's tool sets come second and only subtract from that list. The full served list stays the registry
+      // handed to executeToolCall, so a write's preview() can still ctx.read an action of a set the connection did not choose.
+      const served = oauthCaller ? directoryActions(useActions) : useActions;
+      const listed = toolsetActions(served, actor.toolsets);
+      const mcp = createMcpServer({ db: useDb, actor, actions: listed, registry: served, oauth: oauthCaller });
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,

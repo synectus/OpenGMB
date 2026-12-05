@@ -666,6 +666,8 @@ export const apiTokens = pgTable(
     oauthClientId: text("oauth_client_id"),
     /** OAuth rows only: the host the app's redirect URI points at, shown on Connected apps. */
     redirectHost: text("redirect_host"),
+    /** SEO3: tool sets this connection lists over MCP (mcp-tool-meta.ts TOOLSETS). Null = all. Not access control. */
+    toolsets: text("toolsets").array(),
   },
   (t) => [
     // One live connection per person, organization and app; a revoked row is never revived (spec step 5).
@@ -821,6 +823,51 @@ export const notificationDigests = pgTable(
     sentAt: timestamp("sent_at", { withTimezone: true }),
   },
   (t) => [primaryKey({ columns: [t.orgId, t.userId, t.digestDate] })],
+);
+
+export const accountBreakEmailKinds = ["google_access_lost", "google_location_not_found"] as const;
+export const accountBreakEmailStatuses = [
+  "pending",
+  "sent",
+  "baseline",
+  "held",
+  "retry",
+  "failed",
+  "skipped_cooldown",
+  "skipped_stale",
+  "dismissed",
+] as const;
+/**
+ * FB1: one row per break episode we told (or chose not to tell) an account's owners and admins about. `subject_id` is
+ * the connection id (access lost) or the location id (not found), with no FK so the record outlives a deleted
+ * connection. `episode_at` is access_lost_at, or the first not-found failure after the last good sync. `baseline` =
+ * already broken when FB1 shipped; never emailed. `held`: more than the per-sweep limit of new breaks, waiting for a
+ * platform admin. `retry`: nobody was delivered yet, tried again next sweep (up to 3 `attempts`, then `failed`).
+ * `skipped_cooldown`: the same subject was emailed in the last 7 days. `skipped_stale`: access was lost more than 7 days
+ * before the connection first qualified, so the email would quote an old date. `dismissed`: a platform admin released it without
+ * sending. `recipients` = delivered, `recipients_failed` = rejected by the mail provider. No email addresses are stored.
+ */
+export const accountBreakEmails = pgTable(
+  "account_break_emails",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: orgId(),
+    kind: text("kind", { enum: accountBreakEmailKinds }).notNull(),
+    subjectId: uuid("subject_id").notNull(),
+    episodeAt: timestamp("episode_at", { withTimezone: true }).notNull(),
+    status: text("status", { enum: accountBreakEmailStatuses }).notNull(),
+    recipients: integer("recipients").notNull().default(0),
+    recipientsFailed: integer("recipients_failed").notNull().default(0),
+    attempts: integer("attempts").notNull().default(0),
+    createdAt: createdAt(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    /** Set when a platform admin released a `held` row: it is then `retry` and the next sweep sends it. */
+    releasedAt: timestamp("released_at", { withTimezone: true }),
+  },
+  (t) => [
+    unique("account_break_emails_episode_unique").on(t.kind, t.subjectId, t.episodeAt),
+    index("account_break_emails_org_idx").on(t.orgId, t.createdAt),
+  ],
 );
 
 /**
@@ -1819,6 +1866,8 @@ export const competitorProfileTasks = pgTable(
     kind: text("kind", { enum: ["info", "updates"] }).notNull(),
     dataSource: text("data_source", { enum: ["fixture", "sandbox", "live"] }).notNull(),
     taskRef: text("task_ref").notNull(),
+    /** Posted with the organization's own DataForSEO key; the answer is fetched with that key too. Charged 0. */
+    byo: boolean("byo").notNull().default(false),
     status: text("status", { enum: ["submitted", "done", "failed"] })
       .notNull()
       .default("submitted"),
@@ -1930,6 +1979,8 @@ export const seoKeywordResearchRuns = pgTable(
     providerCostUsd: numeric("provider_cost_usd", { precision: 12, scale: 6 }),
     chargedUsd: numeric("charged_usd", { precision: 12, scale: 4 }),
     spendId: uuid("spend_id"),
+    /** Made with the organization's own DataForSEO key: DataForSEO bills the customer, OpenGMB charges nothing and reserves nothing. */
+    byo: boolean("byo").notNull().default(false),
     rows: jsonb("rows").notNull().default([]),
     /** Why local volume is missing (Ads call failed or no keyword was valid); the Labs rows still stand. */
     localVolumeNote: text("local_volume_note"),
@@ -1945,6 +1996,130 @@ export const seoKeywordResearchRuns = pgTable(
     index("seo_kr_runs_cache_idx").on(t.cacheKey, t.createdAt),
     index("seo_kr_runs_org_idx").on(t.orgId, t.createdAt),
   ],
+);
+
+/** SEO2: a named keyword list for one client and one market. */
+export const seoKeywordLists = pgTable(
+  "seo_keyword_lists",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: orgId(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    locationId: uuid("location_id").references(() => locations.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    countryIso: text("country_iso").notNull(),
+    cityLocationName: text("city_location_name"),
+    languageCode: text("language_code").notNull(),
+    createdBy: text("created_by"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("seo_kw_lists_ws_name_unique").on(t.workspaceId, sql`lower(${t.name})`), index("seo_kw_lists_org_idx").on(t.orgId)],
+);
+
+/** SEO2: one keyword in a list; metrics is one stored research row (null until known). */
+export const seoSavedKeywords = pgTable(
+  "seo_saved_keywords",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: orgId(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    listId: uuid("list_id").notNull().references(() => seoKeywordLists.id, { onDelete: "cascade" }),
+    keyword: text("keyword").notNull(),
+    metrics: jsonb("metrics"),
+    metricsAt: timestamp("metrics_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("seo_saved_kw_list_kw_unique").on(t.listId, t.keyword), index("seo_saved_kw_org_idx").on(t.orgId)],
+);
+
+/** SEO5: a client's website, one per workspace and domain (normalised, ASCII). */
+export const seoSites = pgTable(
+  "seo_sites",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: orgId(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    locationId: uuid("location_id").references(() => locations.id, { onDelete: "set null" }),
+    domain: text("domain").notNull(),
+    countryIso: text("country_iso").notNull(),
+    languageCode: text("language_code").notNull(),
+    createdBy: text("created_by"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("seo_sites_ws_domain_unique").on(t.workspaceId, t.domain), index("seo_sites_org_idx").on(t.orgId)],
+);
+
+export const seoRunKinds = ["serp", "list_metrics", "domain"] as const;
+/** SEO2: a paid SEO call (SERP view or list refresh). Same lifecycle and money columns as seo_keyword_research_runs. */
+export const seoRuns = pgTable(
+  "seo_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: orgId(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    locationId: uuid("location_id").references(() => locations.id, { onDelete: "set null" }),
+    listId: uuid("list_id").references(() => seoKeywordLists.id, { onDelete: "set null" }),
+    /** domain runs: the site that asked (kept as a record; a site's result is found by its cache key). */
+    siteId: uuid("site_id").references(() => seoSites.id, { onDelete: "set null" }),
+    kind: text("kind", { enum: seoRunKinds }).notNull(),
+    keyword: text("keyword"),
+    countryIso: text("country_iso").notNull(),
+    cityLocationName: text("city_location_name"),
+    languageCode: text("language_code").notNull(),
+    targetName: text("target_name"),
+    targetDomain: text("target_domain"),
+    cacheKey: text("cache_key").notNull(),
+    dataSource: text("data_source", { enum: ["fixture", "sandbox", "live"] }).notNull(),
+    /** Made with the organization's own DataForSEO key: nothing is reserved or charged here. */
+    byo: boolean("byo").notNull().default(false),
+    status: text("status", { enum: seoResearchStatuses }).notNull().default("queued"),
+    /** The price shown: reservation and cap. 0 for BYO, fixture and sandbox. */
+    estimateChargeUsd: numeric("estimate_charge_usd", { precision: 12, scale: 4 }).notNull(),
+    providerEstimateUsd: numeric("provider_estimate_usd", { precision: 12, scale: 6 }).notNull(),
+    providerCostUsd: numeric("provider_cost_usd", { precision: 12, scale: 6 }),
+    chargedUsd: numeric("charged_usd", { precision: 12, scale: 4 }),
+    spendId: uuid("spend_id"),
+    /** serp: { items, own }; list_metrics: { keywords }; domain: { missing?: string[] } */
+    result: jsonb("result").notNull().default({}),
+    note: text("note"),
+    error: text("error"),
+    createdBy: text("created_by"),
+    createdAt: createdAt(),
+    /** Set when the worker claims the run; a run left running past the stale age is re-claimed or failed. */
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("seo_runs_ws_idx").on(t.workspaceId, t.createdAt),
+    index("seo_runs_cache_idx").on(t.cacheKey, t.createdAt),
+    index("seo_runs_org_idx").on(t.orgId, t.createdAt),
+    index("seo_runs_list_idx").on(t.listId),
+    index("seo_runs_site_idx").on(t.siteId),
+  ],
+);
+
+export const seoDomainSnapshotKinds = ["overview", "ranked_keywords", "top_pages"] as const;
+/** SEO5: one parsed DataForSEO Labs answer of a domain run. Results only: the money lifecycle is on seo_runs. */
+export const seoDomainSnapshots = pgTable(
+  "seo_domain_snapshots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: orgId(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    runId: uuid("run_id").notNull().references(() => seoRuns.id, { onDelete: "cascade" }),
+    domain: text("domain").notNull(),
+    countryIso: text("country_iso").notNull(),
+    languageCode: text("language_code").notNull(),
+    kind: text("kind", { enum: seoDomainSnapshotKinds }).notNull(),
+    /** overview: DomainOverview or null; ranked_keywords: { total, items: RankedKeyword[] }; top_pages: { total, items: TopPage[] } */
+    payload: jsonb("payload").notNull(),
+    /** What DataForSEO reported for this one call (tasks[0].cost). */
+    providerCostUsd: numeric("provider_cost_usd", { precision: 12, scale: 6 }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("seo_domain_snapshots_run_idx").on(t.runId), index("seo_domain_snapshots_org_idx").on(t.orgId)],
 );
 
 /** SEO1: DataForSEO Google Ads geotargets for the city picker. Platform data, not tenant data. */
@@ -2876,6 +3051,21 @@ export const monitorState = pgTable("monitor_state", {
   key: text("key").primaryKey(),
   value: text("value"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+});
+
+/**
+ * ST1: one row per 5-minute UTC slot for the public status page. Part states: 0 operational, 1 degraded,
+ * 2 down, null not observed. Platform data, no tenant. The Google counts are platform-wide and never published.
+ */
+export const statusSamples = pgTable("status_samples", {
+  slotStart: timestamp("slot_start", { withTimezone: true }).primaryKey(),
+  web: smallint("web"),
+  worker: smallint("worker"),
+  database: smallint("database"),
+  /** Live Google answers in this slot (counted in core, never published). */
+  googleOk: integer("google_ok").notNull().default(0),
+  googleFailed: integer("google_failed").notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 /**

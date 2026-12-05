@@ -10,7 +10,8 @@ import { EmptyState, ErrorText, Panel } from "../../../../components/ui";
 import { actorContextFor } from "../../../../lib/auth";
 import { requireUser } from "../../../../lib/guard";
 import { getTimeFormat } from "../../../../lib/time-format-server";
-import { tokenCreated } from "../../../../lib/tokens-view";
+import { toolsetOptions } from "../../../../lib/toolset-options";
+import { toolsetsText, tokenCreated } from "../../../../lib/tokens-view";
 import { apiTokens_list, connectedApps_list } from "../../../_generated/actions";
 
 type Listed = Awaited<ReturnType<typeof apiTokensList.handler>>;
@@ -23,6 +24,7 @@ export default async function TokensPage() {
   const result = await apiTokens_list();
   const tokens = result.ok ? (result.data as Listed).tokens : [];
   const tc = await getTranslations("settingsTeam.connectedApps");
+  const ts = await getTranslations("toolsets");
   const appsResult = await connectedApps_list();
   const apps = appsResult.ok ? (appsResult.data as ListedApps).apps : [];
   const tf = await getTimeFormat();
@@ -36,7 +38,7 @@ export default async function TokensPage() {
       description={t("description")}
     >
       <Panel title={t("createToken")}>
-        <CreateTokenForm readOnlyOnly={role === "client_viewer"} mcpUrl={oauthAddresses(process.env)?.resource ?? null} />
+        <CreateTokenForm readOnlyOnly={role === "client_viewer"} mcpUrl={oauthAddresses(process.env)?.resource ?? null} toolsets={toolsetOptions("token")} />
       </Panel>
 
       {!result.ok ? (
@@ -48,7 +50,7 @@ export default async function TokensPage() {
       ) : (
         <div className="flex flex-col gap-2">
           <TableWrap>
-            <table className="w-full min-w-[720px] text-left text-sm">
+            <table className="w-full min-w-[820px] text-left text-sm">
               <caption className="sr-only">{t("caption")}</caption>
               <thead className="border-b border-border bg-muted">
                 <tr>
@@ -56,6 +58,7 @@ export default async function TokensPage() {
                   {showOwner && <th scope="col" className={thClass}>{t("owner")}</th>}
                   <th scope="col" className={thClass}>{t("access")}</th>
                   <th scope="col" className={thClass}>{t("mode")}</th>
+                  <th scope="col" className={thClass}>{ts("column")}</th>
                   <th scope="col" className={thClass}>{t("created")}</th>
                   <th scope="col" className={thClass}>{t("lastUsed")}</th>
                   <th scope="col" className={thClass}>{t("status")}</th>
@@ -73,6 +76,7 @@ export default async function TokensPage() {
                     <td className={tdClass}>
                       {x.mode === "full_autonomy" ? t("modeFullAutonomy") : t("modeHumanInTheLoop")}
                     </td>
+                    <td className={tdClass}>{toolsetsText(x.toolsets, (k) => ts(`set.${k}`), ts("all"))}</td>
                     <td className={`${tdClass} tabular-nums`}>{tokenCreated(x.createdAt, tf)}</td>
                     <td className={`${tdClass} tabular-nums`}>{x.lastUsedAt ? tf.dateTime(x.lastUsedAt) : t("never")}</td>
                     <td className={tdClass}>
@@ -100,6 +104,7 @@ export default async function TokensPage() {
             apps={apps}
             currentUserId={userId}
             readOnlyOnly={role === "client_viewer"}
+            toolsets={toolsetOptions("app")}
             lastUsed={Object.fromEntries(apps.filter((a) => a.lastUsedAt).map((a) => [a.id, tf.dateTime(a.lastUsedAt!)]))}
           />
         )}

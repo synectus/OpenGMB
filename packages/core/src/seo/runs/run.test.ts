@@ -1,0 +1,412 @@
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { createDb, platformDfsSpend, seoDomainSnapshots, seoKeywordLists, seoRuns, seoSavedKeywords, seoSites } from "@opengmb/db";
+import { SEO_RUNS } from "../../config/seo";
+import { DfsRetryableError } from "../../geogrid/drivers/errors";
+import { MockGoogleClient } from "../../google/mock-client";
+import { bumpCounter, readCounter } from "../../limits/counters";
+import { makeKit } from "../../testkit";
+import { ADS_COUNTER_KIND } from "../keywords/run";
+import { fixtureKeywordTransport, type SeoRunTransport } from "../keywords/transport";
+import { runSeoJob, sweepStaleSeoRuns } from "./run";
+
+vi.setConfig({ testTimeout: 30_000 });
+const url = process.env.DATABASE_URL_TEST;
+if (!url) throw new Error("DATABASE_URL_TEST is not set");
+const { db, sql } = createDb(url);
+const kit = makeKit(db, new MockGoogleClient());
+afterAll(async () => { await kit.deactivateAll(); await sql.end(); });
+afterEach(() => vi.unstubAllGlobals());
+
+const CITY = "Austin,Texas,United States";
+let minute = 0;
+/** A distinct, far-future minute per test so the platform-wide Ads counter never leaks between tests. */
+const freshNow = () => new Date(Date.UTC(2032, 0, 1, 0, minute++, 5));
+const reload = async (id: string) => (await db.select().from(seoRuns).where(eq(seoRuns.id, id)))[0]!;
+
+async function mkSerp(p: { dataSource?: "fixture" | "live"; byo?: boolean; withSpend?: boolean; estimate?: string }) {
+  const org = await kit.makeOrg();
+  let spendId: string | null = null;
+  if (p.withSpend) spendId = (await db.insert(platformDfsSpend).values({ kind: "seo_serp", costUsd: "0.0020" }).returning({ id: platformDfsSpend.id }))[0]!.id;
+  const [run] = await db.insert(seoRuns).values({
+    orgId: org.orgId, workspaceId: org.a, kind: "serp", keyword: "plumber", countryIso: "US", languageCode: "en",
+    targetName: "Acme Plumbing", targetDomain: "acmeplumbing.example",
+    cacheKey: `k-${Math.random()}`, dataSource: p.dataSource ?? "fixture", byo: p.byo ?? false, status: "queued",
+    estimateChargeUsd: p.estimate ?? "0.0100", providerEstimateUsd: "0.002000", spendId,
+  }).returning();
+  return { org, run: run! };
+}
+
+/** A SERP run requested for a location (its place is fixed on the row, as the action does). */
+async function mkSerpAt(centre: { lat: number | null; lng: number | null }) {
+  const org = await kit.makeOrg();
+  const loc = await org.mkLoc(org.a, { title: "Acme Plumbing", centerLat: centre.lat, centerLng: centre.lng });
+  const [run] = await db.insert(seoRuns).values({
+    orgId: org.orgId, workspaceId: org.a, locationId: loc.row.id, kind: "serp", keyword: "plumber", countryIso: "US", languageCode: "en",
+    targetName: "Acme Plumbing", cacheKey: `k-${Math.random()}`, dataSource: "fixture", status: "queued", estimateChargeUsd: "0.0100", providerEstimateUsd: "0.002000",
+    result: { searched: { kind: "location", locationName: "Acme Plumbing", countryIso: null } },
+  }).returning();
+  return { org, loc, run: run! };
+}
+
+async function mkList(p: { dataSource?: "fixture" | "live"; city?: string | null; withSpend?: boolean; keywords?: string[]; estimate?: string }) {
+  const org = await kit.makeOrg();
+  const keywords = p.keywords ?? ["plumber", "drain cleaning", "water heater repair"];
+  const [list] = await db.insert(seoKeywordLists).values({ orgId: org.orgId, workspaceId: org.a, name: `L-${Math.random()}`, countryIso: "US", cityLocationName: p.city === undefined ? CITY : p.city, languageCode: "en" }).returning();
+  await db.insert(seoSavedKeywords).values(keywords.map((keyword) => ({ orgId: org.orgId, workspaceId: org.a, listId: list!.id, keyword })));
+  let spendId: string | null = null;
+  if (p.withSpend) spendId = (await db.insert(platformDfsSpend).values({ kind: "seo_list_metrics", costUsd: "0.1000" }).returning({ id: platformDfsSpend.id }))[0]!.id;
+  const [run] = await db.insert(seoRuns).values({
+    orgId: org.orgId, workspaceId: org.a, listId: list!.id, kind: "list_metrics", countryIso: "US", cityLocationName: list!.cityLocationName, languageCode: "en",
+    cacheKey: `k-${Math.random()}`, dataSource: p.dataSource ?? "fixture", byo: false, status: "queued",
+    estimateChargeUsd: p.estimate ?? "0.1500", providerEstimateUsd: "0.1000", spendId, result: { requested: keywords },
+  }).returning();
+  return { org, list: list!, run: run! };
+}
+/** A domain run (SEO5) for a saved site. */
+async function mkDomain(p: { dataSource?: "fixture" | "live"; byo?: boolean; withSpend?: boolean; estimate?: string } = {}) {
+  const org = await kit.makeOrg();
+  const [site] = await db.insert(seoSites).values({ orgId: org.orgId, workspaceId: org.a, domain: "riverside.harbourlight.example", countryIso: "US", languageCode: "en" }).returning();
+  let spendId: string | null = null;
+  if (p.withSpend) spendId = (await db.insert(platformDfsSpend).values({ kind: "seo_domain", costUsd: "0.0541" }).returning({ id: platformDfsSpend.id }))[0]!.id;
+  const [run] = await db.insert(seoRuns).values({
+    orgId: org.orgId, workspaceId: org.a, siteId: site!.id, kind: "domain", targetDomain: site!.domain, countryIso: "US", languageCode: "en",
+    cacheKey: `domain|${Math.random()}`, dataSource: p.dataSource ?? "fixture", byo: p.byo ?? false, status: "queued",
+    estimateChargeUsd: p.estimate ?? "0.0700", providerEstimateUsd: "0.054120", spendId,
+  }).returning();
+  return { org, site: site!, run: run! };
+}
+const snapsOf = (runId: string) => db.select().from(seoDomainSnapshots).where(eq(seoDomainSnapshots.runId, runId));
+type Kind = "overview" | "ranked_keywords" | "relevant_pages";
+/** Fixture answers with a cost per call; `fail` kinds throw, `empty` kinds answer with nothing. */
+function domainT(p: { cost?: number; fail?: Kind[]; empty?: Kind[] } = {}): SeoRunTransport {
+  const fx = fixtureKeywordTransport();
+  return {
+    ...fx,
+    fixture: false,
+    labsDomain: async (kind, q) => {
+      if (p.fail?.includes(kind)) throw new DfsRetryableError(50000, "down");
+      if (p.empty?.includes(kind)) return { result: { total_count: 0, items: [] }, costUsd: p.cost ?? 0 };
+      return { ...(await fx.labsDomain(kind, q)), costUsd: p.cost ?? 0 };
+    },
+  };
+}
+const savedOf = (listId: string) => db.select().from(seoSavedKeywords).where(eq(seoSavedKeywords.listId, listId));
+
+/** Fixture answers, with the cost DataForSEO would report per call; Google Ads has no answer for "water heater repair". */
+function costed(c: { labs?: number; ads?: number; serp?: number }, fail: Partial<{ labs: boolean; ads: boolean }> = {}): SeoRunTransport {
+  const fx = fixtureKeywordTransport();
+  return {
+    ...fx,
+    fixture: false,
+    labsOverview: async (q) => {
+      if (fail.labs) throw new DfsRetryableError(50000, "down");
+      return { ...(await fx.labsOverview(q)), costUsd: c.labs ?? 0 };
+    },
+    adsVolume: async (q) => {
+      if (fail.ads) throw new DfsRetryableError(50000, "down");
+      const r = await fx.adsVolume(q);
+      return { items: r.items.filter((i) => i.keyword !== "water heater repair"), costUsd: c.ads ?? 0 };
+    },
+    serpLive: async (q) => ({ ...(await fx.serpLive(q)), costUsd: c.serp ?? 0 }),
+  };
+}
+
+describe("SEO2 paid run job", () => {
+  it("1. SERP, fixture, with a target: running with started_at, then done; local pack, 10 organic, own positions; charge 0", async () => {
+    const { run } = await mkSerp({});
+    const now = freshNow();
+    expect(await runSeoJob(db, run.id, { now })).toEqual({ outcome: "done" });
+    const r = await reload(run.id);
+    const result = r.result as { items: { kind: string; rank: number }[]; own: { localPackRank: number | null; organicRank: number | null } };
+    expect(r.status).toBe("done");
+    expect(r.startedAt).toEqual(now);
+    expect(result.items.filter((i) => i.kind === "local_pack")).toHaveLength(3);
+    expect(result.items.filter((i) => i.kind === "organic")).toHaveLength(10);
+    expect(result.own.localPackRank).not.toBeNull();
+    expect(result.own.organicRank).not.toBeNull();
+    expect(Number(r.chargedUsd)).toBe(0);
+  });
+
+  it("2. SERP with no items: failed no_results, charge 0, the spend row settles to the reported cost", async () => {
+    const { run } = await mkSerp({ dataSource: "live", withSpend: true });
+    const t: SeoRunTransport = { ...fixtureKeywordTransport(), fixture: false, serpLive: async () => ({ results: [], costUsd: 0.002 }) };
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: t })).toEqual({ outcome: "failed" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "failed", error: "no_results" });
+    expect(Number(r.chargedUsd)).toBe(0);
+    const [spend] = await db.select().from(platformDfsSpend).where(eq(platformDfsSpend.id, run.spendId!));
+    expect(Number(spend!.costUsd)).toBeCloseTo(0.002, 6);
+  });
+
+  it("3. list metrics with a city: metrics and metrics_at updated, local volume from Ads, never the national number for a missing keyword", async () => {
+    const { list, run } = await mkList({});
+    const now = freshNow();
+    expect(await runSeoJob(db, run.id, { now, transport: costed({}) })).toEqual({ outcome: "done" });
+    const rows = await savedOf(list.id);
+    const by = Object.fromEntries(rows.map((k) => [k.keyword, k]));
+    for (const k of rows) expect(k.metricsAt).toEqual(now);
+    const m = (k: string) => by[k]!.metrics as { searchVolume: number | null; keywordDifficulty: number | null; localVolume: number | null };
+    expect(m("plumber").localVolume).not.toBeNull();
+    expect(m("plumber").keywordDifficulty).not.toBeNull();
+    expect(m("water heater repair").searchVolume).not.toBeNull();
+    expect(m("water heater repair").localVolume).toBeNull();
+  });
+
+  it("4. list metrics, Ads fails: done with note local_volume_failed, local numbers null, the Ads cost is not counted", async () => {
+    const { list, run } = await mkList({ dataSource: "live", withSpend: true, estimate: "5.0000" });
+    const now = freshNow();
+    await runSeoJob(db, run.id, { now, clock: () => now, transport: costed({ labs: 0.024, ads: 0.09 }, { ads: true }) });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "done", note: "local_volume_failed" });
+    expect(Number(r.providerCostUsd)).toBeCloseTo(0.024, 6);
+    for (const k of await savedOf(list.id)) expect((k.metrics as { localVolume: number | null }).localVolume).toBeNull();
+  });
+
+  it("5. a stale running run is claimed again; a late settle from an older claim changes nothing", async () => {
+    const { run } = await mkSerp({});
+    const t0 = freshNow();
+    await db.update(seoRuns).set({ status: "running", startedAt: new Date(t0.getTime() - SEO_RUNS.staleRunningMs - 1000) }).where(eq(seoRuns.id, run.id));
+    const fx = fixtureKeywordTransport();
+    // While the job waits on the provider, another worker re-claims the run (a newer started_at).
+    const slow: SeoRunTransport = {
+      ...fx,
+      serpLive: async (q) => {
+        await db.update(seoRuns).set({ startedAt: new Date(t0.getTime() + 1000) }).where(eq(seoRuns.id, run.id));
+        return fx.serpLive(q);
+      },
+    };
+    expect(await runSeoJob(db, run.id, { now: t0, transport: slow })).toEqual({ outcome: "not_queued" });
+    const r = await reload(run.id);
+    expect(r.status).toBe("running");
+    expect(r.result).toEqual({});
+  });
+
+  it("5b. a run requested for a location is searched around its centre and stores the coordinate; with the centre gone it fails at charge 0 and never searches the country", async () => {
+    const withCentre = await mkSerpAt({ lat: 30.27, lng: -97.74 });
+    const seen: (string | null)[] = [];
+    const fx = fixtureKeywordTransport();
+    const spy: SeoRunTransport = { ...fx, serpLive: async (q) => (seen.push(q.locationCoordinate), fx.serpLive(q)) };
+    expect(await runSeoJob(db, withCentre.run.id, { now: freshNow(), transport: spy })).toEqual({ outcome: "done" });
+    const r = await reload(withCentre.run.id);
+    expect((r.result as { searched: { kind: string; locationName: string; coordinate: string } }).searched).toMatchObject({ kind: "location", locationName: "Acme Plumbing", coordinate: "30.2700000,-97.7400000,200" });
+    expect(seen).toEqual(["30.2700000,-97.7400000,200"]);
+
+    const gone = await mkSerpAt({ lat: 30.27, lng: -97.74 });
+    await db.update((await import("@opengmb/db")).locations).set({ centerLat: null, centerLng: null }).where(eq((await import("@opengmb/db")).locations.id, gone.loc.row.id));
+    const calls: unknown[] = [];
+    const spy2: SeoRunTransport = { ...fx, serpLive: async (q) => (calls.push(q), fx.serpLive(q)) };
+    expect(await runSeoJob(db, gone.run.id, { now: freshNow(), transport: spy2 })).toEqual({ outcome: "failed" });
+    const f = await reload(gone.run.id);
+    expect(f).toMatchObject({ status: "failed", error: "location_centre_missing" });
+    expect(Number(f.chargedUsd)).toBe(0);
+    expect(calls).toHaveLength(0);
+    expect((f.result as { searched: { kind: string } }).searched.kind).toBe("location");
+  });
+
+  it("5c. an own-key run whose key was removed fails with byo_key_missing at charge 0 and never uses another key", async () => {
+    const { run } = await mkSerp({ dataSource: "live", byo: true });
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("no request may be made");
+    });
+    expect(await runSeoJob(db, run.id, { now: freshNow() })).toEqual({ outcome: "failed" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "failed", error: "byo_key_missing" });
+    expect(Number(r.chargedUsd)).toBe(0);
+  });
+
+  it("6. a done run returns not_queued", async () => {
+    const { run } = await mkSerp({});
+    await runSeoJob(db, run.id, { now: freshNow() });
+    expect(await runSeoJob(db, run.id, { now: freshNow() })).toEqual({ outcome: "not_queued" });
+  });
+
+  it("7. BYO: the org's credentials sign the calls, no platform Ads counter is taken, charge 0", async () => {
+    const org = await kit.makeOrg();
+    const login = `byo-${Math.random().toString(36).slice(2, 8)}@example.com`;
+    await kit.run(org.owner, "geogrid.byoKey.set", { login, password: `pw-${Math.random()}-SECRET` });
+    const [list] = await db.insert(seoKeywordLists).values({ orgId: org.orgId, workspaceId: org.a, name: "byo", countryIso: "US", cityLocationName: CITY, languageCode: "en" }).returning();
+    await db.insert(seoSavedKeywords).values({ orgId: org.orgId, workspaceId: org.a, listId: list!.id, keyword: "plumber" });
+    const [run] = await db.insert(seoRuns).values({
+      orgId: org.orgId, workspaceId: org.a, listId: list!.id, kind: "list_metrics", countryIso: "US", cityLocationName: CITY, languageCode: "en",
+      cacheKey: "k-byo", dataSource: "live", byo: true, status: "queued", estimateChargeUsd: "0", providerEstimateUsd: "0.1000", result: { requested: ["plumber"] },
+    }).returning();
+    const logins: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+      const u = new URL(String(input));
+      if (!u.hostname.endsWith("dataforseo.com")) throw new Error(`unexpected request to ${u.hostname}`);
+      logins.push(Buffer.from(String((init?.headers as Record<string, string>).authorization).replace("Basic ", ""), "base64").toString().split(":")[0]!);
+      const body = (JSON.parse(String(init!.body)) as Record<string, unknown>[])[0]!;
+      const fx = fixtureKeywordTransport();
+      const result = u.pathname.includes("keyword_overview")
+        ? [{ items: (await fx.labsOverview({ keywords: body.keywords as string[], locationCode: 1, languageCode: "en" })).items }]
+        : (await fx.adsVolume({ keywords: body.keywords as string[], locationName: CITY, languageCode: "en" })).items;
+      return new Response(JSON.stringify({ status_code: 20000, tasks: [{ status_code: 20000, cost: 0.2, result }] }));
+    });
+    const now = freshNow();
+    const counter = () => readCounter(db, "platform", ADS_COUNTER_KIND, now.toISOString().slice(0, 16));
+    const before = await counter();
+    expect(await runSeoJob(db, run!.id, { now, clock: () => now })).toEqual({ outcome: "done" });
+    expect(logins).toHaveLength(2);
+    expect(new Set(logins)).toEqual(new Set([login]));
+    expect(await counter()).toBe(before);
+    expect(Number((await reload(run!.id)).chargedUsd)).toBe(0);
+  });
+
+  it("8. the sweep fails stale queued and running runs with charge 0 and settles the spend row; a fresh run stays", async () => {
+    const a = await mkSerp({ dataSource: "live", withSpend: true });
+    const b = await mkSerp({ dataSource: "live", withSpend: true });
+    const fresh = await mkSerp({ dataSource: "live", withSpend: true });
+    const now = freshNow();
+    const old = new Date(now.getTime() - SEO_RUNS.sweepQueuedAfterMs - 60_000);
+    await db.update(seoRuns).set({ createdAt: old }).where(eq(seoRuns.id, a.run.id));
+    await db.update(seoRuns).set({ status: "running", createdAt: old, startedAt: new Date(now.getTime() - SEO_RUNS.sweepRunningAfterMs - 60_000) }).where(eq(seoRuns.id, b.run.id));
+    await db.update(seoRuns).set({ createdAt: now }).where(eq(seoRuns.id, fresh.run.id));
+    const out = await sweepStaleSeoRuns(db, { now, orgIds: [a.org.orgId, b.org.orgId, fresh.org.orgId] });
+    expect(out.failed).toBe(2);
+    for (const x of [a, b]) {
+      expect(await reload(x.run.id)).toMatchObject({ status: "failed", error: "stale" });
+      const [spend] = await db.select().from(platformDfsSpend).where(eq(platformDfsSpend.id, x.run.spendId!));
+      expect(Number(spend!.costUsd)).toBe(0);
+    }
+    expect((await reload(fresh.run.id)).status).toBe("queued");
+  });
+
+  it("9. Ads minute full for a city list on a non-fixture source: deferred, still queued", async () => {
+    const { run } = await mkList({ dataSource: "live", withSpend: true });
+    const now = freshNow();
+    for (let i = 0; i < 10; i++) await bumpCounter(db, "platform", ADS_COUNTER_KIND, now.toISOString().slice(0, 16));
+    const enq: number[] = [];
+    expect(await runSeoJob(db, run.id, { now, transport: costed({}), enqueue: async (_id, s) => void enq.push(s) })).toEqual({ outcome: "deferred" });
+    expect(enq).toEqual([60]);
+    expect((await reload(run.id)).status).toBe("queued");
+  });
+
+  it("10. domain, fixture: queued, running with started_at, done; three snapshots (1 overview, 100 keywords, 50 pages) with the run's ids; charge 0", async () => {
+    const { run, site, org } = await mkDomain();
+    const now = freshNow();
+    expect(await runSeoJob(db, run.id, { now })).toEqual({ outcome: "done" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "done", note: null });
+    expect(r.startedAt).toEqual(now);
+    expect(Number(r.chargedUsd)).toBe(0);
+    const snaps = await snapsOf(run.id);
+    expect(snaps.map((x) => x.kind).sort()).toEqual(["overview", "ranked_keywords", "top_pages"]);
+    for (const x of snaps) expect(x).toMatchObject({ orgId: org.orgId, workspaceId: org.a, domain: site.domain });
+    const by = Object.fromEntries(snaps.map((x) => [x.kind, x.payload as { items: unknown[]; overview?: { etv: number } }]));
+    expect(by.overview!.overview!.etv).toBeGreaterThan(0);
+    expect(by.ranked_keywords!.items).toHaveLength(100);
+    expect(by.top_pages!.items).toHaveLength(50);
+  });
+
+  it("11. domain, ranked_keywords call throws: done with note partial, missing listed, two snapshots, provider cost is the sum of the two", async () => {
+    const { run } = await mkDomain({ dataSource: "live", withSpend: true, estimate: "5.0000" });
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: domainT({ cost: 0.01, fail: ["ranked_keywords"] }) })).toEqual({ outcome: "done" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "done", note: "partial", result: { missing: ["ranked_keywords"] } });
+    expect(Number(r.providerCostUsd)).toBeCloseTo(0.02, 6);
+    expect((await snapsOf(run.id)).map((x) => x.kind).sort()).toEqual(["overview", "top_pages"]);
+  });
+
+  it("12. domain, all three calls throw: failed, charge 0, no snapshots", async () => {
+    const { run } = await mkDomain({ dataSource: "live", withSpend: true });
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: domainT({ fail: ["overview", "ranked_keywords", "relevant_pages"] }) })).toEqual({ outcome: "failed" });
+    const r = await reload(run.id);
+    expect(r.status).toBe("failed");
+    expect(r.error).toBeTruthy();
+    expect(Number(r.chargedUsd)).toBe(0);
+    expect(await snapsOf(run.id)).toHaveLength(0);
+  });
+
+  it("13. domain, no overview item and no ranked keywords: done with note no_data, charged the provider cost with markup (not above the estimate), three snapshots, the overview payload is null", async () => {
+    const { run } = await mkDomain({ dataSource: "live", withSpend: true });
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: domainT({ cost: 0.012, empty: ["overview", "ranked_keywords", "relevant_pages"] }) })).toEqual({ outcome: "done" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "done", note: "no_data" });
+    expect(Number(r.chargedUsd)).toBeGreaterThan(0); // an empty answer is charged like any other check: the platform paid the provider
+    expect(Number(r.chargedUsd)).toBeLessThanOrEqual(0.07);
+    const snaps = await snapsOf(run.id);
+    expect(snaps).toHaveLength(3);
+    expect((snaps.find((x) => x.kind === "overview")!.payload as { overview: unknown }).overview).toBeNull();
+    const [spend] = await db.select().from(platformDfsSpend).where(eq(platformDfsSpend.id, run.spendId!));
+    expect(Number(spend!.costUsd)).toBeCloseTo(0.036, 4);
+  });
+
+  it("14. domain, BYO: the org's credentials sign all three calls, charge 0; a removed key fails the run as byo_key_missing without calling any key", async () => {
+    const { run, org } = await mkDomain({ dataSource: "live", byo: true, estimate: "0" });
+    const login = `byo-${Math.random().toString(36).slice(2, 8)}@example.com`;
+    await kit.run(org.owner, "geogrid.byoKey.set", { login, password: `pw-${Math.random()}-SECRET` });
+    const logins: string[] = [];
+    const paths: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+      const u = new URL(String(input));
+      if (!u.hostname.endsWith("dataforseo.com")) throw new Error(`unexpected request to ${u.hostname}`);
+      logins.push(Buffer.from(String((init?.headers as Record<string, string>).authorization).replace("Basic ", ""), "base64").toString().split(":")[0]!);
+      paths.push(u.pathname);
+      const body = (JSON.parse(String(init!.body)) as Record<string, unknown>[])[0]!;
+      expect(body.include_clickstream_data).toBeUndefined();
+      const kind: Kind = u.pathname.includes("domain_rank_overview") ? "overview" : u.pathname.includes("ranked_keywords") ? "ranked_keywords" : "relevant_pages";
+      const fx = await fixtureKeywordTransport().labsDomain(kind, { target: String(body.target), locationCode: 2840, languageCode: "en", limit: Number(body.limit) });
+      return new Response(JSON.stringify({ status_code: 20000, tasks: [{ status_code: 20000, cost: 0.02, result: [fx.result] }] }));
+    });
+    expect(await runSeoJob(db, run.id, { now: freshNow() })).toEqual({ outcome: "done" });
+    expect(logins).toHaveLength(3);
+    expect(new Set(logins)).toEqual(new Set([login]));
+    expect(paths.sort()).toEqual(["/v3/dataforseo_labs/google/domain_rank_overview/live", "/v3/dataforseo_labs/google/ranked_keywords/live", "/v3/dataforseo_labs/google/relevant_pages/live"]);
+    expect(Number((await reload(run.id)).chargedUsd)).toBe(0);
+
+    const gone = await mkDomain({ dataSource: "live", byo: true, estimate: "0" });
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("no request may be made");
+    });
+    expect(await runSeoJob(db, gone.run.id, { now: freshNow() })).toEqual({ outcome: "failed" });
+    expect(await reload(gone.run.id)).toMatchObject({ status: "failed", error: "byo_key_missing" });
+  });
+
+  it("15. a stale running domain run is reclaimed; a late settle from an older claim writes no snapshots", async () => {
+    const { run } = await mkDomain();
+    const t0 = freshNow();
+    await db.update(seoRuns).set({ status: "running", startedAt: new Date(t0.getTime() - SEO_RUNS.staleRunningMs - 1000) }).where(eq(seoRuns.id, run.id));
+    const fx = fixtureKeywordTransport();
+    const slow: SeoRunTransport = {
+      ...fx,
+      labsDomain: async (kind, q) => {
+        await db.update(seoRuns).set({ startedAt: new Date(t0.getTime() + 1000) }).where(eq(seoRuns.id, run.id));
+        return fx.labsDomain(kind, q);
+      },
+    };
+    expect(await runSeoJob(db, run.id, { now: t0, transport: slow })).toEqual({ outcome: "not_queued" });
+    expect((await reload(run.id)).status).toBe("running");
+    expect(await snapsOf(run.id)).toHaveLength(0);
+  });
+
+  it("17. the site is removed while its check is running: the run still settles, with its snapshots, charge and spend row consistent", async () => {
+    const { run, site } = await mkDomain({ dataSource: "live", withSpend: true, estimate: "5.0000" });
+    const t = domainT({ cost: 0.01 });
+    const removing: SeoRunTransport = {
+      ...t,
+      labsDomain: async (kind, q) => {
+        await db.delete(seoSites).where(eq(seoSites.id, site.id));
+        return t.labsDomain(kind, q);
+      },
+    };
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: removing })).toEqual({ outcome: "done" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "done", siteId: null });
+    expect(r.status).not.toBe("running");
+    expect(Number(r.chargedUsd)).toBeGreaterThan(0);
+    expect((await snapsOf(run.id)).map((x) => x.kind).sort()).toEqual(["overview", "ranked_keywords", "top_pages"]);
+    const [spend] = await db.select().from(platformDfsSpend).where(eq(platformDfsSpend.id, run.spendId!));
+    expect(Number(spend!.costUsd)).toBeCloseTo(0.03, 4);
+  });
+
+  it("16. the sweep fails a stale queued domain run with charge 0", async () => {
+    const { run, org } = await mkDomain({ dataSource: "live", withSpend: true });
+    const now = freshNow();
+    await db.update(seoRuns).set({ createdAt: new Date(now.getTime() - SEO_RUNS.sweepQueuedAfterMs - 60_000) }).where(eq(seoRuns.id, run.id));
+    expect((await sweepStaleSeoRuns(db, { now, orgIds: [org.orgId] })).failed).toBe(1);
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "failed", error: "stale" });
+    expect(Number(r.chargedUsd)).toBe(0);
+  });
+});

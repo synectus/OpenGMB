@@ -10,3 +10,7 @@ export const tokenStatus = (revokedAt: string | null, tf: TimeFormat) =>
 export const tokenCreated = (iso: string, tf: TimeFormat) => tf.date(iso);
 
 export const tokenLastUsed = (iso: string | null, tf: TimeFormat) => (iso ? tf.dateTime(iso) : "Never");
+
+/** "All" for a connection that lists every tool set, else the chosen sets' names. `labelOf` and `all` come from the page's translations. */
+export const toolsetsText = (toolsets: readonly string[] | null, labelOf: (key: string) => string, all: string) =>
+  toolsets ? toolsets.map(labelOf).join(", ") : all;

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { seo_cities_search, seo_keywords_estimate, seo_keywords_research } from "../../app/_generated/actions";
 import { priceLineText, researchErrorText, SEO_COUNTRIES, seoKeywordsHref, shortCity, type PriceEstimate, type SeoCountry } from "../../lib/seo-keywords";
+import { KeyHelp } from "../rank-tracking/sample-key-help";
 import { buttonClass, ErrorText, inputClass, secondaryButtonClass } from "../ui";
 
 const label = "flex flex-col gap-1 text-sm font-semibold text-foreground";
@@ -207,6 +208,7 @@ export function KeywordResearchForm({
           {estimate ? (
             <>
               <strong className="text-foreground">{priceLineText(estimate, tc)}</strong>
+              {estimate.source !== "live" && !estimate.cached && <KeyHelp />}
               {estimate.wouldExceed && <span className="font-semibold text-bad">{tc("price.exceed")}</span>}
             </>
           ) : settled?.error ? (

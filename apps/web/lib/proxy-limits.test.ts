@@ -35,4 +35,18 @@ describe("proxy.ts applies the public endpoint limits", () => {
     }
     expect(hit().status).toBe(429);
   });
+
+  it("ST1: /api/status shares the status page's bucket, stays public, and is limited through the real proxy", () => {
+    const max = publicLimits().perMinute.status;
+    const ip = "203.0.113.91";
+    const get = (path: string) => proxy(new NextRequest(`http://localhost:3000${path}`, { headers: { "x-forwarded-for": ip } }));
+    // half the budget on the page, the rest on the JSON: the next hit on either is a 429
+    for (let i = 0; i < max; i++) {
+      const r = get(i % 2 === 0 ? "/status" : "/api/status");
+      expect(r.status, `hit ${i + 1}`).not.toBe(429);
+      expect(r.status, `hit ${i + 1}`).not.toBe(307);
+    }
+    expect(get("/api/status").status).toBe(429);
+    expect(get("/status").status).toBe(429);
+  });
 });

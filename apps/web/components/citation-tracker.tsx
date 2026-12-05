@@ -34,6 +34,7 @@ export type CitationSiteRow = {
   key: string;
   name: string;
   claimUrl: string;
+  verifiedOn: string;
   cost: "free" | "paid";
   type: "core" | "general" | "social" | "maps";
   priority: number;
@@ -93,6 +94,8 @@ type RowItem = {
   rowKey: string;
   name: string;
   url: string | null;
+  /** The site's own source date, shown only when it differs from the list date. */
+  sourceDate?: string;
   cost?: "free" | "paid";
   type?: CitationSiteRow["type"];
   priority?: number;
@@ -194,6 +197,7 @@ function Row({
             {item.cost && <span>{t(item.cost)}</span>}
             {item.type && <span>{t(`type.${item.type}`)}</span>}
             {item.priority && <span>{t(`priority.${item.priority}`)}</span>}
+            {item.sourceDate && <span>{t("checkedOn", { date: item.sourceDate })}</span>}
           </span>
         </div>
         <Pill tone={TONE[status]}>{t(`status.${status}`)}</Pill>
@@ -319,7 +323,7 @@ export function CitationTracker({
 
   const items: RowItem[] = [
     ...sites.map((s) => ({
-      rowKey: s.key, name: s.name, url: s.claimUrl, cost: s.cost, type: s.type, priority: s.priority,
+      rowKey: s.key, name: s.name, url: s.claimUrl, sourceDate: s.verifiedOn === verifiedOn ? undefined : s.verifiedOn, cost: s.cost, type: s.type, priority: s.priority,
       custom: false, siteKey: s.key, entry: s.entry,
     })),
     ...custom.map((c) => ({ rowKey: c.entry.id, name: c.name, url: c.url, custom: true, entry: c.entry as CitationEntry | null })),

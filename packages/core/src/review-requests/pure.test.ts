@@ -38,7 +38,7 @@ describe("review request helpers", () => {
     expect(withNum.text).toContain("1 Main St, <Springfield> \u00b7 +61 2 5550 0100. Unsubscribe from Acme's review requests: https://a.test/e/T/unsubscribe (one click, no sign-in).");
     expect(withNum.text).toContain(`Sent by OpenGMB for Acme; OpenGMB is operated by ${OPERATOR_LEGAL_ENTITY}, ${OPERATOR_REGISTERED_OFFICE}.`);
     expect(withNum.html).toContain("1 Main St, &lt;Springfield&gt;");
-    expect(withNum.html).toContain("<a href=\"https://a.test/e/T/unsubscribe\">Unsubscribe from Acme's review requests</a>");
+    expect(withNum.html).toMatch(/<a href="https:\/\/a\.test\/e\/T\/unsubscribe"[^>]*>Unsubscribe from Acme's review requests<\/a>/);
     const without = buildReviewRequestEmail({ ...base, sender: SENDER });
     expect(without.text).toContain("from Acme Dental Pty Ltd because you");
     expect(without.text).not.toContain("()");

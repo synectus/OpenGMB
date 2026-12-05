@@ -57,6 +57,10 @@ export function countryFromAddress(address: string | null | undefined): SeoCount
 
 export type PriceEstimate = {
   chargedUsd: number;
+  /** DataForSEO's own price; what the customer's account is billed when `byo`. */
+  providerUsd?: number;
+  /** The organization's own DataForSEO key pays: DataForSEO bills the customer's account, OpenGMB charges nothing. */
+  byo?: boolean;
   cached: boolean;
   cachedAt: string | null;
   /** The reused search is still queued or running. */
@@ -71,6 +75,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 export function priceLineText(e: PriceEstimate, tc: Tr): string {
   if (e.cached && e.inFlight) return tc("price.running");
   if (e.cached) return tc("price.cached", { date: (e.cachedAt ?? "").slice(0, 10) });
+  if (e.byo) return tc("price.byo", { price: usd(Math.ceil(Math.round((e.providerUsd ?? 0) * 1e4) / 100) / 100) });
   if (e.source !== "live") return tc("price.sample", { price: usd(e.chargedUsd) });
   return e.balanceUsd === null ? tc("price.lineNoBalance", { price: usd(e.chargedUsd) }) : tc("price.line", { price: usd(e.chargedUsd), balance: usd(e.balanceUsd) });
 }

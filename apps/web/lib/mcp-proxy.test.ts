@@ -126,6 +126,25 @@ describe("proxyMcp for the REST API", () => {
   });
 });
 
+describe("proxyMcp allowedPaths", () => {
+  const req = () =>
+    new Request("https://opengmb.example.test/other", { method: "POST", headers: { authorization: "Bearer good", cookie: "session=secret" }, body: "{}" });
+
+  it("passes only the exact extra path a caller names, and never a cookie", async () => {
+    seen = [];
+    const ok = await proxyMcp(req(), { upstream: base, proxyHops: 1, upstreamPath: "/other", allowedPaths: ["/other"] });
+    await ok.text();
+    expect(seen[0]!.url).toBe("/other");
+    expect(seen[0]!.headers.cookie).toBeUndefined();
+    seen = [];
+    for (const upstreamPath of ["/other", "/other/x", "/healthz"]) {
+      const res = await proxyMcp(req(), { upstream: base, upstreamPath, allowedPaths: upstreamPath === "/other" ? [] : ["/other"] });
+      expect(res.status, upstreamPath).toBe(404);
+    }
+    expect(seen).toHaveLength(0);
+  });
+});
+
 describe("mcpUpstreamFrom", () => {
   it("uses MCP_INTERNAL_URL without a trailing slash, else the local MCP port", () => {
     expect(mcpUpstreamFrom({ MCP_INTERNAL_URL: " http://mcp-app:3100/ " })).toBe("http://mcp-app:3100");

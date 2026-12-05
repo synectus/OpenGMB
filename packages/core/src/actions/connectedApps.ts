@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { assertNotApiTokenCaller } from "../apiTokens";
+import { SELECTABLE_TOOLSETS } from "../mcp-tool-meta";
 import { disconnectConnectedApp, listConnectedApps, updateConnectedApp } from "../oauth/connections";
 import { defineAction } from "../registry";
 
@@ -11,6 +12,7 @@ const appOut = z.object({
   ownerEmail: z.string(),
   access: z.enum(["read", "write"]),
   fullAutonomy: z.boolean(),
+  toolsets: z.array(z.string()).nullable(), // lenient on output: a renamed set must never break the list
   createdAt: z.string(),
   lastUsedAt: z.string().nullable(),
 });
@@ -18,7 +20,7 @@ const appOut = z.object({
 export const connectedAppsList = defineAction({
   name: "connectedApps.list",
   description:
-    "List apps connected to the caller's organization over OAuth (claude.ai, ChatGPT and other connectors), newest first: app name, the site it returns to, owner, access (read or write), whether it may publish without approval, and last use. Members see their own; owners and admins see everyone's. Ordinary API tokens are listed by apiTokens.list.",
+    "List apps connected to the caller's organization over OAuth (claude.ai, ChatGPT and other connectors), newest first: app name, the site it returns to, owner, access (read or write), whether it may publish without approval, which tool sets it lists (null means all), and last use. Members see their own; owners and admins see everyone's. Ordinary API tokens are listed by apiTokens.list.",
   input: z.object({}),
   output: z.object({ apps: z.array(appOut) }),
   permission: "api_token:manage_own",
@@ -31,8 +33,13 @@ export const connectedAppsList = defineAction({
 export const connectedAppsUpdate = defineAction({
   name: "connectedApps.update",
   description:
-    "Change a connected app's access (read or write) and whether it may publish without approval. Only the person who connected it, in the web app. Not available to callers authenticated by an API token or a connected app. Takes effect on the app's next call.",
-  input: z.object({ id: z.uuid(), access: z.enum(["read", "write"]), fullAutonomy: z.boolean() }),
+    "Change a connected app's access (read or write), whether it may publish without approval, and which tool sets it lists over MCP (toolsets: omit to leave unchanged, null for all; business_profile, reviews, rank_tracking, seo, reports, settings; a small core is always included). Tool sets do not change what the app may do. Only the person who connected it, in the web app. Not available to callers authenticated by an API token or a connected app. Takes effect on the app's next call.",
+  input: z.object({
+    id: z.uuid(),
+    access: z.enum(["read", "write"]),
+    fullAutonomy: z.boolean(),
+    toolsets: z.array(z.enum(SELECTABLE_TOOLSETS)).min(1).max(SELECTABLE_TOOLSETS.length).nullable().optional(),
+  }),
   output: z.object({ app: appOut }),
   permission: "api_token:manage_own",
   kind: "write",

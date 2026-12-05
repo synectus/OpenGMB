@@ -73,7 +73,7 @@ So we built the tool we wanted, used it for our own work, and opened the core.
 Also in the community edition:
 
 - **Rank tracking** on a geo-grid around each location, next to its competitors, with your own DataForSEO account. Add the key in the app (Rank tracking, then Usage and cost) or in `.env`.
-- **Keyword research** at `/seo/keywords`: enter a seed keyword, a country and optionally a city, and get up to 300 ideas with national difficulty, intent and cost per click, plus the city's monthly searches. It uses your own DataForSEO account, with no credits. It reads the key from `.env`.
+- **Keyword research** at `/seo/keywords`: enter a seed keyword, a country and optionally a city, and get up to 300 ideas with national difficulty, intent and cost per click, plus the city's monthly searches. It uses your own DataForSEO account, with no credits. A key saved in the app (Rank tracking, then Usage and cost) works for it, and `.env` also works.
 - **AI drafts** for replies, posts and descriptions with your own Anthropic key. No credits, no markup.
 - **Review requests** with tracked links, QR codes and public location pages, and no review gating.
 - **Approvals inbox**, location groups, white-label branding on reports.

@@ -173,6 +173,7 @@ describe.each(ROLES)("apiTokens.current: %s", (role) => {
       name: "current-t",
       scopes: ["read"],
       mode: "human_in_the_loop",
+      toolsets: null,
     });
     expect(JSON.stringify(viaToken)).not.toMatch(/token_?hash/i);
   });
@@ -407,5 +408,52 @@ describe("OAuth rows (connected apps)", () => {
     await expect(
       verifyApiToken(db, "sgmb_" + randomBytes(32).toString("base64url")),
     ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+  });
+});
+
+describe("tool sets (SEO3)", () => {
+  type Made = { token: string; apiToken: { id: string; toolsets: string[] | null } };
+  const make = (a: Actor, extra: Record<string, unknown>) =>
+    executeAction(db, a, "apiTokens.create", { name: "ts", ...extra }) as Promise<Made>;
+
+  it("create with toolsets stores and returns them; omitted or every set is null", async () => {
+    const org = await makeOrg(db);
+    const me = await makeMember(db, org, "owner");
+    const some = await make(me.actor, { toolsets: ["seo", "reviews"] });
+    expect(some.apiToken.toolsets).toEqual(["reviews", "seo"]);
+    const [row] = await db.select().from(apiTokens).where(eq(apiTokens.id, some.apiToken.id));
+    expect(row!.toolsets).toEqual(["reviews", "seo"]);
+    expect((await make(me.actor, {})).apiToken.toolsets).toBeNull();
+    const all = await make(me.actor, { toolsets: ["business_profile", "reviews", "rank_tracking", "seo", "reports", "settings"] });
+    expect(all.apiToken.toolsets).toBeNull();
+  });
+
+  it("an empty list and an unknown or core name are INVALID_INPUT", async () => {
+    const org = await makeOrg(db);
+    const me = await makeMember(db, org, "owner");
+    for (const toolsets of [[], ["admin"], ["core"], ["seo", "seo", "seo", "seo", "seo", "seo", "seo"]]) {
+      expect(await codeOf(make(me.actor, { toolsets })), JSON.stringify(toolsets)).toBe("INVALID_INPUT");
+    }
+  });
+
+  it("apiTokens.list shows them, verifyApiToken puts them on the actor, apiTokens.current returns them", async () => {
+    const org = await makeOrg(db);
+    const me = await makeMember(db, org, "owner");
+    const made = await make(me.actor, { toolsets: ["seo"] });
+    const listed = ((await executeAction(db, me.actor, "apiTokens.list", {})) as { tokens: { id: string; toolsets: string[] | null }[] }).tokens;
+    expect(listed.find((t) => t.id === made.apiToken.id)!.toolsets).toEqual(["seo"]);
+    const actor = await verifyApiToken(db, made.token);
+    expect(actor.toolsets).toEqual(["seo"]);
+    const cur = (await executeAction(db, actor, "apiTokens.current", {})) as { token: { toolsets: string[] | null } | null };
+    expect(cur.token!.toolsets).toEqual(["seo"]);
+    const plain = await verifyApiToken(db, (await make(me.actor, {})).token);
+    expect(plain.toolsets).toBeNull();
+  });
+
+  it("the CLI helper takes toolsets too", async () => {
+    const org = await makeOrg(db);
+    const me = await makeMember(db, org, "owner");
+    const { row } = await createApiToken(db, { email: me.email, toolsets: ["reports"] });
+    expect(row.toolsets).toEqual(["reports"]);
   });
 });

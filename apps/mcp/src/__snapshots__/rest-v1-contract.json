@@ -69,13 +69,27 @@
                     "human_in_the_loop",
                     "full_autonomy"
                   ]
+                },
+                "toolsets": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "name",
                 "scopes",
-                "mode"
+                "mode",
+                "toolsets"
               ],
               "additionalProperties": false
             },

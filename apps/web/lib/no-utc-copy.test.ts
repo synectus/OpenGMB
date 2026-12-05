@@ -12,6 +12,9 @@ const BAD = /Times are UTC|All times UTC|times in UTC|Dates are UTC|\((?:UTC|UTC
 /** file suffix -> the exact text allowed to match (server cron column, CSV column header). */
 const ALLOWED: Record<string, string[]> = {
     "lib/review-filters.ts": ["Date (UTC)"],
+    // The PUBLIC status page (/status) is deliberately in UTC for every visitor and says so; there is no
+    // client time zone on a public page. This is the doc comment of its formatter, not in-app copy.
+    "lib/status-format.ts": ["03:00` (UTC)"],
 };
 
 function files(dir: string): string[] {

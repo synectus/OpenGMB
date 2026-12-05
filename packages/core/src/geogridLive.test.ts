@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
+import { GEOGRID_PLATFORM_CAP } from "./config/geogrid";
 import { PgBoss } from "pg-boss";
 import {
   createDb,
@@ -39,7 +40,13 @@ beforeAll(async () => {
   await boss.createQueue(GRID_RUN_QUEUE);
   await boss.createQueue(GRID_COLLECT_QUEUE);
 });
+// Live runs at the real time draw on the shared platform daily cap, and in a parallel full run other files leave large fill
+// rows for today, so lift the cap for every test. The cap tests (describe "K1: platform daily cap") set it back to the default.
+beforeEach(() => {
+  vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", "1000000000");
+});
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await boss.stop();
   // Live-source runs count toward the platform's daily cap; a reused test database must not accumulate them.
   await db.delete(gridRuns).where(inArray(gridRuns.orgId, madeOrgs));
@@ -147,6 +154,10 @@ describe("K1: data source snapshot", () => {
 
 describe("K1: platform daily cap", () => {
   const day = (d: number) => new Date(Date.UTC(2031, 2, d, 12));
+  // These cases test the default $5.00 cap on fixed 2031 days, which no other file writes to.
+  beforeEach(() => {
+    vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", String(GEOGRID_PLATFORM_CAP.dailyUsd));
+  });
 
   it("(b) refuses a request that would pass $5.00 and writes nothing", async () => {
     const o = await makeOrg();
@@ -193,6 +204,7 @@ describe("K1: platform daily cap", () => {
   });
 
   it("(c2) fixture runs cost nothing anywhere: $30 of them this month do not touch the $25 budget", async () => {
+    vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", "1000000000"); // real "now": other files' fill rows for today must not count
     const o = await makeOrg();
     const now = new Date();
     await db.insert(gridRuns).values({

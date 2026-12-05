@@ -36,6 +36,48 @@
       "when": 1794531276082,
       "tag": "0004_silly_obadiah_stane",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1794552136911,
+      "tag": "0005_needy_ultimatum",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1794556767198,
+      "tag": "0006_slimy_kingpin",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1794557730340,
+      "tag": "0007_wandering_ogun",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1794570054016,
+      "tag": "0008_loose_jack_murdock",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1794570768543,
+      "tag": "0009_complete_ultron",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794897268256,
+      "tag": "0010_tiny_wendigo",
+      "breakpoints": true
     }
   ]
 }

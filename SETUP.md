@@ -43,7 +43,7 @@ After you change `.env`, apply it with `docker compose up -d` (it recreates the 
 Your own API keys go in the same file. Each feature stays off until its key is set, and the rest of the app keeps working:
 
 - `ANTHROPIC_API_KEY` for AI drafts, review reply suggestions and report summaries.
-- `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` for rank tracking and keyword research (rank tracking can also use a key saved in the app, step 5).
+- `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` for rank tracking, keyword research and competitor profiles (a key saved in the app works for all three too, step 5).
 - `PIXABAY_API_KEY` for stock photos on posts, and `OPENAI_API_KEY` for AI-generated post images.
 - `RESEND_API_KEY` and `EMAIL_FROM` for email (step 4).
 
@@ -85,7 +85,7 @@ Rank tracking and keyword research use DataForSEO with your own account. Create 
 - **In the app:** sign in as the owner, open **Rank tracking**, then **Usage and cost**, and use **Your own DataForSEO key** (login, password, then **Verify**). Takes effect at once, no restart.
 - **In `.env`:** set `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` and restart the web, worker and MCP services.
 
-If both are set, geo-grid and quick-scan runs use the key saved in the app. The key saved in the app is used for those runs only: keyword research (the SEO page) and the competitor profile refresh do not use it, they need the `.env` key. Runs are billed to you at DataForSEO's price. Until a key is set, rank data is sample data and is labelled as such.
+A key saved in the app works for rank tracking, keyword research and competitor profiles, and `.env` also works. If both are set, the key saved in the app is used. Everything it runs is billed to you at DataForSEO's price. Until a key is set, rank data is sample data and is labelled as such.
 
 The rank tracking run detail draws its grid over a Google Maps JavaScript API map. Without a key it shows a placeholder and the rank table instead; nothing else changes.
 

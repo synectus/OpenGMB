@@ -12,6 +12,8 @@ export type McpProxyOptions = {
   proxyHops?: number;
   /** Path on the internal service. Default "/mcp"; the REST API passes "/v1/actions/<name>". Must start with "/v1/" or be "/mcp". */
   upstreamPath?: string;
+  /** Other upstream paths this caller may name. Only hosted-only routes pass this; the default list is /mcp and /v1/*. */
+  allowedPaths?: readonly string[];
 };
 
 export function mcpUpstreamFrom(env: Record<string, string | undefined>): string {
@@ -28,7 +30,7 @@ export function mcpUpstreamFrom(env: Record<string, string | undefined>): string
 export async function proxyMcp(request: Request, opts: McpProxyOptions = {}): Promise<Response> {
   const upstream = opts.upstream ?? mcpUpstreamFrom(process.env);
   const upstreamPath = opts.upstreamPath ?? "/mcp";
-  if (upstreamPath !== "/mcp" && !upstreamPath.startsWith("/v1/")) {
+  if (upstreamPath !== "/mcp" && !upstreamPath.startsWith("/v1/") && !opts.allowedPaths?.includes(upstreamPath)) {
     return Response.json({ error: "not_found" }, { status: 404, headers: { "cache-control": "no-store" } });
   }
   const hops = opts.proxyHops ?? intFromEnv("WEB_PROXY_HOPS", 1);

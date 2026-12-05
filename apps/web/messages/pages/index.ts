@@ -28,6 +28,7 @@ import settingsStatus from "./settingsStatus";
 import settingsTeam from "./settingsTeam";
 import settingsWebhooks from "./settingsWebhooks";
 import { PRIVATE_PAGES } from "./private";
+import toolsets from "./toolsets";
 import twoFactor from "./twoFactor";
 import workspaces from "./workspaces";
 
@@ -61,6 +62,7 @@ export const PAGES = {
   settingsStatus,
   settingsTeam,
   settingsWebhooks,
+  toolsets,
   twoFactor,
   workspaces,
 } as const;

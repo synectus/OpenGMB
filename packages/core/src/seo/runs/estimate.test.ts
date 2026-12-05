@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { SEO_PRICES, SEO_SERP, SEO_SITES } from "../../config/seo";
+import { chargeShownUsd } from "../money";
+import { domainCacheKey, domainEstimateUsd, listCacheKey, listEstimateUsd, serpCacheKey, serpEstimateUsd } from "./estimate";
+
+describe("SEO2 estimates", () => {
+  it("SERP: one page price per 10 results of depth", () => {
+    expect(serpEstimateUsd()).toBeCloseTo(SEO_PRICES.serpLive.perPageUsd * Math.ceil(SEO_SERP.depth / 10), 6);
+  });
+  it("serpLive carries a source URL and a verified-on date", () => {
+    expect(SEO_PRICES.serpLive.sourceUrl).toMatch(/^https:\/\/dataforseo\.com\/pricing\//);
+    expect(SEO_PRICES.serpLive.verifiedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+  it("list refresh: one Labs task plus the returned items, plus one Ads task for a city", () => {
+    const labs = SEO_PRICES.labs;
+    const national = listEstimateUsd({ keywords: 100, city: false });
+    expect(national).toBeCloseTo(labs.perTaskUsd + 100 * labs.perRowUsd, 6);
+    expect(listEstimateUsd({ keywords: 100, city: true })).toBeCloseTo(national + SEO_PRICES.googleAdsLive.perTaskUsd, 6);
+  });
+  it("list cache key is built from saved row ids: ignores order, changes when a row is added", () => {
+    const a = listCacheKey({ listId: "l", rowIds: ["b", "a"] });
+    expect(a).toBe(listCacheKey({ listId: "l", rowIds: ["a", "b"] }));
+    expect(a).not.toBe(listCacheKey({ listId: "l", rowIds: ["a", "b", "c"] }));
+  });
+  it("SERP cache key normalizes the keyword and includes the market and target domain", () => {
+    const base = { workspaceId: "w", keyword: " Plumber  Austin ", countryIso: "us", locationId: null, targetDomain: "x.com" };
+    const k = serpCacheKey(base);
+    expect(k).toBe(serpCacheKey({ ...base, keyword: "plumber austin", countryIso: "US" }));
+    expect(k).not.toBe(serpCacheKey({ ...base, locationId: "loc-1" }));
+    expect(k).not.toBe(serpCacheKey({ ...base, targetDomain: "y.com" }));
+  });
+  it("domain check: three Labs tasks plus 1 + ranked + pages items, all from config", () => {
+    const labs = SEO_PRICES.labs;
+    expect(domainEstimateUsd()).toBeCloseTo(3 * labs.perTaskUsd + (1 + SEO_SITES.rankedKeywordsLimit + SEO_SITES.topPagesLimit) * labs.perRowUsd, 8);
+    console.log(`domain estimate provider ${domainEstimateUsd()} shown ${chargeShownUsd(domainEstimateUsd(), 28)}`);
+  });
+  it("domain cache key ignores domain case, changes with country, workspace and language, and starts with domain|", () => {
+    const base = { workspaceId: "w", domain: "Example.com", countryIso: "us", languageCode: "en" };
+    const k = domainCacheKey(base);
+    expect(k.startsWith("domain|")).toBe(true);
+    expect(k).toBe(domainCacheKey({ ...base, domain: "example.COM", countryIso: "US" }));
+    expect(k).not.toBe(domainCacheKey({ ...base, countryIso: "GB" }));
+    expect(k).not.toBe(domainCacheKey({ ...base, workspaceId: "w2" }));
+    expect(k).not.toBe(domainCacheKey({ ...base, languageCode: "es" }));
+  });
+});

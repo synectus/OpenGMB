@@ -5,7 +5,8 @@ import { eq } from "drizzle-orm";
 import { memberships, type Db } from "@opengmb/db";
 import { writeAudit } from "./audit";
 import { emailFromForUser, originForUser } from "./custom-domains";
-import { emailConfigured, getEmailSender, renderBrandedEmail } from "./email";
+import { clientOrgOfUser, loadEmailBrand } from "./email-brand";
+import { PLATFORM_EMAIL_BRAND, oneLine, emailConfigured, getEmailSender, renderBrandedEmail } from "./email";
 import { WindowLimiter } from "./limits/window";
 
 /** A reset link is good for 30 minutes and for one use. */
@@ -102,23 +103,26 @@ export function sendPasswordResetEmail(
       if (!emailConfigured()) {
         console.log(`[email:mock] password reset link for ${user.email}: ${url}`);
       }
-      const { html, text } = renderBrandedEmail(
-        { agencyName: "OpenGMB", logoUrl: null, primaryColor: null },
-        {
-          heading: "Reset your password",
-          paragraphs: [
-            `Hi ${user.name}, use the button below to choose a new password. The link works once and expires in 30 minutes.`,
-            "If you did not ask for this, you can ignore this email. Your password stays as it is.",
-          ],
-          cta: { label: "Choose a new password", url },
-        },
-      );
+      const orgId = await clientOrgOfUser(db, user.id);
+      const agency = orgId ? await loadEmailBrand(db, orgId) : null;
+      const { html, text } = renderBrandedEmail(agency?.brand ?? PLATFORM_EMAIL_BRAND, {
+        heading: "Reset your password",
+        paragraphs: [
+          `Hi ${user.name}, use the button below to choose a new password. The link works once and expires in 30 minutes.`,
+          "If you did not ask for this, you can ignore this email. Your password stays as it is.",
+        ],
+        cta: { label: "Choose a new password", url },
+        footer: [
+          "You get this email because someone asked to reset the password for this address.",
+        ],
+      });
       await getEmailSender()({
         from: await emailFromForUser(db, user.id),
         to: user.email,
-        subject: "Reset your OpenGMB password",
+        subject: agency ? `Reset your password for ${oneLine(agency.brand.agencyName, 100)}` : "Reset your OpenGMB password",
         html,
         text,
+        ...(agency?.attachments ? { attachments: agency.attachments } : {}),
         idempotencyKey: `reset-password-${createHash("sha256").update(token).digest("hex").slice(0, 32)}`,
       });
       await auditReset(db, user.id, "auth.password_reset_requested");

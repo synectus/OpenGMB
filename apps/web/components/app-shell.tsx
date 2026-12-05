@@ -32,6 +32,7 @@ export function AppShell({
   theme,
   density,
   bell,
+  feedback,
   scope,
   ask,
   children,
@@ -48,6 +49,8 @@ export function AppShell({
   theme: Theme;
   density: Density;
   bell: ReactNode;
+  /** The report-a-problem control (FB2); null or absent hides it. */
+  feedback?: ReactNode;
   scope: { options: ScopeOption[]; complete: boolean; current: ScopeOption } | null;
   /** Ask SynGMB: null hides it; `client` is the one client the scope names (null under All clients). */
   ask: { client: { id: string; name: string } | null } | null;
@@ -137,6 +140,7 @@ export function AppShell({
         <div className="ml-auto flex items-center gap-2">
           {status && <LiveStatusPill status={status} />}
           {ask && <AskPanel client={ask.client} />}
+          {feedback}
           {bell}
           <UserMenu email={email} orgLine={orgLine} theme={theme} density={density} />
         </div>

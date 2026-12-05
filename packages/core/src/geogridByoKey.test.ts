@@ -99,6 +99,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 // Live data source, offline transport: runs record real-looking costs and nothing leaves the process.
 beforeAll(async () => {
+  // Live-source runs draw on the shared platform daily cap. This file does not test the cap, and in a parallel full run
+  // other files leave large fill rows for today, so lift it (the cap itself is tested in geogridLive.test.ts).
+  vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", "1000000000");
   setGeogridDriversForTests(
     createDriverRegistry({
       source: () => "live",
@@ -111,6 +114,7 @@ beforeAll(async () => {
   await boss.createQueue(GRID_COLLECT_QUEUE);
 });
 afterAll(async () => {
+  vi.unstubAllEnvs();
   // Live-source runs count toward the platform's daily cap; a reused test database must not accumulate them.
   await db.delete(gridRuns).where(inArray(gridRuns.orgId, madeOrgs));
   setGeogridDriversForTests(null);

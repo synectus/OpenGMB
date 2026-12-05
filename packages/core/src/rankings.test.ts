@@ -17,12 +17,16 @@ const mock = new MockGoogleClient();
 const kit = makeKit(db, mock);
 const boss = new PgBoss(url);
 beforeAll(async () => {
+  // A live-source run draws on the shared platform daily cap. This file does not test the cap, and in a parallel full
+  // run other files leave large fill rows for today, so lift it.
+  vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", "1000000000");
   setSharedMockGoogleClient(mock);
   await boss.start();
   await boss.createQueue(GRID_RUN_QUEUE);
   await boss.createQueue(GRID_COLLECT_QUEUE);
 });
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await boss.stop();
   setSharedMockGoogleClient(null);
   await kit.deactivateAll();

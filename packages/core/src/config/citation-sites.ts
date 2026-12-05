@@ -5,7 +5,9 @@ import { DFS_COUNTRY_LOCATIONS } from "./dfs-locations";
  * country. The countries are the ones in dfs-locations.ts; a location with no or an unlisted country
  * gets the fallback region's list (the same fallback as dfsLocationCodeFor).
  *
- * Every site's `sourceUrl` is its own sign-up or claim page, fetched on `verifiedOn`. Sites whose
+ * Every site's `sourceUrl` is its own sign-up or claim page, or the owner's official announcement or help
+ * page for it, fetched on the list date (CITATION_SITES_VERIFIED_ON) or, when an entry sets its own
+ * optional `verifiedOn`, on that later date. Sites whose
  * host answered with a bot block (HTTP 403 or a connection reset) kept their entry because the host
  * resolved and is a known operating directory; sites with no DNS, a broken certificate or a redirect
  * to an unrelated brand were dropped. Re-check the list before relying on it: directories close
@@ -21,7 +23,7 @@ export type CitationSite = {
   name: string;
   /** Where the business signs up or claims the listing. */
   claimUrl: string;
-  /** Page the facts above were read from (the site's own claim page). */
+  /** Page the facts above were read from: the site's own claim page, or its owner's official announcement or help page. */
   sourceUrl: string;
   cost: "free" | "paid";
   /** core = data aggregators others copy from; maps = map apps; social = profile networks. */
@@ -29,12 +31,14 @@ export type CitationSite = {
   /** 1 = do first, 3 = optional. */
   priority: 1 | 2 | 3;
   countries: readonly string[];
+  /** Optional: set when this entry was re-read on a later day than CITATION_SITES_VERIFIED_ON; otherwise the list date applies. */
+  verifiedOn?: string;
 };
 
 export const CITATION_SITES: readonly CitationSite[] = [
-  { key: "apple-business-connect", name: "Apple Business Connect", claimUrl: "https://businessconnect.apple.com/", sourceUrl: "https://businessconnect.apple.com/", cost: "free", type: "maps", priority: 1, countries: ["IN", "US", "AU", "GB", "CA", "NZ", "AE"] },
+  { key: "apple-business-connect", name: "Apple Business", claimUrl: "https://business.apple.com/", sourceUrl: "https://www.apple.com/newsroom/2026/03/introducing-apple-business-a-new-all-in-one-platform-for-businesses-of-all-sizes/", cost: "free", type: "maps", priority: 1, countries: ["IN", "US", "AU", "GB", "CA", "NZ", "AE"], verifiedOn: "2026-11-13" },
   { key: "bbb", name: "Better Business Bureau", claimUrl: "https://www.bbb.org/get-listed", sourceUrl: "https://www.bbb.org/get-listed", cost: "free", type: "general", priority: 1, countries: ["US", "CA"] },
-  { key: "bing-places", name: "Bing Places for Business", claimUrl: "https://www.bingplaces.com/", sourceUrl: "https://www.bingplaces.com/", cost: "free", type: "maps", priority: 1, countries: ["IN", "US", "AU", "GB", "CA", "NZ", "AE"] },
+  { key: "bing-places", name: "Bing Places for Business", claimUrl: "https://www.bing.com/forbusiness/", sourceUrl: "https://support.microsoft.com/en-us/bing/add-and-manage-your-business-listing", cost: "free", type: "maps", priority: 1, countries: ["IN", "US", "AU", "GB", "CA", "NZ", "AE"], verifiedOn: "2026-11-13" },
   { key: "expressupdate", name: "Data Axle Express Update", claimUrl: "https://www.expressupdate.com/", sourceUrl: "https://www.expressupdate.com/", cost: "free", type: "core", priority: 1, countries: ["US"] },
   { key: "facebook-page", name: "Facebook Business Page", claimUrl: "https://www.facebook.com/pages/create", sourceUrl: "https://www.facebook.com/pages/create", cost: "free", type: "social", priority: 1, countries: ["IN", "US", "AU", "GB", "CA", "NZ", "AE"] },
   { key: "finda", name: "Finda", claimUrl: "https://www.finda.co.nz/", sourceUrl: "https://www.finda.co.nz/", cost: "free", type: "general", priority: 1, countries: ["NZ"] },

@@ -6,6 +6,7 @@ import { effectiveScopes } from "./apiTokens";
 import { isExternalEffect, personMustApproveMessage } from "./external-effects";
 import { canonicalJson, writeAudit } from "./audit";
 import { MCP_CONFIG } from "./config/mcp";
+import { toolsetActions } from "./mcp-tool-meta";
 import { CoreError } from "./errors";
 import { InvalidInputError, executeAction, runParsed } from "./executor";
 import { GoogleWritesDisabledError } from "./google/errors";
@@ -208,6 +209,11 @@ export async function applyProposal(ctx: ActionContext, id: string) {
   // by a token. The proposal stays pending (this is not a failure of the proposal).
   if (!viaWeb && isExternalEffect(p.action)) {
     throw new AccessError("FORBIDDEN", personMustApproveMessage("proposal", p.action));
+  }
+  // SEO3: tool sets decide what a connection may call, and a proposal made before they were narrowed must not slip past them.
+  // The web is a person, not a connection, so it is not limited.
+  if (!viaWeb && actor.toolsets != null && toolsetActions([{ name: p.action }], actor.toolsets).length === 0) {
+    throw new AccessError("FORBIDDEN", "This tool is outside the connection's tool sets");
   }
   // The actor was loaded fresh for this request, so a role downgrade or a revoked scope shows here.
   authorizeAction(runAs, action);

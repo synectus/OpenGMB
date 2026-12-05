@@ -104,17 +104,24 @@ const configOut = z.object({
   competitorSkippedNoPlaceId: z.number(),
   /** What one refresh can cost the org (up to the top 10 competitors, incl. markup). Null unless the role has geogrid:cost. */
   competitorRefreshEstimateUsd: z.number().nullable(),
+  /** True when the organization's own DataForSEO key pays for the refresh: the estimate is DataForSEO's price and OpenGMB charges nothing. */
+  competitorRefreshOwnKey: z.boolean(),
   pointCount: z.number(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
 
-/** Cost of one competitor refresh at the org's markup; null for roles without geogrid:cost. */
-async function refreshEstimateFor(tx: Tx, actor: Actor): Promise<number | null> {
-  return roleHasPermission(actor.role, "geogrid:cost") ? weeklyRefreshEstimateUsd((await getGridBilling(tx, actor.orgId)).markupPercent) : null;
+/**
+ * Cost of one competitor refresh; usd is null for roles without geogrid:cost. With the organization's own DataForSEO key
+ * the price is DataForSEO's (no markup) and ownKey is true: OpenGMB charges nothing, so the screens say who is billed.
+ */
+async function refreshEstimateFor(tx: Tx, actor: Actor): Promise<{ usd: number | null; ownKey: boolean }> {
+  const ownKey = await hasByoKey(tx, actor.orgId);
+  if (!roleHasPermission(actor.role, "geogrid:cost")) return { usd: null, ownKey };
+  return { usd: weeklyRefreshEstimateUsd(ownKey ? 0 : (await getGridBilling(tx, actor.orgId)).markupPercent), ownKey };
 }
 
-const configToOut = (c: ConfigRow, refreshEstimateUsd: number | null): z.input<typeof configOut> => ({
+const configToOut = (c: ConfigRow, refresh: { usd: number | null; ownKey: boolean }): z.input<typeof configOut> => ({
   id: c.id,
   workspaceId: c.workspaceId,
   kind: c.kind,
@@ -138,7 +145,8 @@ const configToOut = (c: ConfigRow, refreshEstimateUsd: number | null): z.input<t
   competitorRefresh: c.competitorRefresh,
   competitorRefreshedAt: c.competitorRefreshedAt ? c.competitorRefreshedAt.toISOString() : null,
   competitorSkippedNoPlaceId: c.competitorSkippedNoPlaceId,
-  competitorRefreshEstimateUsd: refreshEstimateUsd,
+  competitorRefreshEstimateUsd: refresh.usd,
+  competitorRefreshOwnKey: refresh.ownKey,
   pointCount: pointCount(c),
   createdAt: c.createdAt.toISOString(),
   updatedAt: c.updatedAt.toISOString(),
@@ -1066,7 +1074,7 @@ const profileOut = z.object({
 export const geogridCompetitorProfiles = defineAction({
   name: "geogrid.competitors.profiles",
   description:
-    "Profiles of a geo-grid tracker's top competitors (up to 10 by appearances), refreshed on their own schedule (the tracker's competitorRefresh, off unless chosen): primary and additional Google categories, photo count, rating and review count, the newest of their 10 most recent posts and how many came back (recentPostsCount, capped at 10, not a lifetime total), and what changed since the previous refresh (photos added, categories added or removed, new post). dataSource is fixture, sandbox or live and changes are only computed between profiles of the same source. refresh tells when the last refresh ran and how many top competitors were skipped for having no Google place id; estimatedRefreshUsd (the most one refresh can cost, markup included) is null unless the role has geogrid:cost. Reads stored data only. Needs geogrid:read.",
+    "Profiles of a geo-grid tracker's top competitors (up to 10 by appearances), refreshed on their own schedule (the tracker's competitorRefresh, off unless chosen): primary and additional Google categories, photo count, rating and review count, the newest of their 10 most recent posts and how many came back (recentPostsCount, capped at 10, not a lifetime total), and what changed since the previous refresh (photos added, categories added or removed, new post). dataSource is fixture, sandbox or live and changes are only computed between profiles of the same source. refresh tells when the last refresh ran and how many top competitors were skipped for having no Google place id; estimatedRefreshUsd (the most one refresh can cost, markup included) is null unless the role has geogrid:cost; estimatedRefreshOwnKey is true when the organization's own DataForSEO key pays, and then the figure is DataForSEO's price and OpenGMB charges nothing. Reads stored data only. Needs geogrid:read.",
   input: z.object({ configId: z.uuid() }),
   output: z.object({
     configId: z.string(),
@@ -1076,6 +1084,7 @@ export const geogridCompetitorProfiles = defineAction({
       refreshedAt: z.string().nullable(),
       skippedNoPlaceId: z.number(),
       estimatedRefreshUsd: z.number().nullable(),
+      estimatedRefreshOwnKey: z.boolean(),
     }),
     profiles: z.array(profileOut),
   }),
@@ -1083,11 +1092,13 @@ export const geogridCompetitorProfiles = defineAction({
   kind: "read",
   async handler({ tx, actor }, input) {
     const config = await loadConfig(tx, actor, input.configId);
+    const estimate = await refreshEstimateFor(tx, actor);
     const refresh = {
       schedule: config.competitorRefresh,
       refreshedAt: config.competitorRefreshedAt ? config.competitorRefreshedAt.toISOString() : null,
       skippedNoPlaceId: config.competitorSkippedNoPlaceId,
-      estimatedRefreshUsd: await refreshEstimateFor(tx, actor),
+      estimatedRefreshUsd: estimate.usd,
+      estimatedRefreshOwnKey: estimate.ownKey,
     };
     const snaps = await tx
       .select({ placeId: gridCompetitorSnapshots.placeId, day: gridCompetitorSnapshots.snapshotDate, source: gridCompetitorSnapshots.dataSource })
@@ -1147,6 +1158,8 @@ const settingsOut = z.object({
   defaultCompetitorRefresh: refreshDefaultEnum,
   /** The most one weekly competitor refresh costs a tracker, markup included. */
   weeklyRefreshEstimateUsd: z.number(),
+  /** True when the organization's own DataForSEO key pays: the estimate is DataForSEO's price, without markup, and OpenGMB charges nothing. */
+  weeklyRefreshOwnKey: z.boolean(),
   speeds: z.array(
     z.object({
       speed: speedEnum,
@@ -1174,12 +1187,14 @@ const settingsOut = z.object({
 
 async function readSettings(tx: Tx, actor: Actor): Promise<z.input<typeof settingsOut>> {
   const b = await getGridBilling(tx, actor.orgId);
+  const ownKey = await hasByoKey(tx, actor.orgId);
   return {
     monthlyBudgetUsd: b.monthlyBudgetUsd,
     markupPercent: b.markupPercent,
     defaultSpeed: b.defaultSpeed,
     defaultCompetitorRefresh: b.defaultCompetitorRefresh,
-    weeklyRefreshEstimateUsd: weeklyRefreshEstimateUsd(b.markupPercent),
+    weeklyRefreshEstimateUsd: weeklyRefreshEstimateUsd(ownKey ? 0 : b.markupPercent),
+    weeklyRefreshOwnKey: ownKey,
     speeds: GRID_SPEEDS.map((s) => ({
       speed: s,
       perTaskUsd: GEOGRID_SPEEDS[s].perTaskUsd,

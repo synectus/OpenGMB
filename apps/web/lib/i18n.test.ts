@@ -1,3 +1,4 @@
+import { createTranslator } from "next-intl";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_LOCALE, LOCALES, parseLocale } from "./i18n";
 import { MESSAGES } from "../messages";
@@ -97,6 +98,48 @@ describe("message files", () => {
       expect(same / Object.keys(en).length).toBeLessThan(0.2);
     }
   });
+});
+
+/**
+ * Messages that next-intl's ICU parser (IntlMessageFormat, behind createTranslator) rejects. A literal "<x>" is read
+ * as an unclosed tag: the browser logs INVALID_MESSAGE and a server render of the page errors. Only INVALID_MESSAGE
+ * counts here. A values object is passed so next-intl parses every message (it skips plain-looking strings without
+ * one); the arguments are left missing on purpose, and the FORMATTING_ERROR that follows is not a parse failure.
+ */
+function unparsable(messages: Record<string, unknown>, keys: string[]): string[] {
+  const bad: string[] = [];
+  const t = createTranslator({
+    locale: "en",
+    messages: messages as never,
+    onError: (e) => {
+      if (e.code === "INVALID_MESSAGE") bad.push(String(e.message));
+    },
+    getMessageFallback: ({ key }) => key,
+  });
+  const failed = new Set<string>();
+  for (const key of keys) {
+    const before = bad.length;
+    (t as unknown as (k: string, v: Record<string, unknown>) => unknown)(key, {});
+    if (bad.length > before) failed.add(key);
+  }
+  return [...failed];
+}
+
+describe("every message parses as ICU", () => {
+  it("canary: a literal angle bracket is rejected, an apostrophe-quoted one parses", () => {
+    expect(unparsable({ a: "a <b c> d" }, ["a"])).toEqual(["a"]);
+    expect(unparsable({ a: "a '<'b c'>' d" }, ["a"])).toEqual([]);
+    expect(unparsable({ a: "a {n} d" }, ["a"])).toEqual([]);
+  });
+
+  for (const locale of LOCALES) {
+    it(`${locale}: every message parses`, () => {
+      const keys = Object.keys(flatten(MESSAGES[locale]));
+      console.log(`${keys.length} messages parsed in ${locale}`);
+      expect(keys.length).toBeGreaterThan(100);
+      expect(unparsable(MESSAGES[locale] as Record<string, unknown>, keys)).toEqual([]);
+    });
+  }
 });
 
 describe("every sidebar and settings label has a translation", () => {

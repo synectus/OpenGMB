@@ -28,7 +28,7 @@ describe("proxy.ts on a custom host", () => {
     expect(res.headers.get("x-middleware-rewrite")).toBeNull();
   });
   it("marketing pages answer 404, signed in or out", () => {
-    for (const p of ["/pricing", "/contact", "/help", "/help/x", "/status", "/sitemap.xml", "/site-home"]) {
+    for (const p of ["/pricing", "/contact", "/help", "/help/x", "/status", "/api/status", "/sitemap.xml", "/site-home"]) {
       expect(at(CUSTOM, p).status, p).toBe(404);
       expect(at(CUSTOM, p, "better-auth.session_token=abc").status, p).toBe(404);
     }

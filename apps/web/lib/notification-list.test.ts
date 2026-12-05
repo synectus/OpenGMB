@@ -23,9 +23,9 @@ const CORE_KINDS = [
 ];
 
 describe("kinds", () => {
-  it("canary: the preferences table lists exactly the 10 kinds core creates", () => {
+  it("canary: the preferences table lists exactly the 10 kinds core creates, plus the email-only break kind", () => {
     expect(CORE_KINDS).toHaveLength(10);
-    expect(PREFERENCE_ROWS.map((r) => r.kind).sort()).toEqual([...CORE_KINDS].sort());
+    expect(PREFERENCE_ROWS.map((r) => r.kind).sort()).toEqual([...CORE_KINDS, "google.location_not_found"].sort());
   });
 
   it("gives every core kind a link label, and none when there is no link", () => {
@@ -36,9 +36,10 @@ describe("kinds", () => {
     expect(linkLabel("something.new", "/x")).toBe("Open");
   });
 
-  it("says what is true today: only approval requests are emailed, everything is in the digest", () => {
-    expect(PREFERENCE_ROWS.filter((r) => r.email).map((r) => r.kind)).toEqual(["approval.requested"]);
-    expect(PREFERENCE_ROWS.every((r) => r.inApp && r.digest)).toBe(true);
+  it("says what is true today: approval requests and the two Google break kinds are emailed; everything else is in-app and in the digest", () => {
+    expect(PREFERENCE_ROWS.filter((r) => r.email).map((r) => r.kind).sort()).toEqual(["approval.requested", "google.access_lost", "google.location_not_found"]);
+    expect(PREFERENCE_ROWS.filter((r) => !(r.inApp && r.digest)).map((r) => r.kind)).toEqual(["google.location_not_found"]);
+    expect(PREFERENCE_ROWS.find((r) => r.kind === "google.location_not_found")).toMatchObject({ label: "Google cannot find a location", inApp: false, email: true, digest: false });
     expect(PREFERENCE_ROWS.find((r) => r.kind === REVIEW_NEGATIVE_KIND)?.label).toBe("Negative review (1-3★)");
   });
 });

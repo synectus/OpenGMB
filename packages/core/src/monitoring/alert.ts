@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { alertEmail } from "../config/monitoring";
-import { emailConfigured, emailFrom, escapeHtml, getEmailSender } from "../email";
+import { PLATFORM_EMAIL_BRAND, emailConfigured, emailFrom, getEmailSender, renderBrandedEmail } from "../email";
 
 export type AlertDelivery = "email" | "log";
 
@@ -21,12 +21,18 @@ export async function sendAlert(subject: string, text: string): Promise<AlertDel
     return "log";
   }
   try {
+    const mail = renderBrandedEmail(PLATFORM_EMAIL_BRAND, {
+      heading: subject,
+      paragraphs: [],
+      blocks: [{ pre: text }],
+      footer: ["You get this email because this address is the alert address of this OpenGMB installation."],
+    });
     await getEmailSender()({
       from: emailFrom(),
       to,
       subject: `[SynGMB] ${subject}`,
-      text,
-      html: `<pre style="font-family:system-ui,sans-serif;white-space:pre-wrap">${escapeHtml(text)}</pre>`,
+      text: mail.text,
+      html: mail.html,
       idempotencyKey: randomUUID(),
     });
     return "email";

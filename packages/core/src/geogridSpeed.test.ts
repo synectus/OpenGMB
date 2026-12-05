@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import {
   createDb,
@@ -21,7 +21,13 @@ if (!url) throw new Error("DATABASE_URL_TEST is not set");
 const { db, sql } = createDb(url);
 const uniq = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const madeOrgs: string[] = [];
+beforeAll(() => {
+  // Live-source runs draw on the shared platform daily cap. This file does not test the cap, and in a parallel full run
+  // other files leave large fill rows for today, so lift it (the cap itself is tested in geogridLive.test.ts).
+  vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", "1000000000");
+});
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await db.delete(gridRuns).where(inArray(gridRuns.orgId, madeOrgs));
   await sql.end();
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { actions } from "./actions";
 import { mcpToolCatalog, mcpToolsFingerprint } from "./mcpCatalog";
+import { toolsetOf } from "./mcp-tool-meta";
 import { approvalOf, toolNameFor } from "./registry";
 
 describe("MCP tool catalog", () => {
@@ -22,6 +23,10 @@ describe("MCP tool catalog", () => {
       expect(t.approval).toBe(approvalOf(a));
       expect(t.inputs.some((i) => i.name === "dryRun")).toBe(a.kind === "write");
     }
+  });
+  it("every tool carries its tool set, from the same mapping the server filters by (canary: seo_keywords_research is in seo)", () => {
+    expect(tools.find((t) => t.name === "seo_keywords_research")!.toolset).toBe("seo");
+    for (const a of actions) expect(tools.find((t) => t.name === toolNameFor(a.name))!.toolset, a.name).toBe(toolsetOf(a.name));
   });
   it("every tool has a role list and a description", () => {
     for (const t of tools) {

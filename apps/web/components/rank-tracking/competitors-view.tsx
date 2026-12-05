@@ -127,7 +127,7 @@ export async function CompetitorsView({
               {prof.dataSource && prof.dataSource !== "live" && profiles.size > 0 && <p>{t("competitorChanges.profilesSample")}</p>}
               {prof.refresh.skippedNoPlaceId > 0 && <p>{t("competitorChanges.profilesSkipped", { count: prof.refresh.skippedNoPlaceId })}</p>}
               {prof.refresh.estimatedRefreshUsd !== null && prof.refresh.schedule !== "manual" && (
-                <p>{t("competitorChanges.profilesCost", { amount: usd(prof.refresh.estimatedRefreshUsd) })}</p>
+                <p>{t(prof.refresh.estimatedRefreshOwnKey ? "competitorChanges.profilesCostOwnKey" : "competitorChanges.profilesCost", { amount: usd(prof.refresh.estimatedRefreshUsd) })}</p>
               )}
             </div>
           )}

@@ -9,10 +9,10 @@ import {
   workspaces,
   type Tx,
 } from "@opengmb/db";
-import { loadBranding } from "./branding";
+import { loadEmailBrand } from "./email-brand";
 import { pushToUsers } from "./push";
 import { emailFromFor, originForRole } from "./custom-domains";
-import { getEmailSender, renderBrandedEmail } from "./email";
+import { getEmailSender, oneLine, renderBrandedEmail } from "./email";
 import type { ActionAuditEntry } from "./registry";
 
 export const APPROVAL_REQUESTED_KIND = "approval.requested";
@@ -122,7 +122,7 @@ export async function notifyApprovalRequested(
     { kind: APPROVAL_REQUESTED_KIND, title, link },
   );
 
-  const brand = await loadBranding(tx, item.orgId);
+  const { brand, attachments } = await loadEmailBrand(tx, item.orgId);
   const url = `${await originForRole(tx, item.orgId, "client_approver")}${link}`;
   const from = await emailFromFor(tx, item.orgId);
   const body = renderBrandedEmail(brand, {
@@ -131,6 +131,7 @@ export async function notifyApprovalRequested(
       `${brand.agencyName} has submitted something for your approval. Sign in to review it; you will be asked for your two-factor code.`,
     ],
     cta: { label: "Review and approve", url },
+    footer: [`You get this email because you approve changes for ${brand.agencyName}.`],
   });
   const send = getEmailSender();
   for (const n of created) {
@@ -140,9 +141,10 @@ export async function notifyApprovalRequested(
       await send({
         from,
         to,
-        subject: title,
+        subject: oneLine(title, 200),
         html: body.html,
         text: body.text,
+        ...(attachments ? { attachments } : {}),
         idempotencyKey: `approval-${n.id}`,
       });
     } catch (e) {

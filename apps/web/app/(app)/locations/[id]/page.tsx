@@ -33,8 +33,10 @@ import {
   last28Days,
 } from "../../../../lib/location-hub";
 import { isUuid } from "../../../../lib/locations";
+import { countryFromAddress } from "../../../../lib/seo-keywords";
+import { hostFromWebsite, sitesHref } from "../../../../lib/seo-sites";
 import { getTimeFormat } from "../../../../lib/time-format-server";
-import { locationPages_get, locations_overview, performance_summary } from "../../../_generated/actions";
+import { locationPages_get, locations_overview, performance_summary, seo_sites_get } from "../../../_generated/actions";
 
 type Handler<T extends { handler: (...a: never[]) => unknown }> = Awaited<ReturnType<T["handler"]>>;
 type Overview = Handler<typeof locationsOverview>;
@@ -110,6 +112,14 @@ export default async function LocationOverviewPage({ params }: { params: Promise
   const range = last28Days(now, tf.zone(ws));
   const perf = await performance_summary({ locationIds: [id], from: range.from, to: range.to });
   const g = o.google;
+  // "Open site" pays for a check, so only roles that can run one see it; a read-only role sees it when the site is already saved.
+  const siteHost = hostFromWebsite(g?.profile?.website);
+  let showOpenSite = false;
+  if (siteHost && can("geogrid:manage")) showOpenSite = true;
+  else if (siteHost && can("geogrid:read")) {
+    const saved = await seo_sites_get({ workspaceId: ws, domain: siteHost });
+    showOpenSite = saved.ok && (saved.data as { sites: { domain: string }[] }).sites.some((x) => x.domain === siteHost);
+  }
   const status = liveStatus(integrationEnv(), emailConfigured());
   const simulated = status.rows.find((r) => r.key === "google")?.state === "simulated";
   const writesOff = status.rows.find((r) => r.key === "writes")?.state === "off";
@@ -374,6 +384,14 @@ export default async function LocationOverviewPage({ params }: { params: Promise
                     </a>
                   ) : (
                     "–"
+                  )}
+                  {showOpenSite && (
+                    <Link
+                      href={sitesHref({ ws: o.location.workspaceId, location: id, website: siteHost, country: countryFromAddress(o.location.addressSummary) })}
+                      className={`${linkClass} ml-3`}
+                    >
+                      {t("openSite")}
+                    </Link>
                   )}
                 </dd>
               </dl>

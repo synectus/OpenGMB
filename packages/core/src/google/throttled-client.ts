@@ -33,6 +33,8 @@ import type {
 } from "./client";
 import { recordOrgGoogleCall } from "../admin-capture";
 import { recordGoogleCall } from "../monitoring/google-usage";
+import { googleOutcome } from "../status-history/google-outcome";
+import { recordGoogleOutcome } from "../status-history/samples";
 import { reportLimitEvent } from "../limits/alerts";
 import { GoogleApiError, GoogleOrgLimitError, GoogleRateLimitError, GoogleRetriesExhaustedError } from "./errors";
 import {
@@ -105,7 +107,33 @@ export class ThrottledGoogleClient {
     this.limiter = new PostgresRateLimiter(db, this.clock);
   }
 
+  /**
+   * ST1: counts the FINAL outcome of one logical call for the status page (live mode only): once, after retries,
+   * not per attempt. Our own limits and other non-Google errors are not counted. The counting never throws into the call.
+   */
   private async run<T>(buckets: Bucket[], call: () => Promise<T>): Promise<T> {
+    let result: T;
+    try {
+      result = await this.attempts(buckets, call);
+    } catch (e) {
+      // 429 retries used up: Google answered every time.
+      const outcome = googleOutcome(e instanceof GoogleRetriesExhaustedError ? e.cause : e);
+      if (outcome) this.noteOutcome(outcome);
+      throw e;
+    }
+    this.noteOutcome("ok");
+    return result;
+  }
+
+  private noteOutcome(outcome: "ok" | "failed"): void {
+    try {
+      recordGoogleOutcome(this.db, outcome);
+    } catch {
+      // never into a Google call
+    }
+  }
+
+  private async attempts<T>(buckets: Bucket[], call: () => Promise<T>): Promise<T> {
     let rateLimited = 0;
     let serverErrors = 0;
     for (let attempts = 1; ; attempts++) {

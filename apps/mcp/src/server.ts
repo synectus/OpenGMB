@@ -8,6 +8,8 @@ import {
   isExternalEffect,
   toolNameFor,
   toolTitleFor,
+  SELECTABLE_TOOLSETS,
+  TOOLSET_INFO,
   type Actor,
   type AnyAction,
   recordError,
@@ -45,6 +47,12 @@ const EXTERNAL_NOTE: Record<"two_phase" | "own_flow", string> = {
 const noteFor = (name: string, mode: "two_phase" | "own_flow") =>
   (isExternalEffect(name) ? EXTERNAL_NOTE : WRITE_NOTE)[mode];
 
+/** Said in `initialize` when a connection lists only some tool sets, so the client knows the list is limited on purpose. */
+function toolsetInstructions(sets: readonly string[], oauth: boolean): string {
+  const chosen = SELECTABLE_TOOLSETS.filter((s) => sets.includes(s)).map((s) => TOOLSET_INFO[s].title);
+  return `This connection lists only these OpenGMB tool sets: ${[TOOLSET_INFO.core.title, ...chosen].join(", ")}. ${oauth ? "A person can change them in OpenGMB under Settings, API tokens, Connected apps." : "They are fixed for this API token; a person can create a new token to change them."} Tool sets choose what is listed; they do not change what this connection may do.`;
+}
+
 /**
  * One MCP tool per action plus the read-only resources. Names and schemas are derived from the
  * registry; every write goes through executeToolCall (propose / dry-run gate), never straight to
@@ -55,9 +63,18 @@ export function createMcpServer(opts: {
   db: Db;
   actor: Actor;
   actions: readonly AnyAction[];
+  /** Every action this connection may run, a superset of `actions` (SEO3 lists only the chosen tool sets). Defaults to `actions`. */
+  registry?: readonly AnyAction[];
+  /** True for an OAuth connection (changed under Connected apps); false for an sgmb_ token (fixed at creation). */
+  oauth?: boolean;
 }): McpServer {
-  const server = new McpServer({ name: "opengmb", version: "0.0.0" });
-  registerResources(server, opts);
+  const registry = opts.registry ?? opts.actions;
+  const sets = opts.actor.toolsets;
+  const server = new McpServer(
+    { name: "opengmb", version: "0.0.0" },
+    sets == null ? undefined : { instructions: toolsetInstructions(sets, opts.oauth === true) },
+  );
+  registerResources(server, { db: opts.db, actor: opts.actor, actions: registry });
   for (const action of opts.actions) {
     const mode = approvalOf(action);
     server.registerTool(
@@ -87,7 +104,7 @@ export function createMcpServer(opts: {
             opts.actor,
             action.name,
             args,
-            opts.actions,
+            registry,
           )) as Record<string, unknown>;
           return { structuredContent: data, content: [asText(data)] };
         } catch (e) {

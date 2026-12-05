@@ -8,7 +8,7 @@ import {
   workspaces,
   type Db,
 } from "@opengmb/db";
-import { loadBranding } from "../branding";
+import { loadEmailBrand } from "../email-brand";
 import { emailFromFor } from "../custom-domains";
 import { emailConfigured, getEmailSender, type SendEmail } from "../email";
 import { LIST_SOURCES, MAX_SEND_ATTEMPTS, reviewRequestDailyLimit, reviewRequestWorkspaceDailyLimit, SWEEP_BATCH } from "../config/review-requests";
@@ -105,7 +105,8 @@ export async function sweepReviewRequests(
     .orderBy(reviewRequestRecipients.createdAt, reviewRequestRecipients.id)
     .limit(capacity * 4);
 
-  const brands = new Map<string, Awaited<ReturnType<typeof loadBranding>>>();
+  // The brand and the uploaded logo are loaded once per organization per run, not per recipient.
+  const brands = new Map<string, Awaited<ReturnType<typeof loadEmailBrand>>>();
   let budget = capacity;
   for (const cand of due) {
     if (budget <= 0) break;
@@ -151,10 +152,10 @@ export async function sweepReviewRequests(
       }
       const [link] = await tx.select({ id: reviewLinks.id }).from(reviewLinks).where(eq(reviewLinks.locationId, loc.id));
       if (!link || loc.status !== "active") return stop("no_review_link");
-      let brand = brands.get(rec.orgId);
-      if (!brand) {
-        brand = await loadBranding(tx, rec.orgId);
-        brands.set(rec.orgId, brand);
+      let agency = brands.get(rec.orgId);
+      if (!agency) {
+        agency = await loadEmailBrand(tx, rec.orgId);
+        brands.set(rec.orgId, agency);
       }
       const mail = buildReviewRequestEmail({
         subject: camp.subject,
@@ -164,7 +165,7 @@ export async function sweepReviewRequests(
         listPhrase: rec.listSource && rec.listSource in LIST_SOURCES ? LIST_SOURCES[rec.listSource as keyof typeof LIST_SOURCES].phrase : null,
         listDate: rec.listConfirmedAt,
         recipientName: rec.name,
-        brand,
+        brand: agency.brand,
         clickUrl: clickUrl(base, rec.linkToken),
         unsubscribeUrl: unsubscribeUrl(base, rec.linkToken),
         reminder,
@@ -174,6 +175,7 @@ export async function sweepReviewRequests(
           from: await emailFromFor(tx, rec.orgId),
           to: rec.email,
           ...mail,
+          ...(agency.attachments ? { attachments: agency.attachments } : {}),
           idempotencyKey: `review-request:${rec.id}:${reminder ? "reminder" : "initial"}`,
         });
       } catch (e) {

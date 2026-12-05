@@ -1,11 +1,12 @@
 import { getTranslations } from "next-intl/server";
 import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
-import { connectableOrgs, oauthClientName } from "@opengmb/core";
+import { connectableOrgs, liveConnectionToolsets, oauthClientName } from "@opengmb/core";
 import { AuthCard } from "../../../components/auth-card";
 import { OAuthConsentForm } from "../../../components/oauth-consent-form";
 import { getDb } from "../../../lib/auth";
 import { requireUser } from "../../../lib/guard";
 import { isKnownClientHost, redirectHostOf } from "../../../lib/oauth-consent";
+import { toolsetOptions } from "../../../lib/toolset-options";
 
 export default async function OAuthConsentPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await requireUser();
@@ -25,6 +26,7 @@ export default async function OAuthConsentPage({ searchParams }: { searchParams:
   if (!client || !host) return <AuthCard title={t("expired")}>{null}</AuthCard>;
   if (orgs.length === 0) return <AuthCard title={t("noAccount")}>{null}</AuthCard>;
   const app = client.name?.trim() || host;
+  const current = await liveConnectionToolsets(db, user.userId, params.get("client_id") ?? "");
   return (
     <AuthCard title={t("title", { app })} description={t("intro", { app })}>
       <p className="text-sm">{t.rich("returnsTo", { host, strong: (c) => <strong className="font-semibold">{c}</strong> })}</p>
@@ -33,7 +35,7 @@ export default async function OAuthConsentPage({ searchParams }: { searchParams:
           {t("unknownHost", { host })}
         </p>
       )}
-      <OAuthConsentForm oauthQuery={oauthQuery} orgs={orgs} />
+      <OAuthConsentForm oauthQuery={oauthQuery} orgs={orgs} app={app} toolsets={toolsetOptions("app")} current={current} />
     </AuthCard>
   );
 }

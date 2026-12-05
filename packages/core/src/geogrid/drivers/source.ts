@@ -1,6 +1,6 @@
 import { DATAFORSEO_ENDPOINTS } from "../../config/geogrid";
 import { getIntegrationFresh, integrationEnv } from "../../integrations";
-import { hasByoKey } from "../byo";
+import { hasByoKey, loadByoCredentials } from "../byo";
 import type { DfsCredentials } from "./fixtures";
 import type { Db, Tx } from "@opengmb/db";
 
@@ -34,6 +34,18 @@ export function byoRankSource(env: Env = integrationEnv()): RankSource {
 export async function orgRankSource(db: Db | Tx, orgId: string, env: Env = integrationEnv()): Promise<RankSource> {
   return (await hasByoKey(db, orgId)) ? byoRankSource(env) : rankSource(env);
 }
+
+/**
+ * Source and payer for a feature that bills DataForSEO per request (keyword research, competitor profiles, location
+ * centres): `byo` means the organization's own key pays, so OpenGMB charges nothing and spends none of the platform's cap.
+ */
+export async function orgDfsMode(db: Db | Tx, orgId: string, env: Env = integrationEnv()): Promise<{ byo: boolean; source: RankSource }> {
+  const byo = await hasByoKey(db, orgId);
+  return { byo, source: byo ? byoRankSource(env) : rankSource(env) };
+}
+
+/** The organization's own credentials for a transport, read when a request is made. Null when the key is gone: never falls back to ours. */
+export const orgDataForSeoCredentials = (db: Db | Tx, orgId: string) => (): Promise<DfsCredentials | null> => loadByoCredentials(db, orgId);
 
 /** Our own DataForSEO credentials, read fresh on every call so a key change applies at once. */
 export async function platformDataForSeoCredentials(): Promise<DfsCredentials | null> {

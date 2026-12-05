@@ -59,6 +59,8 @@ const siteOut = z.object({
   name: z.string(),
   claimUrl: z.string(),
   sourceUrl: z.string(),
+  /** The day this site's source was read: its own date, else the list date. */
+  verifiedOn: z.string(),
   cost: z.enum(["free", "paid"]),
   type: z.enum(["core", "general", "social", "maps"]),
   priority: z.number(),
@@ -70,7 +72,7 @@ const customOut = z.object({ name: z.string(), url: z.string().nullable(), entry
 export const citationsList = defineAction({
   name: "citations.list",
   description:
-    "The citation tracker of one location: the curated list of business directories and listing sites for the location's country (name, claim or sign-up URL, free or paid, type core/general/social/maps, priority 1 first), each merged with what has been recorded for it (status not_started, submitted, live or needs_fix; listing URL; the email, name, address and phone used; submitted date; notes), plus the custom sites added by hand, and a summary count. The country comes from the Google storefront address (one Google read, outside any transaction); when it is unreadable, empty or not one of the listed countries the US list is used (countrySource fallback). Pass country to choose a list yourself (countrySource chosen). The list is config (config/citation-sites.ts) with a source URL per site, checked on listVerifiedOn. Logins and passwords are never stored. Read only. Needs location:read.",
+    "The citation tracker of one location: the curated list of business directories and listing sites for the location's country (name, claim or sign-up URL, free or paid, type core/general/social/maps, priority 1 first), each merged with what has been recorded for it (status not_started, submitted, live or needs_fix; listing URL; the email, name, address and phone used; submitted date; notes), plus the custom sites added by hand, and a summary count. The country comes from the Google storefront address (one Google read, outside any transaction); when it is unreadable, empty or not one of the listed countries the US list is used (countrySource fallback). Pass country to choose a list yourself (countrySource chosen). The list is config (config/citation-sites.ts) with a source URL per site; each source was checked on that site's own verifiedOn (listVerifiedOn when a site has none). Logins and passwords are never stored. Read only. Needs location:read.",
   input: z.object({ locationId: z.uuid(), country: country.optional() }),
   output: z.object({
     locationId: z.string(),
@@ -107,6 +109,7 @@ export const citationsList = defineAction({
       name: s.name,
       claimUrl: s.claimUrl,
       sourceUrl: s.sourceUrl,
+      verifiedOn: s.verifiedOn ?? CITATION_SITES_VERIFIED_ON,
       cost: s.cost,
       type: s.type,
       priority: s.priority,

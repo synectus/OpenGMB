@@ -4,7 +4,7 @@ import { commandNavFor, isActive, isNavItemActive, navFor } from "./nav";
 const hrefs = (groups: ReturnType<typeof navFor>) => groups.flatMap((g) => g.items.map((i) => i.href));
 
 describe("navFor", () => {
-  it("shows every item to a role with every permission (denominator 11)", () => {
+  it("shows every item to a role with every permission (denominator 13)", () => {
     expect(hrefs(navFor(() => true))).toEqual([
       "/",
       "/approvals",
@@ -15,6 +15,8 @@ describe("navFor", () => {
       "/geogrid",
       "/reports",
       "/seo/keywords",
+      "/seo/lists",
+      "/seo/sites",
       "/agents",
       "/settings",
     ]);
@@ -30,14 +32,16 @@ describe("navFor", () => {
 
   it("puts AI agents right after the SEO group, before any settings item", () => {
     const h = hrefs(navFor(() => true));
-    expect(h[h.indexOf("/seo/keywords") + 1]).toBe("/agents");
+    expect(h[h.indexOf("/seo/sites") + 1]).toBe("/agents");
   });
 
   it("shows Keyword research under an SEO group to anyone who can read rank tracking", () => {
     const groups = navFor((p) => p === "geogrid:read" || p === "notification:own");
     const seo = groups.find((g) => g.label === "SEO");
-    expect(seo?.items.map((i) => [i.href, i.label])).toEqual([["/seo/keywords", "Keyword research"]]);
+    expect(seo?.items.map((i) => [i.href, i.label])).toEqual([["/seo/keywords", "Keyword research"], ["/seo/lists", "Keyword lists"], ["/seo/sites", "Sites"]]);
     expect(hrefs(navFor((p) => p !== "geogrid:read"))).not.toContain("/seo/keywords");
+    expect(hrefs(navFor((p) => p !== "geogrid:read"))).not.toContain("/seo/lists");
+    expect(hrefs(navFor((p) => p !== "geogrid:read"))).not.toContain("/seo/sites");
   });
 
   it("hides AI agents from a role without api_token:manage_own", () => {

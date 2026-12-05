@@ -8,10 +8,11 @@ import {
   createShareLink,
   getIntegration,
   lastMonthRange,
-  loadBranding,
-  loadReportLogo,
+  LOGO_CID,
+  loadEmailBrand,
   localParts,
   processReportRun,
+  renderBrandedEmail,
   recordJobRun,
   shareUrl,
   writeAudit,
@@ -20,10 +21,7 @@ import { reportDefinitions, reportRuns, reportShareLinks, workspaces, type Db } 
 import { resendSendEmail, type DigestDeps } from "./digest";
 import { orgIsActive } from "@opengmb/core/account-state";
 
-const escapeHtml = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-export const LOGO_CID = "agency-logo";
+export { LOGO_CID };
 
 export function renderReportEmail(p: {
   name: string;
@@ -32,9 +30,15 @@ export function renderReportEmail(p: {
   url: string;
   expiresAt: Date;
   kind?: "performance" | "reviews";
-  /** The agency name, printed under the logo; the logo itself is an inline image (see LOGO_CID). */
+  /** The agency name: the header text when there is no logo, the alt text and the footer line otherwise; an uploaded logo is an inline image (see LOGO_CID). */
   agencyName?: string;
   hasLogo?: boolean;
+  /** The agency's saved https logo link, shown when there is no uploaded logo. */
+  logoUrl?: string | null;
+  /** Pixel size of the uploaded logo. */
+  logoSize?: { width: number; height: number };
+  /** The agency colour for the button (#rrggbb); anything else falls back to the neutral colour. */
+  primaryColor?: string | null;
   /** The run's AI summary (A7), shown first; the same text as in the PDF and on the share page. */
   summary?: string | null;
 }) {
@@ -42,24 +46,21 @@ export function renderReportEmail(p: {
   const period = `${p.periodStart} to ${p.periodEnd}`;
   const expires = p.expiresAt.toISOString().slice(0, 10);
   const summary = p.summary?.trim() ?? "";
-  const text = [
-    `Your ${noun} "${p.name}" for ${period} is ready.`,
-    "",
-    ...(summary ? [summary, ""] : []),
-    `Open the report: ${p.url}`,
-    "",
-    `The link works without logging in and expires on ${expires}.`,
-  ].join("\n");
   const agency = p.agencyName?.trim() ?? "";
-  const logo = p.hasLogo
-    ? `<p><img src="cid:${LOGO_CID}" alt="${escapeHtml(agency)}" height="40" style="display:block"></p>`
-    : "";
-  const html =
-    logo +
-    `<p>Your ${noun} <strong>${escapeHtml(p.name)}</strong> for ${escapeHtml(period)} is ready.</p>` +
-    (summary ? `<p>${escapeHtml(summary)}</p>` : "") +
-    `<p><a href="${escapeHtml(p.url)}">Open the report</a></p>` +
-    `<p>The link works without logging in and expires on ${expires}.</p>`;
+  const { html, text } = renderBrandedEmail(
+    { agencyName: agency, logoUrl: p.hasLogo ? `cid:${LOGO_CID}` : (p.logoUrl ?? null), logoSize: p.hasLogo ? p.logoSize : undefined, primaryColor: p.primaryColor ?? null },
+    {
+      heading: `${noun[0]!.toUpperCase()}${noun.slice(1)}`,
+      paragraphs: [
+        `Your ${noun} "${p.name}" for ${period} is ready.`,...(summary ? [summary] : []), `The link works without logging in and expires on ${expires}.`],
+      cta: { label: "Open the report", url: p.url },
+      footer: [
+        agency
+          ? `You get this email because ${agency} added this address to this report.`
+          : "You get this email because this address was added to this report.",
+      ],
+    },
+  );
   return { subject: `${noun[0]!.toUpperCase()}${noun.slice(1)}: ${p.name} (${period})`, html, text };
 }
 
@@ -159,8 +160,7 @@ export async function runMonthlyReports(db: Db, deps: DigestDeps): Promise<Month
         });
         return l;
       });
-      const brand = await loadBranding(db, def.orgId);
-      const logo = await loadReportLogo(db, def.orgId);
+      const { brand, attachments } = await loadEmailBrand(db, def.orgId);
       const message = renderReportEmail({
         name: def.name,
         periodStart: period.from,
@@ -169,19 +169,12 @@ export async function runMonthlyReports(db: Db, deps: DigestDeps): Promise<Month
         expiresAt: link.expiresAt,
         kind: def.kind,
         agencyName: brand.agencyName,
-        hasLogo: Boolean(logo),
+        hasLogo: Boolean(attachments),
+        logoUrl: brand.logoUrl,
+        logoSize: brand.logoSize,
+        primaryColor: brand.primaryColor,
         summary: run!.summary,
       });
-      const attachments = logo
-        ? [
-            {
-              filename: "logo.png",
-              content: Buffer.from(logo.png).toString("base64"),
-              contentType: "image/png",
-              contentId: LOGO_CID,
-            },
-          ]
-        : undefined;
       try {
         for (const to of def.recipients) {
           await deps.sendEmail({

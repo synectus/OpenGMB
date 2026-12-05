@@ -9,10 +9,11 @@ import { SEO_KEYWORDS, SEO_PRICES } from "../config/seo";
 import { CoreError } from "../errors";
 import { notifyBudgetExceeded } from "../geogrid/budget-alert";
 import { BudgetExceededError, PlatformCapExceededError, assertWithinBudget, assertWithinPlatformCap, getGridBilling, monthToDateUsd } from "../geogrid/cost";
-import { rankSource } from "../geogrid/drivers/source";
+import { orgDfsMode, type RankSource } from "../geogrid/drivers/source";
 import { enqueueJob } from "../jobs";
 import { roleHasPermission } from "../permissions";
 import { defineAction } from "../registry";
+import { chargeShownUsd } from "../seo/money";
 import { cacheKey, researchEstimateUsd } from "../seo/keywords/estimate";
 import { cityExists, searchCities } from "../seo/keywords/cities";
 import { fixtureGeoRows } from "../seo/keywords/fixtures";
@@ -41,7 +42,7 @@ async function loadWorkspace(tx: Tx | Db, actor: Actor, workspaceId: string, per
  * A stored result that makes a repeat free: a `done` run with rows and no missing-city-volume note, newer than the cache
  * window; or an in-flight run (queued or running, not yet stale) with the same query, so a double click buys one search.
  */
-async function findCached(tx: Tx | Db, actor: Actor, q: Query, now: Date) {
+async function findCached(tx: Tx | Db, actor: Actor, q: Query, now: Date, source: RankSource) {
   const since = new Date(now.getTime() - SEO_KEYWORDS.cacheDays * 86_400_000);
   const inFlightSince = new Date(now.getTime() - SEO_KEYWORDS.sweepQueuedAfterMs);
   const key = cacheKey({ workspaceId: q.workspaceId, seed: q.seed, countryIso: q.countryIso, city: q.city ?? null, rows: q.rows });
@@ -60,7 +61,7 @@ async function findCached(tx: Tx | Db, actor: Actor, q: Query, now: Date) {
         eq(seoKeywordResearchRuns.cacheKey, key),
         inArray(seoKeywordResearchRuns.status, ["done", "queued", "running"]),
         // A sample-data result never stands in for a real one.
-        eq(seoKeywordResearchRuns.dataSource, rankSource()),
+        eq(seoKeywordResearchRuns.dataSource, source),
         gte(seoKeywordResearchRuns.createdAt, since),
       ),
     )
@@ -69,11 +70,13 @@ async function findCached(tx: Tx | Db, actor: Actor, q: Query, now: Date) {
   return candidates.find((c) => (c.status === "done" ? c.n > 0 && c.note === null : c.createdAt >= inFlightSince)) ?? null;
 }
 
-async function price(tx: Tx | Db, orgId: string, q: Query) {
+async function price(tx: Tx | Db, orgId: string, q: Query, byo: boolean) {
   const providerUsd = researchEstimateUsd({ rows: q.rows, city: !!q.city });
+  // The organization's own key pays DataForSEO directly: nothing is charged here (the same as rank tracking).
+  if (byo) return { providerUsd, chargedUsd: 0 };
   const markup = (await getGridBilling(tx, orgId)).markupPercent;
   // Whole cents, rounded up: the reserve, the cap, the price shown and the MCP preview are one number.
-  return { providerUsd, chargedUsd: Math.ceil(Math.round(providerUsd * (1 + markup / 100) * 1e4) / 100) / 100 };
+  return { providerUsd, chargedUsd: chargeShownUsd(providerUsd, markup) };
 }
 
 const estimateOut = z.object({
@@ -86,6 +89,8 @@ const estimateOut = z.object({
   inFlight: z.boolean(),
   /** Data source right now: fixture and sandbox are never charged. */
   source: z.enum(["fixture", "sandbox", "live"]),
+  /** True when the organization's own DataForSEO key pays: DataForSEO bills the customer's own account and chargedUsd is 0. */
+  byo: z.boolean(),
   /** Credit left after queued searches; null when billing is off. */
   balanceUsd: z.number().nullable(),
   monthToDateUsd: z.number(),
@@ -99,7 +104,7 @@ const estimateOut = z.object({
 export const seoKeywordsEstimate = defineAction({
   name: "seo.keywords.estimate",
   description:
-    "Price of a keyword research search before it runs: the DataForSEO cost (providerUsd) and what the organization is charged with its markup (chargedUsd), the credit balance, this month's spend against the monthly budget, and whether the search would exceed it. A search repeated within 7 days is free (cached true, prices 0). Takes workspaceId, seed, countryIso (IN, US, AU, GB, CA, NZ, AE), an optional city (a geotarget name such as 'Austin,Texas,United States') and rows (20 to 300, default 150). Reads stored data only. Needs geogrid:cost (owner, admin, manager; hidden from client roles).",
+    "Price of a keyword research search before it runs: the DataForSEO cost (providerUsd) and what the organization is charged with its markup (chargedUsd), the credit balance, this month's spend against the monthly budget, and whether the search would exceed it. A search repeated within 7 days is free (cached true, prices 0). When the organization has saved its own DataForSEO key, byo is true, source is live even on a server with no key, and chargedUsd is 0: DataForSEO bills the customer's own account (providerUsd is their price) and OpenGMB charges nothing. Takes workspaceId, seed, countryIso (IN, US, AU, GB, CA, NZ, AE), an optional city (a geotarget name such as 'Austin,Texas,United States') and rows (20 to 300, default 150). Reads stored data only. Needs geogrid:cost (owner, admin, manager; hidden from client roles).",
   input: query,
   output: estimateOut,
   permission: "geogrid:cost",
@@ -107,8 +112,9 @@ export const seoKeywordsEstimate = defineAction({
   async handler({ tx, actor }, input) {
     await loadWorkspace(tx, actor, input.workspaceId, "geogrid:cost");
     const now = new Date();
-    const cached = await findCached(tx, actor, input, now);
-    const p = await price(tx, actor.orgId, input);
+    const { byo, source } = await orgDfsMode(tx, actor.orgId);
+    const cached = await findCached(tx, actor, input, now, source);
+    const p = await price(tx, actor.orgId, input, byo);
     const billing = await getGridBilling(tx, actor.orgId);
     const spent = await monthToDateUsd(tx, actor.orgId, now);
     const charged = cached ? 0 : p.chargedUsd;
@@ -120,12 +126,13 @@ export const seoKeywordsEstimate = defineAction({
       cachedRunId: cached?.id ?? null,
       cachedAt: cached ? cached.createdAt.toISOString() : null,
       inFlight: !!cached && cached.status !== "done",
-      source: rankSource(),
+      source,
+      byo,
       balanceUsd: await availableCreditUsd(tx, actor.orgId, now),
       monthToDateUsd: spent,
       monthlyBudgetUsd: billing.monthlyBudgetUsd,
       remainingBudgetUsd: remaining,
-      wouldExceed: rankSource() === "live" && charged > remaining + 1e-9,
+      wouldExceed: !byo && source === "live" && charged > remaining + 1e-9,
       priceSourceUrls: [SEO_PRICES.labs.sourceUrl, SEO_PRICES.googleAdsLive.sourceUrl],
       priceVerifiedOn: SEO_PRICES.labs.verifiedOn,
     };
@@ -135,7 +142,7 @@ export const seoKeywordsEstimate = defineAction({
 export const seoKeywordsResearch = defineAction({
   name: "seo.keywords.research",
   description:
-    "Run keyword research for a seed keyword in one country (IN, US, AU, GB, CA, NZ, AE), optionally with monthly search volume for one city (a geotarget name such as 'Austin,Texas,United States' from the city search). Returns up to 300 ideas with national keyword difficulty, intent and CPC, and the city's monthly volume. Costs DataForSEO credit, charged to the organization's credit with its markup: maxChargeUsd is required and the call is refused when the current price is higher, so pass the price you were shown. Results arrive asynchronously and are read with seo.keywords.get. A search repeated within 7 days returns the stored result at no cost. Needs geogrid:manage (owner, admin, manager).",
+    "Run keyword research for a seed keyword in one country (IN, US, AU, GB, CA, NZ, AE), optionally with monthly search volume for one city (a geotarget name such as 'Austin,Texas,United States' from the city search). Returns up to 300 ideas with national keyword difficulty, intent and CPC, and the city's monthly volume. Costs DataForSEO credit, charged to the organization's credit with its markup: maxChargeUsd is required and the call is refused when the current price is higher, so pass the price you were shown. Results arrive asynchronously and are read with seo.keywords.get. With the organization's own DataForSEO key the search is billed by DataForSEO to the customer's own account and OpenGMB charges nothing (maxChargeUsd 0 is enough). A search repeated within 7 days returns the stored result at no cost. Needs geogrid:manage (owner, admin, manager).",
   input: query.extend({ maxChargeUsd: z.number().min(0) }),
   output: z.object({ runId: z.string(), status: z.enum(["queued", "running", "done", "failed"]), cached: z.boolean(), chargedUsd: z.number() }),
   permission: "geogrid:manage",
@@ -146,7 +153,11 @@ export const seoKeywordsResearch = defineAction({
     const max = `$${input.maxChargeUsd.toFixed(2)}`;
     const live = e.source === "live";
     const from = e.balanceUsd === null ? "" : " from your credit";
-    const cost = e.cached
+    const cost = e.byo
+      ? e.cached
+        ? `free now (stored result from ${e.cachedAt?.slice(0, 10)})`
+        : `billed by DataForSEO to your own account (up to $${(Math.ceil(Math.round(e.providerUsd * 1e4) / 100) / 100).toFixed(2)} at their price); OpenGMB charges nothing`
+      : e.cached
       ? live
         ? `free now (stored result from ${e.cachedAt?.slice(0, 10)}); at most ${max}${from} if the stored result has expired when this is applied`
         : `free now (stored result from ${e.cachedAt?.slice(0, 10)})`
@@ -161,30 +172,31 @@ export const seoKeywordsResearch = defineAction({
       const [loc] = await tx.select({ id: locations.id }).from(locations).where(and(eq(locations.id, input.locationId), eq(locations.orgId, actor.orgId), eq(locations.workspaceId, input.workspaceId)));
       if (!loc) throw new CoreError("NOT_FOUND", "Location not found");
     }
-    const source = rankSource();
+    const { byo, source } = await orgDfsMode(tx, actor.orgId);
     if (input.city) {
       const known = (await cityExists(tx, { countryIso: input.countryIso, name: input.city })) || (source === "fixture" && fixtureGeoRows(input.countryIso).some((g) => g.location_name === input.city));
       if (!known) throw new CoreError("INVALID_INPUT", "Pick a city from the list");
     }
     const now = new Date();
-    let cached = await findCached(tx, actor, input, now);
+    let cached = await findCached(tx, actor, input, now, source);
     if (!cached) {
       // Two identical requests at once: the second waits here, then finds the first one's run and reuses it.
       const key = cacheKey({ workspaceId: input.workspaceId, seed: input.seed, countryIso: input.countryIso, city: input.city ?? null, rows: input.rows });
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('seo.keywords:' || ${key}))`);
-      cached = await findCached(tx, actor, input, now);
+      cached = await findCached(tx, actor, input, now, source);
     }
     if (cached) {
       await audit({ action: "seo.keyword_research.reopened", entityType: "workspace", entityId: input.workspaceId, before: null, after: { runId: cached.id, seed: input.seed } });
       return { runId: cached.id, status: cached.status, cached: true, chargedUsd: 0 };
     }
 
-    const { providerUsd, chargedUsd } = await price(tx, actor.orgId, input);
+    const { providerUsd, chargedUsd } = await price(tx, actor.orgId, input, byo);
     if (chargedUsd > input.maxChargeUsd + 1e-9) {
       throw new CoreError("INVALID_INPUT", `The price is now $${chargedUsd.toFixed(2)}. Check the estimate and try again.`);
     }
     let spendId: string | null = null;
-    if (source === "live") {
+    // An own-key run (byo is stored on the run) takes no budget, credit or platform cap and leaves no spend row.
+    if (source === "live" && !byo) {
       try {
         await assertWithinBudget(tx, actor.orgId, chargedUsd, now);
         await assertCredit(tx, actor.orgId, usdToMicro(chargedUsd), now);
@@ -216,6 +228,7 @@ export const seoKeywordsResearch = defineAction({
         status: "queued",
         estimateChargeUsd: chargedUsd.toFixed(4),
         spendId,
+        byo,
         createdBy: actor.userId,
       })
       .returning({ id: seoKeywordResearchRuns.id });
@@ -227,7 +240,7 @@ export const seoKeywordsResearch = defineAction({
       before: null,
       after: { seed: input.seed, countryIso: input.countryIso, city: input.city ?? null, rows: input.rows, estimateChargeUsd: chargedUsd },
     });
-    return { runId: run!.id, status: "queued" as const, cached: false, chargedUsd: source === "live" ? chargedUsd : 0 };
+    return { runId: run!.id, status: "queued" as const, cached: false, chargedUsd: source === "live" && !byo ? chargedUsd : 0 };
   },
 });
 
@@ -319,7 +332,7 @@ export const seoCitiesSearch = defineAction({
   permission: "geogrid:read",
   kind: "read",
   outsideTransaction: true,
-  async handler({ db }, input) {
-    return { cities: await searchCities(db, { countryIso: input.countryIso, query: input.query }) };
+  async handler({ db, actor }, input) {
+    return { cities: await searchCities(db, { countryIso: input.countryIso, query: input.query, orgId: actor.orgId }) };
   },
 });

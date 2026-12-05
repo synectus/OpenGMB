@@ -5,7 +5,18 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   if (process.env.NEXT_PHASE === "phase-production-build") return;
-  const { reportStartupConfig, MONITORING, checkWorker, startIntegrations, bootstrapOwner, isCommunity } = await import("@opengmb/core");
+  const {
+    reportStartupConfig,
+    MONITORING,
+    checkWorker,
+    startIntegrations,
+    bootstrapOwner,
+    isCommunity,
+    lastHeartbeat,
+    pruneStatusSamples,
+    recordStatusSample,
+    workerSeverity,
+  } = await import("@opengmb/core");
   reportStartupConfig("web");
 
   // Self-hosted first start: create the organization and owner from OWNER_EMAIL / OWNER_PASSWORD (the
@@ -38,7 +49,16 @@ export async function register() {
   setInterval(async () => {
     try {
       const { getDb } = await import("./lib/auth");
-      await checkWorker(getDb());
+      const db = getDb();
+      await checkWorker(db);
+      // ST1: the public status history. A process cannot record its own outage, so the web server also
+      // records the worker's state from its heartbeat; a stopped worker shows as down, not as a gap.
+      // The community edition has no status page, so it records nothing.
+      if (!isCommunity()) {
+        const worker = workerSeverity(await lastHeartbeat(db), new Date());
+        await recordStatusSample(db, { web: 0, database: 0, ...(worker === null ? {} : { worker }) });
+        await pruneStatusSamples(db);
+      }
     } catch (e) {
       console.error("[monitoring] worker check failed", e instanceof Error ? e.message : e);
     }

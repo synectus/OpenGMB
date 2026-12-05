@@ -74,7 +74,7 @@ export async function apiTokens_list(input: unknown = {}) {
   return runAction("apiTokens.list", input);
 }
 
-/** Create an API token for the caller. The plaintext token is returned once and cannot be recovered. scopes: ["read"] makes a read-only token (cannot run any write tool; resources stay readable), ["read","write"] (the default) a read and write token; client_viewer tokens are always read-only. mode: "human_in_the_loop" (the default) makes a token that cannot approve, publish or apply proposals (a person does that in the app); "full_autonomy" lets it also apply changes that stay inside OpenGMB with the owner rights. In both modes anything that changes Google or reaches outside OpenGMB (replies, posts, profile edits, photos, review request sends, payments, public links) needs a person to approve it in the app. The mode is fixed at creation. Not available to callers authenticated by an API token. */
+/** Create an API token for the caller. The plaintext token is returned once and cannot be recovered. scopes: ["read"] makes a read-only token (cannot run any write tool; resources stay readable), ["read","write"] (the default) a read and write token; client_viewer tokens are always read-only. mode: "human_in_the_loop" (the default) makes a token that cannot approve, publish or apply proposals (a person does that in the app); "full_autonomy" lets it also apply changes that stay inside OpenGMB with the owner rights. In both modes anything that changes Google or reaches outside OpenGMB (replies, posts, profile edits, photos, review request sends, payments, public links) needs a person to approve it in the app. The mode is fixed at creation. toolsets: which groups of tools this token lists over MCP (business_profile, reviews, rank_tracking, seo, reports, settings; omit for all; a small core is always included). It does not change what the token may do, and it is fixed at creation too: create a new token to change it. Not available to callers authenticated by an API token. */
 export async function apiTokens_create(input: unknown = {}) {
   return runAction("apiTokens.create", input);
 }
@@ -84,17 +84,17 @@ export async function apiTokens_revoke(input: unknown = {}) {
   return runAction("apiTokens.revoke", input);
 }
 
-/** Who is calling: the caller's organization, user email and role, plus the API token's id, name and scopes (token is null for a web session). Use it to test a connection. */
+/** Who is calling: the caller's organization, user email and role, plus the API token's id, name, scopes, mode and tool sets (toolsets null means all; token is null for a web session). Use it to test a connection. */
 export async function apiTokens_current(input: unknown = {}) {
   return runAction("apiTokens.current", input);
 }
 
-/** List apps connected to the caller's organization over OAuth (claude.ai, ChatGPT and other connectors), newest first: app name, the site it returns to, owner, access (read or write), whether it may publish without approval, and last use. Members see their own; owners and admins see everyone's. Ordinary API tokens are listed by apiTokens.list. */
+/** List apps connected to the caller's organization over OAuth (claude.ai, ChatGPT and other connectors), newest first: app name, the site it returns to, owner, access (read or write), whether it may publish without approval, which tool sets it lists (null means all), and last use. Members see their own; owners and admins see everyone's. Ordinary API tokens are listed by apiTokens.list. */
 export async function connectedApps_list(input: unknown = {}) {
   return runAction("connectedApps.list", input);
 }
 
-/** Change a connected app's access (read or write) and whether it may publish without approval. Only the person who connected it, in the web app. Not available to callers authenticated by an API token or a connected app. Takes effect on the app's next call. */
+/** Change a connected app's access (read or write), whether it may publish without approval, and which tool sets it lists over MCP (toolsets: omit to leave unchanged, null for all; business_profile, reviews, rank_tracking, seo, reports, settings; a small core is always included). Tool sets do not change what the app may do. Only the person who connected it, in the web app. Not available to callers authenticated by an API token or a connected app. Takes effect on the app's next call. */
 export async function connectedApps_update(input: unknown = {}) {
   return runAction("connectedApps.update", input);
 }
@@ -349,7 +349,7 @@ export async function locationPages_set(input: unknown = {}) {
   return runAction("locationPages.set", input);
 }
 
-/** The citation tracker of one location: the curated list of business directories and listing sites for the location's country (name, claim or sign-up URL, free or paid, type core/general/social/maps, priority 1 first), each merged with what has been recorded for it (status not_started, submitted, live or needs_fix; listing URL; the email, name, address and phone used; submitted date; notes), plus the custom sites added by hand, and a summary count. The country comes from the Google storefront address (one Google read, outside any transaction); when it is unreadable, empty or not one of the listed countries the US list is used (countrySource fallback). Pass country to choose a list yourself (countrySource chosen). The list is config (config/citation-sites.ts) with a source URL per site, checked on listVerifiedOn. Logins and passwords are never stored. Read only. Needs location:read. */
+/** The citation tracker of one location: the curated list of business directories and listing sites for the location's country (name, claim or sign-up URL, free or paid, type core/general/social/maps, priority 1 first), each merged with what has been recorded for it (status not_started, submitted, live or needs_fix; listing URL; the email, name, address and phone used; submitted date; notes), plus the custom sites added by hand, and a summary count. The country comes from the Google storefront address (one Google read, outside any transaction); when it is unreadable, empty or not one of the listed countries the US list is used (countrySource fallback). Pass country to choose a list yourself (countrySource chosen). The list is config (config/citation-sites.ts) with a source URL per site; each source was checked on that site's own verifiedOn (listVerifiedOn when a site has none). Logins and passwords are never stored. Read only. Needs location:read. */
 export async function citations_list(input: unknown = {}) {
   return runAction("citations.list", input);
 }
@@ -694,7 +694,7 @@ export async function geogrid_competitors_changes(input: unknown = {}) {
   return runAction("geogrid.competitors.changes", input);
 }
 
-/** Profiles of a geo-grid tracker's top competitors (up to 10 by appearances), refreshed on their own schedule (the tracker's competitorRefresh, off unless chosen): primary and additional Google categories, photo count, rating and review count, the newest of their 10 most recent posts and how many came back (recentPostsCount, capped at 10, not a lifetime total), and what changed since the previous refresh (photos added, categories added or removed, new post). dataSource is fixture, sandbox or live and changes are only computed between profiles of the same source. refresh tells when the last refresh ran and how many top competitors were skipped for having no Google place id; estimatedRefreshUsd (the most one refresh can cost, markup included) is null unless the role has geogrid:cost. Reads stored data only. Needs geogrid:read. */
+/** Profiles of a geo-grid tracker's top competitors (up to 10 by appearances), refreshed on their own schedule (the tracker's competitorRefresh, off unless chosen): primary and additional Google categories, photo count, rating and review count, the newest of their 10 most recent posts and how many came back (recentPostsCount, capped at 10, not a lifetime total), and what changed since the previous refresh (photos added, categories added or removed, new post). dataSource is fixture, sandbox or live and changes are only computed between profiles of the same source. refresh tells when the last refresh ran and how many top competitors were skipped for having no Google place id; estimatedRefreshUsd (the most one refresh can cost, markup included) is null unless the role has geogrid:cost; estimatedRefreshOwnKey is true when the organization's own DataForSEO key pays, and then the figure is DataForSEO's price and OpenGMB charges nothing. Reads stored data only. Needs geogrid:read. */
 export async function geogrid_competitors_profiles(input: unknown = {}) {
   return runAction("geogrid.competitors.profiles", input);
 }
@@ -724,12 +724,12 @@ export async function aiVisibility_runNow(input: unknown = {}) {
   return runAction("aiVisibility.runNow", input);
 }
 
-/** Price of a keyword research search before it runs: the DataForSEO cost (providerUsd) and what the organization is charged with its markup (chargedUsd), the credit balance, this month's spend against the monthly budget, and whether the search would exceed it. A search repeated within 7 days is free (cached true, prices 0). Takes workspaceId, seed, countryIso (IN, US, AU, GB, CA, NZ, AE), an optional city (a geotarget name such as 'Austin,Texas,United States') and rows (20 to 300, default 150). Reads stored data only. Needs geogrid:cost (owner, admin, manager; hidden from client roles). */
+/** Price of a keyword research search before it runs: the DataForSEO cost (providerUsd) and what the organization is charged with its markup (chargedUsd), the credit balance, this month's spend against the monthly budget, and whether the search would exceed it. A search repeated within 7 days is free (cached true, prices 0). When the organization has saved its own DataForSEO key, byo is true, source is live even on a server with no key, and chargedUsd is 0: DataForSEO bills the customer's own account (providerUsd is their price) and OpenGMB charges nothing. Takes workspaceId, seed, countryIso (IN, US, AU, GB, CA, NZ, AE), an optional city (a geotarget name such as 'Austin,Texas,United States') and rows (20 to 300, default 150). Reads stored data only. Needs geogrid:cost (owner, admin, manager; hidden from client roles). */
 export async function seo_keywords_estimate(input: unknown = {}) {
   return runAction("seo.keywords.estimate", input);
 }
 
-/** Run keyword research for a seed keyword in one country (IN, US, AU, GB, CA, NZ, AE), optionally with monthly search volume for one city (a geotarget name such as 'Austin,Texas,United States' from the city search). Returns up to 300 ideas with national keyword difficulty, intent and CPC, and the city's monthly volume. Costs DataForSEO credit, charged to the organization's credit with its markup: maxChargeUsd is required and the call is refused when the current price is higher, so pass the price you were shown. Results arrive asynchronously and are read with seo.keywords.get. A search repeated within 7 days returns the stored result at no cost. Needs geogrid:manage (owner, admin, manager). */
+/** Run keyword research for a seed keyword in one country (IN, US, AU, GB, CA, NZ, AE), optionally with monthly search volume for one city (a geotarget name such as 'Austin,Texas,United States' from the city search). Returns up to 300 ideas with national keyword difficulty, intent and CPC, and the city's monthly volume. Costs DataForSEO credit, charged to the organization's credit with its markup: maxChargeUsd is required and the call is refused when the current price is higher, so pass the price you were shown. Results arrive asynchronously and are read with seo.keywords.get. With the organization's own DataForSEO key the search is billed by DataForSEO to the customer's own account and OpenGMB charges nothing (maxChargeUsd 0 is enough). A search repeated within 7 days returns the stored result at no cost. Needs geogrid:manage (owner, admin, manager). */
 export async function seo_keywords_research(input: unknown = {}) {
   return runAction("seo.keywords.research", input);
 }
@@ -744,7 +744,57 @@ export async function seo_cities_search(input: unknown = {}) {
   return runAction("seo.cities.search", input);
 }
 
-/** Whether this organization has its own DataForSEO API key (bring your own key) and the masked login. Never returns the password. With a key, geo-grid Maps-rank runs use it, are billed at cost with no markup, and do not count against the monthly resold-spend budget. Needs google:manage (owner, admin). */
+/** Read saved keyword lists. Give exactly one of workspaceId (the workspace's lists with keyword counts and when numbers were last refreshed) or listId (one list with every keyword and its numbers: national volume, keyword difficulty, intent, CPC and, for a list with a city, the city's monthly volume; the run now working on a refresh, if any; and the refresh price: chargedUsd in whole cents, 0 when a stored refresh under 7 days old is reused or the organization's own DataForSEO key pays). The refresh price is null without geogrid:cost (owner, admin, manager). Reads stored data only. Needs geogrid:read. */
+export async function seo_lists_get(input: unknown = {}) {
+  return runAction("seo.lists.get", input);
+}
+
+/** Save keywords to a named list for one client (workspace) and one market (country and optional city). Give exactly one of listId (add to that list) or newList {name, countryIso, city?, locationId?}. With fromRunId (a keyword research run of the same workspace and the same place as the list) the keywords' numbers are copied from that run for free; without it the keywords are saved without numbers until the list is refreshed. At most 200 keywords per list and 50 lists per workspace; list names are unique per workspace ignoring case. rename changes the name of an existing list (keywords may then be empty). Free. Needs geogrid:manage (owner, admin, manager). */
+export async function seo_lists_save(input: unknown = {}) {
+  return runAction("seo.lists.save", input);
+}
+
+/** Remove keywords from a keyword list, or delete the whole list when keywords is omitted. Stored refresh results are kept for the history. Free, but it deletes data and cannot be undone. Needs geogrid:manage (owner, admin, manager). */
+export async function seo_lists_remove(input: unknown = {}) {
+  return runAction("seo.lists.remove", input);
+}
+
+/** Refresh the numbers of every keyword in a list: national volume, keyword difficulty, intent and CPC, and for a list with a city that city's monthly volume. Costs DataForSEO credit, charged to the organization's credit with its markup: maxChargeUsd is required and the call is refused when the current price is higher, so pass the refresh price from seo.lists.get. With the organization's own DataForSEO key OpenGMB charges nothing (maxChargeUsd 0 is enough). A refresh of the same keywords within 7 days returns the stored one at no cost. Results arrive asynchronously and are read with seo.lists.get. Needs geogrid:manage (owner, admin, manager). */
+export async function seo_lists_refresh(input: unknown = {}) {
+  return runAction("seo.lists.refresh", input);
+}
+
+/** Read Google results checks. Give exactly one of runId (one check: the map pack of up to 3 businesses and the top 10 organic results with rank, title and domain, and where the client's own business listing and website are when a location was chosen; status queued or running means it is still working) or workspaceId (the last 20 checks of that workspace, without results). With workspaceId you can also pass quote {keyword, countryIso, locationId?, targetDomain?} to get the price and the place that would be searched (quotePlace) before a check; a location without a map centre is refused (chargedUsd, whole cents; 0 when a stored result under 24 hours old is reused or the organization's own DataForSEO key pays). Prices and chargedUsd need geogrid:cost (owner, admin, manager); client roles get null. Reads stored data only. Needs geogrid:read. */
+export async function seo_serp_get(input: unknown = {}) {
+  return runAction("seo.serp.get", input);
+}
+
+/** Check what Google shows for one keyword: the map pack and the top 10 organic results, and where the client's own business listing and website are when a locationId is given (the business name comes from that location, the website from targetDomain). Without a locationId the whole country is searched; with one, Google is asked from that location's map centre (a location without a centre is refused) and the result says which. Costs DataForSEO credit, charged to the organization's credit with its markup: maxChargeUsd is required and the call is refused when the current price is higher, so pass the price you were shown (seo.serp.get with quote). With the organization's own DataForSEO key OpenGMB charges nothing (maxChargeUsd 0 is enough). A check repeated within 24 hours returns the stored one at no cost. Results arrive asynchronously and are read with seo.serp.get. Needs geogrid:manage (owner, admin, manager). */
+export async function seo_serp_check(input: unknown = {}) {
+  return runAction("seo.serp.check", input);
+}
+
+/** Read the websites (sites) saved for a client. Give exactly one of workspaceId or siteId. workspaceId: the workspace's sites with domain, country, last check date and estimated monthly organic visits; add domain (a web address or domain) to look up only that site. siteId: one site with its latest result (the newest finished check, even while a newer one runs): estimated monthly organic visits from Google (an estimate from DataForSEO, updated weekly), the number of keywords it ranks for and how many are in the top 3, 4 to 10, 11 to 20 and 21 to 100, the top 100 ranked keywords by estimated traffic and the top 50 pages; pending (a check that is queued or running now, else null); failed (the newest check failed, else null); the last 10 checks; and quote, the price of a check: chargedUsd in whole cents, 0 when a stored result under 7 days old (24 hours when it is partial) is reused or the organization's own DataForSEO key pays. quote and every chargedUsd are null without geogrid:cost (owner, admin, manager). Reads stored data only. Needs geogrid:read. */
+export async function seo_sites_get(input: unknown = {}) {
+  return runAction("seo.sites.get", input);
+}
+
+/** Save a client's website (site) so it can be checked: give the workspace, the website (a web address or domain such as example.com; the www prefix, path and port are dropped, subdomains are kept) and the country whose Google results matter. Optionally link a location of the workspace. Saving a website that is already saved returns the existing site (created false), unless the country differs from the saved one (refused: remove the site to change the country). A workspace can have at most 50 sites. Free; it does not run a check (seo.sites.refresh does). The country is fixed at creation. Needs geogrid:manage (owner, admin, manager). */
+export async function seo_sites_save(input: unknown = {}) {
+  return runAction("seo.sites.save", input);
+}
+
+/** Remove a saved website (site). Its past checks stay in the history of charges. Free, but it deletes the site and cannot be undone; saving the same website again within 7 days shows the stored result again. Needs geogrid:manage (owner, admin, manager). */
+export async function seo_sites_remove(input: unknown = {}) {
+  return runAction("seo.sites.remove", input);
+}
+
+/** Check a saved website with Google data from DataForSEO: estimated monthly organic visits, the keywords it ranks for with their position bands, the top 100 ranked keywords and the top 50 pages. Costs DataForSEO credit, charged to the organization's credit with its markup: maxChargeUsd is required and the call is refused when the current price is higher, so pass the price from seo.sites.get (quote). With the organization's own DataForSEO key OpenGMB charges nothing (maxChargeUsd 0 is enough). A check of the same website, country and workspace within 7 days returns the stored one at no cost. Results arrive asynchronously and are read with seo.sites.get. Needs geogrid:manage (owner, admin, manager). */
+export async function seo_sites_refresh(input: unknown = {}) {
+  return runAction("seo.sites.refresh", input);
+}
+
+/** Whether this organization has its own DataForSEO API key (bring your own key) and the masked login. Never returns the password. With a key, geo-grid Maps-rank runs, keyword research, competitor profile refreshes and location centre lookups use it, even on a server with no DataForSEO key in its environment; DataForSEO bills the customer's own account, and OpenGMB charges no markup and does not count them against the monthly resold-spend budget. Needs google:manage (owner, admin). */
 export async function geogrid_byoKey_get(input: unknown = {}) {
   return runAction("geogrid.byoKey.get", input);
 }

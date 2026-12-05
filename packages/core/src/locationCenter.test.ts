@@ -18,12 +18,17 @@ const { db, sql } = createDb(url);
 const mock = new MockGoogleClient();
 const kit = makeKit(db, mock);
 const boss = new PgBoss(url);
+const LIFTED_CAP = "1000000000";
 beforeAll(async () => {
+  // DataForSEO lookups draw on the shared platform daily cap. In a parallel full run other files leave large fill rows for
+  // today, so lift it for this file; test (c) sets it back to the default to test the cap itself.
+  vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", LIFTED_CAP);
   setSharedMockGoogleClient(mock);
   await boss.start();
   await boss.createQueue(LOCATION_CENTER_QUEUE);
 });
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await boss.stop();
   setSharedMockGoogleClient(null);
   await kit.deactivateAll();
@@ -97,6 +102,7 @@ describe("resolveLocationCenter order", () => {
     expect(calls).not.toContain("dfs");
 
     const capped = await setup();
+    vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", String(GEOGRID_PLATFORM_CAP.dailyUsd));
     const [spent] = await db.insert(platformDfsSpend).values({ kind: "test", costUsd: String(GEOGRID_PLATFORM_CAP.dailyUsd) }).returning({ id: platformDfsSpend.id });
     const id = spent!.id;
     try {
@@ -105,6 +111,7 @@ describe("resolveLocationCenter order", () => {
       expect(calls).not.toContain("dfs");
       expect(r.outcome).toBe("unresolved");
     } finally {
+      vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", LIFTED_CAP);
       await db.delete(platformDfsSpend).where(eq(platformDfsSpend.id, id));
     }
   });

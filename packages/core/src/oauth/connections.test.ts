@@ -17,7 +17,7 @@ import type { Db } from "@opengmb/db";
 import type { Actor } from "../actor";
 import { executeAction } from "../executor";
 import type { Role } from "../permissions";
-import { approveConnection, connectableOrgs, endOAuthGrants, oauthClientName } from "./connections";
+import { approveConnection, connectableOrgs, endOAuthGrants, liveConnectionToolsets, oauthClientName } from "./connections";
 import { executeToolCall } from "../executor";
 import { actorFromTokenRow, createApiTokenFor } from "../apiTokens";
 
@@ -471,5 +471,83 @@ describe("connected apps (actions)", () => {
     await expect(executeAction(db, m.actor, "apiTokens.revoke", { id: conn.id })).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/Disconnect/) });
     const [row] = await db.select().from(apiTokens).where(eq(apiTokens.id, conn.id));
     expect(row!.revokedAt).toBeNull();
+  });
+});
+
+describe("tool sets (SEO3)", () => {
+  const connect = (userId: string, orgId: string, clientId: string, over: Record<string, unknown> = {}) =>
+    approveConnection(db, { userId, orgId, ...app(clientId, over) });
+  const asToken = (actor: Actor): Actor => ({ ...actor, surface: "mcp", actorType: "api_token", apiTokenId: randomUUID() });
+  const rowOf = async (id: string) => (await db.select().from(apiTokens).where(eq(apiTokens.id, id)))[0]!;
+
+  it("approveConnection stores the sets; a reconnect with null clears; omitted keeps; the audit carries them", async () => {
+    const orgId = await makeOrg(db);
+    const m = await makeMember(db, orgId, "owner");
+    const clientId = await makeClient(db);
+    const first = await connect(m.userId, orgId, clientId, { toolsets: ["seo"] });
+    expect((await rowOf(first.id)).toolsets).toEqual(["seo"]);
+    await connect(m.userId, orgId, clientId); // omitted: unchanged
+    expect((await rowOf(first.id)).toolsets).toEqual(["seo"]);
+    await connect(m.userId, orgId, clientId, { toolsets: null });
+    expect((await rowOf(first.id)).toolsets).toBeNull();
+    const audits = await db.select().from(auditLog).where(and(eq(auditLog.orgId, orgId), eq(auditLog.action, "oauth_app.connect")));
+    expect(audits.some((a) => (a.after as { toolsets?: unknown }).toolsets?.toString() === "seo")).toBe(true);
+    // every selectable set is stored as null
+    await connect(m.userId, orgId, clientId, { toolsets: ["business_profile", "reviews", "rank_tracking", "seo", "reports", "settings"] });
+    expect((await rowOf(first.id)).toolsets).toBeNull();
+  });
+
+  it("connectedApps.update stores, leaves unchanged when omitted, clears with null; connectedApps.list shows them", async () => {
+    const orgId = await makeOrg(db);
+    const m = await makeMember(db, orgId, "owner");
+    const conn = await connect(m.userId, orgId, await makeClient(db));
+    const upd = (extra: Record<string, unknown>) =>
+      executeAction(db, m.actor, "connectedApps.update", { id: conn.id, access: "write", fullAutonomy: false, ...extra }) as Promise<{ app: { toolsets: string[] | null } }>;
+    expect((await upd({ toolsets: ["reviews", "seo"] })).app.toolsets).toEqual(["reviews", "seo"]);
+    expect((await rowOf(conn.id)).toolsets).toEqual(["reviews", "seo"]);
+    expect((await upd({})).app.toolsets).toEqual(["reviews", "seo"]);
+    const listed = ((await executeAction(db, m.actor, "connectedApps.list", {})) as { apps: { id: string; toolsets: string[] | null }[] }).apps;
+    expect(listed.find((a) => a.id === conn.id)!.toolsets).toEqual(["reviews", "seo"]);
+    expect((await upd({ toolsets: null })).app.toolsets).toBeNull();
+    expect((await rowOf(conn.id)).toolsets).toBeNull();
+    await expect(upd({ toolsets: [] })).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(upd({ toolsets: ["admin"] })).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  });
+
+  it("a token or connected-app caller cannot change the sets (an AI cannot widen its own list)", async () => {
+    const orgId = await makeOrg(db);
+    const m = await makeMember(db, orgId, "owner");
+    const conn = await connect(m.userId, orgId, await makeClient(db), { toolsets: ["seo"] });
+    await expect(
+      executeAction(db, asToken(m.actor), "connectedApps.update", { id: conn.id, access: "write", fullAutonomy: false, toolsets: null }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await rowOf(conn.id)).toolsets).toEqual(["seo"]);
+  });
+
+  it("actorFromTokenRow copies the sets onto the actor (null stays null)", async () => {
+    const orgId = await makeOrg(db);
+    const m = await makeMember(db, orgId, "owner");
+    const conn = await connect(m.userId, orgId, await makeClient(db), { toolsets: ["seo"] });
+    expect((await actorFromTokenRow(db, await rowOf(conn.id))).toolsets).toEqual(["seo"]);
+    await connect(m.userId, orgId, (await rowOf(conn.id)).oauthClientId!, { toolsets: null });
+    expect((await actorFromTokenRow(db, await rowOf(conn.id))).toolsets).toBeNull();
+  });
+});
+
+describe("liveConnectionToolsets (SEO3: a reconnect starts from the sets the app has)", () => {
+  it("returns the live row's sets per org; null for a row with all; nothing for no row, a revoked row or another person", async () => {
+    const orgA = await makeOrg(db);
+    const orgB = await makeOrg(db);
+    const m = await makeMember(db, orgA, "owner");
+    await join(db, orgB, m.userId, "owner");
+    const clientId = await makeClient(db);
+    expect(await liveConnectionToolsets(db, m.userId, clientId)).toEqual({}); // no row yet
+    await approveConnection(db, { userId: m.userId, orgId: orgA, ...app(clientId, { toolsets: ["seo"] }) });
+    await approveConnection(db, { userId: m.userId, orgId: orgB, ...app(clientId) });
+    expect(await liveConnectionToolsets(db, m.userId, clientId)).toEqual({ [orgA]: ["seo"], [orgB]: null });
+    const other = await makeMember(db, orgA, "manager");
+    expect(await liveConnectionToolsets(db, other.userId, clientId)).toEqual({});
+    await db.update(apiTokens).set({ revokedAt: new Date() }).where(and(eq(apiTokens.orgId, orgA), eq(apiTokens.userId, m.userId)));
+    expect(await liveConnectionToolsets(db, m.userId, clientId)).toEqual({ [orgB]: null });
   });
 });

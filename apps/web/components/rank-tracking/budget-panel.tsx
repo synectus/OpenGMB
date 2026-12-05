@@ -17,6 +17,7 @@ export function BudgetPanel({
     defaultSpeed: "standard" | "fast";
     defaultCompetitorRefresh: "manual" | "weekly";
     weeklyRefreshEstimateUsd: number;
+    weeklyRefreshOwnKey?: boolean;
     speeds: { speed: "standard" | "fast"; perTaskUsd: number; typicalMinutes: number }[];
     isDefault: boolean;
   };
@@ -75,7 +76,7 @@ export function BudgetPanel({
             </select>
           </label>
           <span className="basis-full text-xs font-normal text-muted-foreground">
-            {tc("speed.refreshHint", { amount: usd(settings.weeklyRefreshEstimateUsd) })}
+            {tc(settings.weeklyRefreshOwnKey ? "speed.refreshHintOwnKey" : "speed.refreshHint", { amount: usd(settings.weeklyRefreshEstimateUsd) })}
           </span>
           <button type="submit" className={buttonClass} disabled={pending}>
             {t("limitForm.save")}

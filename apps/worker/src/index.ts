@@ -1,5 +1,9 @@
 import { PgBoss } from "pg-boss";
 import {
+  ACCOUNT_BREAKS_CRON,
+  ACCOUNT_BREAKS_QUEUE,
+  ACCOUNT_BREAKS_QUEUE_OPTIONS,
+  runAccountBreakSweep,
   NOTIFICATION_REGISTER_CRON,
   NOTIFICATION_REGISTER_QUEUE,
   runNotificationRegistration,
@@ -23,6 +27,11 @@ import {
   SEO_KEYWORDS_QUEUE,
   SEO_KEYWORDS_SWEEP_QUEUE,
   SEO_KEYWORDS,
+  SEO_RUNS,
+  SEO_RUNS_QUEUE,
+  SEO_RUNS_SWEEP_QUEUE,
+  runSeoJob,
+  sweepStaleSeoRuns,
   runKeywordResearch,
   sweepStaleKeywordRuns,
   enqueueDueAiVisibilityChecks,
@@ -95,6 +104,8 @@ import {
   collectFailedJobs,
   recordError,
   recordHeartbeat,
+  recordStatusSample,
+  pruneStatusSamples,
   recordJobRun,
   toErrorInfo,
   getIntegration,
@@ -398,6 +409,13 @@ await boss.work(HEARTBEAT_QUEUE, async (jobs) => {
 await boss.work<{ notificationId: string }>(GOOGLE_NOTIFICATION_QUEUE, (jobs) =>
   handleGoogleNotificationJobs(db, jobs),
 );
+// retryLimit 0: a retried run could re-send; the sweep handles its own errors and the next hourly run tries again.
+await boss.createQueue(ACCOUNT_BREAKS_QUEUE, ACCOUNT_BREAKS_QUEUE_OPTIONS);
+await boss.updateQueue(ACCOUNT_BREAKS_QUEUE, ACCOUNT_BREAKS_QUEUE_OPTIONS);
+await boss.schedule(ACCOUNT_BREAKS_QUEUE, ACCOUNT_BREAKS_CRON, {}, { tz: "UTC", ...ACCOUNT_BREAKS_QUEUE_OPTIONS });
+await boss.work(ACCOUNT_BREAKS_QUEUE, async () => {
+  await runAccountBreakSweep(db, { appUrl: process.env.BETTER_AUTH_URL ?? "" }); // logs its own counts line
+});
 await registerDigestSchedule(boss);
 await boss.work(DIGEST_QUEUE, async () => {
   const apiKey = getIntegration("RESEND_API_KEY");
@@ -496,6 +514,20 @@ await boss.work(SEO_KEYWORDS_SWEEP_QUEUE, async () => {
   const r = await sweepStaleKeywordRuns(db);
   console.log(`[worker] ${SEO_KEYWORDS_SWEEP_QUEUE}: ${JSON.stringify(r)}`);
 });
+// SEO2: Google results and keyword list refreshes. Same lifecycle as keyword research above.
+await boss.createQueue(SEO_RUNS_QUEUE);
+await boss.work<{ runId: string }>(SEO_RUNS_QUEUE, async (jobs) => {
+  for (const job of jobs) {
+    const r = await runSeoJob(db, job.data.runId);
+    console.log(`[worker] ${SEO_RUNS_QUEUE}: ${job.data.runId} ${r.outcome}`);
+  }
+});
+await boss.createQueue(SEO_RUNS_SWEEP_QUEUE);
+await boss.schedule(SEO_RUNS_SWEEP_QUEUE, SEO_RUNS.sweepCron, {}, { tz: "UTC" });
+await boss.work(SEO_RUNS_SWEEP_QUEUE, async () => {
+  const r = await sweepStaleSeoRuns(db);
+  console.log(`[worker] ${SEO_RUNS_SWEEP_QUEUE}: ${JSON.stringify(r)}`);
+});
 await boss.createQueue(COMPETITOR_COLLECT_QUEUE);
 await boss.schedule(COMPETITOR_COLLECT_QUEUE, COMPETITOR_COLLECT_CRON, {}, { tz: "UTC" });
 await boss.work(COMPETITOR_COLLECT_QUEUE, async () => {
@@ -533,10 +565,18 @@ await boss.send(HEARTBEAT_QUEUE, { at: new Date().toISOString() });
 const monitorTick = async () => {
   try {
     await recordHeartbeat(db);
+    // ST1: the public status history (a no-op in the community edition). The worker is running and the database answered (the write itself proves it).
+    await recordStatusSample(db, { worker: 0, database: 0 });
     await collectFailedJobs(db);
     await checkLimitAlerts(db);
   } catch (e) {
     console.error("[worker] monitor tick failed", e instanceof Error ? e.message : e);
+  }
+  // Last and on its own: a failing clean-up must never skip the work above, and is retried next tick.
+  try {
+    await pruneStatusSamples(db);
+  } catch (e) {
+    console.error("[worker] status prune failed", e instanceof Error ? e.message : e);
   }
 };
 await monitorTick();

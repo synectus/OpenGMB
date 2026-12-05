@@ -1,10 +1,11 @@
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { aiVisibilityResults, aiVisibilityRuns, aiVisibilitySettings, auditLog, createDb, orgGridSettings, platformDfsSpend } from "@opengmb/db";
 import { MockGoogleClient } from "./google/mock-client";
 import { monthToDateUsd } from "./geogrid/cost";
 import { DfsAccountError } from "./geogrid/drivers/errors";
 import { AI_ENGINES, AI_VISIBILITY } from "./config/ai-visibility";
+import { GEOGRID_PLATFORM_CAP } from "./config/geogrid";
 import { aiVisibilityOverview } from "./ai-visibility/read";
 import { checkEstimate, enqueueDueAiVisibilityChecks, runAiVisibilityCheck } from "./ai-visibility/run";
 import { fixtureAiTransport, type AiTransport } from "./ai-visibility/transport";
@@ -94,6 +95,11 @@ describe("K5: weekly check (fixture)", () => {
 });
 
 describe("K5: charging (live, transport stubbed)", () => {
+  // Live checks draw on the shared platform daily cap. In a parallel full run other files leave large fill rows for today,
+  // so lift the cap here; the one test of the cap itself sets it back to the default.
+  beforeEach(() => vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", "1000000000"));
+  afterEach(() => vi.unstubAllEnvs());
+
   it("charges the reported cost plus the org markup, counts it in the monthly spend and on the platform ledger", async () => {
     const { org, locationId } = await enabledLocation();
     const t = recording(0.004);
@@ -136,6 +142,7 @@ describe("K5: charging (live, transport stubbed)", () => {
   });
 
   it("the platform daily cap stops the check before any call", async () => {
+    vi.stubEnv("DFS_PLATFORM_DAILY_CAP_USD", String(GEOGRID_PLATFORM_CAP.dailyUsd));
     const { locationId } = await enabledLocation();
     await db.insert(platformDfsSpend).values({ kind: "test_fill_k5", costUsd: "5.0000" });
     try {

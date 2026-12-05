@@ -1,7 +1,24 @@
 import { and, eq, gte, inArray, isNull, lte } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 import type { PgBoss } from "pg-boss";
-import { DIGEST_CRON, DIGEST_LOCAL_HOUR, dayKey, escapeHtml, localParts, resendSendEmail, writeAudit, type SendEmail } from "@opengmb/core";
+import {
+  DIGEST_CRON,
+  DIGEST_LOCAL_HOUR,
+  PLATFORM_EMAIL_BRAND,
+  clientMembersOfOrgs,
+  dayKey,
+  emailFromFor,
+  loadEmailBrand,
+  localParts,
+  oneLine,
+  originForRole,
+  renderBrandedEmail,
+  resendSendEmail,
+  writeAudit,
+  type AgencyEmailBrand,
+  type EmailBrand,
+  type SendEmail,
+} from "@opengmb/core";
 import {
   googleNotifications,
   locations,
@@ -63,6 +80,8 @@ const KIND_LABEL: Record<string, string> = {
 export function renderDigest(
   items: { kind: string; locationName: string | null }[],
   appUrl: string,
+  /** An agency's client gets the agency's brand, subject, wording and link; everyone else gets OpenGMB's. */
+  agency?: { brand: EmailBrand },
 ) {
   const byKind = new Map<string, number>();
   const locs = new Set<string>();
@@ -72,22 +91,16 @@ export function renderDigest(
   }
   const counts = [...byKind].map(([k, n]) => `${KIND_LABEL[k] ?? k}: ${n}`);
   const locations = [...locs].sort();
-  const text = [
-    `You have ${items.length} new notifications in OpenGMB.`,
-    "",
-    ...counts,
-    ...(locations.length ? ["", "Locations:", ...locations.map((l) => `- ${l}`)] : []),
-    "",
-    `Open OpenGMB: ${appUrl}`,
-  ].join("\n");
-  const html =
-    `<p>You have ${items.length} new notifications in OpenGMB.</p>` +
-    `<ul>${counts.map((c) => `<li>${escapeHtml(c)}</li>`).join("")}</ul>` +
-    (locations.length
-      ? `<p>Locations:</p><ul>${locations.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul>`
-      : "") +
-    `<p><a href="${escapeHtml(appUrl)}">Open OpenGMB</a></p>`;
-  return { subject: `OpenGMB: ${items.length} new notifications`, html, text };
+  const name = agency?.brand.agencyName;
+  const noun = items.length === 1 ? "notification" : "notifications";
+  const { html, text } = renderBrandedEmail(agency?.brand ?? PLATFORM_EMAIL_BRAND, {
+    heading: `${items.length} new ${noun}`,
+    paragraphs: [name ? `You have ${items.length} new ${noun} from ${name}.` : `You have ${items.length} new ${noun} in OpenGMB.`],
+    blocks: [{ list: counts }, ...(locations.length ? [{ list: locations, label: "Locations:" }] : [])],
+    cta: { label: name ? "View notifications" : "Open OpenGMB", url: appUrl },
+    footer: [name ? `You get this email because you have unread notifications from ${name}.` : "You get this email because you have unread notifications in OpenGMB."],
+  });
+  return { subject: name ? `${oneLine(name, 100)}: ${items.length} new ${noun}` : `OpenGMB: ${items.length} new ${noun}`, html, text };
 }
 
 /**
@@ -170,6 +183,22 @@ export async function runDigest(db: Db, deps: DigestDeps): Promise<{ sent: numbe
       if (!oldest.has(w.orgId)) oldest.set(w.orgId, w.timeZone);
   }
 
+  // Who is an agency's client in the organization their digest is about: one query for the run, branding once per organization.
+  const clientPairs = await clientMembersOfOrgs(db, [...new Set([...groups.values()].map((g) => g.orgId))]);
+  const agencies = new Map<string, { brand: AgencyEmailBrand; url: string; from: string }>();
+  const agencyFor = async (orgId: string) => {
+    let a = agencies.get(orgId);
+    if (!a) {
+      a = {
+        brand: await loadEmailBrand(db, orgId),
+        url: await originForRole(db, orgId, "client_approver", deps.appUrl),
+        from: await emailFromFor(db, orgId),
+      };
+      agencies.set(orgId, a);
+    }
+    return a;
+  };
+
   let sent = 0;
   let failed = 0;
   let waiting = 0;
@@ -200,10 +229,12 @@ export async function runDigest(db: Db, deps: DigestDeps): Promise<{ sent: numbe
       eq(notificationDigests.digestDate, digestDate),
     );
     try {
+      const agency = clientPairs.has(`${g.orgId}/${g.userId}`) ? await agencyFor(g.orgId) : null;
       await deps.sendEmail({
-        from: deps.from,
+        from: agency ? agency.from : deps.from,
         to: g.email,
-        ...renderDigest(g.items, deps.appUrl),
+        ...renderDigest(g.items, agency ? agency.url : deps.appUrl, agency ? { brand: agency.brand.brand } : undefined),
+        ...(agency?.brand.attachments ? { attachments: agency.brand.attachments } : {}),
         idempotencyKey: `digest-${g.orgId}-${g.userId}-${digestDate}`,
       });
     } catch (e) {

@@ -27,6 +27,12 @@ describe("citation sites config", () => {
   it("canary: Bing Places is listed for every country", () => {
     for (const c of CITATION_COUNTRIES) expect(citationSitesFor(c).map((s) => s.key), c).toContain("bing-places");
   });
+  it("Apple and Bing entries use the current names and claim pages, each with its own verified-on date", () => {
+    const by = Object.fromEntries(CITATION_SITES.map((x) => [x.key, x]));
+    expect(by["apple-business-connect"]).toMatchObject({ name: "Apple Business", claimUrl: "https://business.apple.com/", verifiedOn: "2026-11-13" });
+    expect(by["bing-places"]).toMatchObject({ claimUrl: "https://www.bing.com/forbusiness/", verifiedOn: "2026-11-13" });
+    expect(JSON.stringify(by)).not.toMatch(/businessconnect\.apple|bingplaces\.com/);
+  });
   it("falls back to the US list for an empty or unlisted country", () => {
     expect(citationCountryFor(null)).toBe("US");
     expect(citationCountryFor("  ")).toBe("US");

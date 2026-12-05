@@ -23,8 +23,10 @@ export function linkLabel(kind: string, link: string | null): string | null {
 }
 
 /**
- * What SynGMB does with each kind today. In app: always. Email: only approval requests, to the
- * workspace's client approvers (packages/core/src/approvals.ts). Daily digest: every unread
+ * What SynGMB does with each kind today. In app: always, except "Google cannot find a location", which is email only.
+ * Email: approval requests, to the workspace's client approvers (packages/core/src/approvals.ts), and the two Google
+ * break emails (access removed, location not found), once per event, to owners and admins
+ * (packages/core/src/account-breaks). Daily digest: every unread
  * notification of the last 24 hours (apps/worker/src/digest.ts). Choosing is not live.
  */
 export const PREFERENCE_ROWS: { kind: string; label: string; inApp: boolean; email: boolean; digest: boolean }[] = [
@@ -37,7 +39,8 @@ export const PREFERENCE_ROWS: { kind: string; label: string; inApp: boolean; ema
   { kind: "google.google_update", label: "Google suggested edit", inApp: true, email: false, digest: true },
   { kind: "media.customer_photo", label: "Customer photo", inApp: true, email: false, digest: true },
   { kind: "geogrid.budget_exceeded", label: "Rank tracking budget reached", inApp: true, email: false, digest: true },
-  { kind: "google.access_lost", label: "Google access removed", inApp: true, email: false, digest: true },
+  { kind: "google.access_lost", label: "Google access removed", inApp: true, email: true, digest: true },
+  { kind: "google.location_not_found", label: "Google cannot find a location", inApp: false, email: true, digest: false },
 ];
 
 export function parseShow(v: string | undefined): number {

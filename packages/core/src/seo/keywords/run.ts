@@ -1,10 +1,11 @@
-import { and, eq, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { platformDfsSpend, seoKeywordResearchRuns, type Db } from "@opengmb/db";
 import { usdToMicro } from "../../ai/money";
 import { debit } from "../../billing";
 import { DFS_COUNTRY_LOCATIONS } from "../../config/dfs-locations";
 import { SEO_KEYWORDS, SEO_PRICES } from "../../config/seo";
 import { getGridBilling, roundUpUsd } from "../../geogrid/cost";
+import { loadByoCredentials } from "../../geogrid/byo";
 import { DfsAccountError } from "../../geogrid/drivers/errors";
 import { enqueueJob } from "../../jobs";
 import { bumpCounter, readCounter } from "../../limits/counters";
@@ -35,17 +36,28 @@ export type SeoKeywordRow = LabsRow & { localVolume?: number | null; localCpc?: 
 
 const minuteKey = (now: Date) => now.toISOString().slice(0, 16);
 
+/** The Google Ads Live allowance is per DataForSEO account: the platform's for our key, the organization's own otherwise (scope = the org id, so an org purge erases it). */
+export const adsScope = (run: { orgId: string }, byo: boolean) => (byo ? run.orgId : "platform");
+
 /** True when this minute's Google Ads Live allowance is used up (reads only; nothing is taken). */
-async function adsMinuteFull(db: Db, now: Date): Promise<boolean> {
-  return (await readCounter(db, "platform", ADS_COUNTER_KIND, minuteKey(now))) >= SEO_KEYWORDS.adsCallsPerMinute;
+export async function adsMinuteFull(db: Db, now: Date, scope: string): Promise<boolean> {
+  return (await readCounter(db, scope, ADS_COUNTER_KIND, minuteKey(now))) >= SEO_KEYWORDS.adsCallsPerMinute;
 }
 
 /** Take one Google Ads Live call for the minute `now` falls in; false when the minute is full. */
-async function takeAdsSlot(db: Db, now: Date): Promise<boolean> {
-  const n = await bumpCounter(db, "platform", ADS_COUNTER_KIND, minuteKey(now));
+async function takeAdsSlot(db: Db, now: Date, scope: string): Promise<boolean> {
+  const n = await bumpCounter(db, scope, ADS_COUNTER_KIND, minuteKey(now));
   if (n <= SEO_KEYWORDS.adsCallsPerMinute) return true;
-  await bumpCounter(db, "platform", ADS_COUNTER_KIND, minuteKey(now), -1);
+  await bumpCounter(db, scope, ADS_COUNTER_KIND, minuteKey(now), -1);
   return false;
+}
+
+/** The transport of a run whose own key is gone: every call fails by name, so the run fails with no charge and our key is never tried. */
+function missingKeyTransport(): KeywordTransport {
+  const fail = async (): Promise<never> => {
+    throw Object.assign(new Error("The organization's DataForSEO key was removed after this search was requested"), { name: "byo_key_missing" });
+  };
+  return { labs: fail, adsVolume: fail, adsLocations: fail };
 }
 
 async function enqueueLater(db: Db, runId: string, seconds: number, deps: KeywordRunDeps): Promise<void> {
@@ -90,12 +102,12 @@ async function labsLeg(transport: KeywordTransport, kind: "suggestions" | "ideas
 }
 
 /** Take an Ads slot now; if the minute filled up meanwhile, wait for the next minute once. */
-async function takeSlotWithWait(db: Db, deps: KeywordRunDeps): Promise<boolean> {
+export async function takeSlotWithWait(db: Db, deps: KeywordRunDeps, scope: string): Promise<boolean> {
   const clock = deps.clock ?? (() => new Date());
-  if (await takeAdsSlot(db, clock())) return true;
+  if (await takeAdsSlot(db, clock(), scope)) return true;
   const t = clock();
   await (deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))(60_000 - (t.getTime() % 60_000) + 500);
-  return takeAdsSlot(db, clock());
+  return takeAdsSlot(db, clock(), scope);
 }
 
 export async function runKeywordResearch(db: Db, runId: string, deps: KeywordRunDeps = {}): Promise<KeywordRunOutcome> {
@@ -106,12 +118,15 @@ export async function runKeywordResearch(db: Db, runId: string, deps: KeywordRun
   const staleBefore = new Date(now.getTime() - SEO_KEYWORDS.staleRunningMs);
   const reclaimable = run.status === "running" && run.startedAt !== null && run.startedAt < staleBefore;
   if (run.status !== "queued" && !reclaimable) return { outcome: "not_queued" };
-  const live = run.dataSource === "live";
+  const byo = run.byo;
+  // Billed by OpenGMB: only a live run on our key. An own-key run is at cost to the customer and settles at 0.
+  const live = run.dataSource === "live" && !byo;
+  const scope = adsScope(run, byo);
   const hasCity = !!run.cityLocationName;
 
   // Google Ads Live is limited per minute for the whole platform: wait and stay queued. The slot itself is taken
   // just before the Ads call; this look only avoids paying for Labs when the minute is already full.
-  if (hasCity && run.dataSource !== "fixture" && (await adsMinuteFull(db, now))) {
+  if (hasCity && run.dataSource !== "fixture" && (await adsMinuteFull(db, now, scope))) {
     await enqueueLater(db, runId, 60, deps);
     return { outcome: "deferred" };
   }
@@ -127,7 +142,12 @@ export async function runKeywordResearch(db: Db, runId: string, deps: KeywordRun
     .returning({ id: seoKeywordResearchRuns.id });
   if (claimed.length === 0) return { outcome: "not_queued" };
 
-  const transport = deps.transport ?? (run.dataSource === "fixture" ? fixtureKeywordTransport() : liveKeywordTransport());
+  // An own-key run reads the key of the organization on the run row; if it is gone the run fails, never on our key.
+  const ownKey = byo ? await loadByoCredentials(db, run.orgId) : null;
+  const transport =
+    byo && !ownKey
+      ? missingKeyTransport()
+      : (deps.transport ?? (run.dataSource === "fixture" ? fixtureKeywordTransport() : liveKeywordTransport(ownKey ? { credentials: async () => ownKey } : {})));
   let providerTotal = 0;
   let accountError: DfsAccountError | null = null;
   const note = (e: unknown) => {
@@ -157,7 +177,7 @@ export async function runKeywordResearch(db: Db, runId: string, deps: KeywordRun
         localVolumeNote = "no_valid_keywords";
       } else {
         try {
-          if (run.dataSource !== "fixture" && !(await takeSlotWithWait(db, deps))) throw new Error("ads_rate_limit");
+          if (run.dataSource !== "fixture" && !(await takeSlotWithWait(db, deps, scope))) throw new Error("ads_rate_limit");
           const ads = await transport.adsVolume({ keywords, locationName: run.cityLocationName!, languageCode: run.languageCode });
           providerTotal += ads.costUsd;
           const byKeyword = new Map(ads.items.map((i) => [i.keyword.trim().toLowerCase(), i]));
@@ -174,7 +194,8 @@ export async function runKeywordResearch(db: Db, runId: string, deps: KeywordRun
       if (localVolumeNote) rows = rows.map((r) => ({ ...r, localVolume: null, localCpc: null }));
     }
   }
-  if (accountError) {
+  // OUR account refusing is ours to fix; an organization's own account is theirs, and the failed run shows it.
+  if (accountError && !byo) {
     const e = accountError as DfsAccountError;
     await (deps.alert ?? sendAlert)(
       `SEO keyword research: DataForSEO refused our account (${e.code})`,
@@ -229,7 +250,7 @@ export async function runKeywordResearch(db: Db, runId: string, deps: KeywordRun
  * after sweepRunningAfterMs (the job died) is failed with charge 0, which releases its reservation, and its platform
  * spend row is settled to 0. Safe to run at any time.
  */
-export async function sweepStaleKeywordRuns(db: Db, opts: { now?: Date } = {}): Promise<{ failed: number }> {
+export async function sweepStaleKeywordRuns(db: Db, opts: { now?: Date; orgIds?: string[] } = {}): Promise<{ failed: number }> {
   const now = opts.now ?? new Date();
   const queuedBefore = new Date(now.getTime() - SEO_KEYWORDS.sweepQueuedAfterMs);
   const runningBefore = new Date(now.getTime() - SEO_KEYWORDS.sweepRunningAfterMs);
@@ -237,9 +258,13 @@ export async function sweepStaleKeywordRuns(db: Db, opts: { now?: Date } = {}): 
     .select({ id: seoKeywordResearchRuns.id })
     .from(seoKeywordResearchRuns)
     .where(
-      or(
-        and(eq(seoKeywordResearchRuns.status, "queued"), lt(seoKeywordResearchRuns.createdAt, queuedBefore)),
-        and(eq(seoKeywordResearchRuns.status, "running"), lt(sql`coalesce(${seoKeywordResearchRuns.startedAt}, ${seoKeywordResearchRuns.createdAt})`, sql`${runningBefore.toISOString()}::timestamptz`)),
+      and(
+        // Tests pass their own org so parallel files never sweep each other's runs; production passes nothing.
+        opts.orgIds ? inArray(seoKeywordResearchRuns.orgId, opts.orgIds) : undefined,
+        or(
+          and(eq(seoKeywordResearchRuns.status, "queued"), lt(seoKeywordResearchRuns.createdAt, queuedBefore)),
+          and(eq(seoKeywordResearchRuns.status, "running"), lt(sql`coalesce(${seoKeywordResearchRuns.startedAt}, ${seoKeywordResearchRuns.createdAt})`, sql`${runningBefore.toISOString()}::timestamptz`)),
+        ),
       ),
     );
   let failed = 0;

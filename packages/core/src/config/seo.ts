@@ -1,3 +1,5 @@
+import { GEOGRID_SERP } from "./geogrid";
+
 /**
  * SEO suite (SEO0 epic). External prices carry their source URL and the date they were read; logic never
  * holds a price literal. Our own choices are marked as such.
@@ -8,7 +10,7 @@ export const SEO_PRICES = {
     perTaskUsd: 0.012,
     perRowUsd: 0.00012,
     sourceUrl: "https://dataforseo.com/pricing/dataforseo-labs/dataforseo-google-api",
-    verifiedOn: "2026-11-12",
+    verifiedOn: "2026-11-15",
   },
   googleAdsLive: {
     /** Keywords Data, Google Ads, Live: $0.09 per task, up to 1,000 keywords per task. */
@@ -20,12 +22,27 @@ export const SEO_PRICES = {
     docsUrl: "https://docs.dataforseo.com/v3/keywords_data/google_ads/search_volume/live/",
     verifiedOn: "2026-11-12",
   },
+  serpLive: {
+    /** Google Organic SERP API, Live mode: USD per SERP page of 10 results (depth above 10 adds one page per 10). */
+    perPageUsd: 0.002,
+    resultsPerPage: 10,
+    sourceUrl: "https://dataforseo.com/pricing/serp/google-organic-serp-api",
+    docsUrl: "https://docs.dataforseo.com/v3/serp/google/organic/live/advanced/",
+    verifiedOn: "2026-11-13",
+  },
 } as const;
 
 export const SEO_ENDPOINTS = {
   labsSuggestions: "/v3/dataforseo_labs/google/keyword_suggestions/live",
   labsIdeas: "/v3/dataforseo_labs/google/keyword_ideas/live",
+  /** Labs Keyword Overview, Live; priced by the general Labs rule (SEO_PRICES.labs), verified 2026-11-13. */
+  labsOverview: "/v3/dataforseo_labs/google/keyword_overview/live",
+  serpLive: "/v3/serp/google/organic/live/advanced",
   adsSearchVolume: "/v3/keywords_data/google_ads/search_volume/live",
+  /** Labs domain data, Live (SEO5). Priced by SEO_PRICES.labs: not on the pricing page's Exceptions list (read 2026-11-15). */
+  labsDomainOverview: "/v3/dataforseo_labs/google/domain_rank_overview/live",
+  labsRankedKeywords: "/v3/dataforseo_labs/google/ranked_keywords/live",
+  labsRelevantPages: "/v3/dataforseo_labs/google/relevant_pages/live",
   /** + lowercase ISO country code; free (Task 0 feasibility). */
   adsLocations: "/v3/keywords_data/google_ads/locations/",
   docsUrl: "https://docs.dataforseo.com/v3/dataforseo_labs/google/keyword_suggestions/live/",
@@ -63,4 +80,30 @@ export const SEO_KEYWORDS = {
   sweepRunningAfterMs: 30 * 60_000,
   /** Sweep schedule (UTC cron, every 10 minutes). */
   sweepCron: "*/10 * * * *",
+} as const;
+
+/** SEO2 keyword lists (our own choices). */
+export const SEO_LISTS = { maxKeywords: 200, maxListsPerWorkspace: 50, cacheDays: 7 } as const;
+
+/** SEO2 Google results view. Device matches K4 so the view agrees with tracked ranks. */
+export const SEO_SERP = { depth: 10, device: GEOGRID_SERP.device, cacheHours: 24, historyShown: 20 } as const;
+
+/** SEO2 paid runs (SERP view, list refresh). The stale age is two provider calls (Labs, then Ads) plus the wait for an Ads slot. */
+export const SEO_RUNS = {
+  staleRunningMs: 2 * PROVIDER_TIMEOUT_MS + ADS_SLOT_WAIT_MS,
+  sweepQueuedAfterMs: 2 * 3_600_000,
+  sweepRunningAfterMs: 30 * 60_000,
+  sweepCron: "*/10 * * * *",
+} as const;
+
+/** SEO5 sites and domain overview (our own choices). Labs data is updated weekly (docs), hence 7 days. */
+export const SEO_SITES = {
+  maxSitesPerWorkspace: 50,
+  rankedKeywordsLimit: 100,
+  topPagesLimit: 50,
+  cacheDays: 7,
+  // A transient provider failure heals the next day, and a customer never pays twice in a day for the same incomplete result.
+  partialCacheHours: 24,
+  historyShown: 10,
+  languageCode: "en",
 } as const;

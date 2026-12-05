@@ -682,3 +682,25 @@ describe("listing proposals by status", () => {
     expect(pending.proposals.map((p) => p.proposalId)).toEqual([b.proposalId]);
   });
 });
+
+describe("tool sets and proposals (SEO3)", () => {
+  it("a proposal made before the sets were narrowed cannot be applied over MCP; the same proposal still applies with no narrowing", async () => {
+    const org = await makeOrg();
+    const owner = await org.mkUser("owner");
+    const { actor, tokenId } = await org.mkToken(owner);
+    const first = await propose(actor, "workspaces.create", { name: `Sets ${uniq()}` });
+    const second = await propose(actor, "workspaces.create", { name: `Sets ${uniq()}` });
+    // workspaces.create belongs to settings: a connection narrowed to seo no longer has it.
+    const narrowed: Actor = { ...actor, toolsets: ["seo"] };
+    await expect(apply(narrowed, first.proposalId)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "This tool is outside the connection's tool sets",
+    });
+    const [still] = await db.select().from(mcpProposals).where(eq(mcpProposals.id, first.proposalId));
+    expect(still!.status).toBe("pending");
+    // a connection that still lists settings, and one with no narrowing, can apply
+    expect((await apply({ ...actor, toolsets: ["settings"] }, first.proposalId)).status).toBe("applied");
+    expect((await apply(actor, second.proposalId)).status).toBe("applied");
+    expect(tokenId).toBeTruthy();
+  });
+});

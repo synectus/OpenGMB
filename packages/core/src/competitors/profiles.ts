@@ -3,6 +3,7 @@ import { DFS_ERROR_CLASSES } from "../config/geogrid";
 import { roundUpUsd } from "../geogrid/cost";
 import { DfsAccountError, DfsHttpError, DfsRetryableError } from "../geogrid/drivers/errors";
 import { dataForSeoBaseUrl, platformDataForSeoCredentials } from "../geogrid/drivers/source";
+import type { DfsCredentials } from "../geogrid/drivers/fixtures";
 import type { CompetitorRow } from "../geogrid/analytics";
 
 export type ProfileKind = "info" | "updates";
@@ -151,12 +152,12 @@ export type ProfileTransport = {
 const OK = 20000;
 const CREATED = 20100;
 
-/** DataForSEO Business Data on OUR key. Never logs or throws the credentials. */
-export function liveProfileTransport(opts: { fetch?: typeof fetch } = {}): ProfileTransport {
+/** DataForSEO Business Data on our key, or on the credentials given (an organization's own key). Never logs or throws the credentials. */
+export function liveProfileTransport(opts: { fetch?: typeof fetch; credentials?: () => Promise<DfsCredentials | null> } = {}): ProfileTransport {
   const cfg = COMPETITOR_PROFILES;
   const doFetch = opts.fetch ?? globalThis.fetch;
   async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; json: unknown }> {
-    const creds = await platformDataForSeoCredentials();
+    const creds = await (opts.credentials ?? platformDataForSeoCredentials)();
     if (!creds) throw new Error("DataForSEO login and password are not set");
     const res = await doFetch(`${dataForSeoBaseUrl()}${path}`, {
       method,

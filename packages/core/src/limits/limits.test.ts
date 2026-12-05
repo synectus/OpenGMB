@@ -45,6 +45,9 @@ describe("config", () => {
     expect(publicEndpointFor("/help/reviews-and-replies")).toBe("help");
     expect(publicEndpointFor("/status")).toBe("status");
     expect(publicEndpointFor("/status/x")).toBeNull();
+    // ST1: the open JSON shares the page's bucket
+    expect(publicEndpointFor("/api/status")).toBe("status");
+    expect(publicEndpointFor("/api/status/x")).toBeNull();
     expect(publicEndpointFor("/help/a/b")).toBeNull();
     expect(publicEndpointFor("/widget.js")).toBeNull();
     expect(publicEndpointFor("/sign-in")).toBeNull();
