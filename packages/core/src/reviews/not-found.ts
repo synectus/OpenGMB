@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { Db, Tx } from "@opengmb/db";
 import { ACCOUNT_BREAKS } from "../config/account-breaks";
+import { REVIEWS_CONFIG } from "../config/reviews";
 
 /** The error code the review sync records when Google answers "not found" for a location (OPS3). */
 export const GOOGLE_NOT_FOUND_CODE = "google_location_not_found";
@@ -115,4 +116,40 @@ export async function locationsNotFoundOpen(db: Db | Tx, opts: { orgIds?: string
     where newest.status = 'failed' and since.at is not null ${scope}
     order by l.org_id, l.id`)) as unknown as { org_id: string; location_id: string; since: string | Date }[];
   return rows.map((r) => ({ orgId: r.org_id, locationId: r.location_id, since: new Date(r.since) }));
+}
+
+/**
+ * FX11: the locations to leave alone while Google keeps answering "not found". Same streak as the FB1 break email (the 3 newest
+ * settled review syncs all not found, the run's first failure at least 6 hours old), but without its 24 hour "recent" cap: the
+ * backoff probes about once a day, so a cap would end the backoff on its own; the config keeps the probe inside FB1's cap. Each location maps to the finish
+ * time of its newest settled sync. A done sync, or a newer failure with another code, ends it at once. Read only; it never
+ * touches the break email's episode key.
+ */
+export async function locationsInNotFoundBackoff(db: Db | Tx, opts: { now?: Date } = {}): Promise<Map<string, Date>> {
+  const { now = new Date() } = opts;
+  const cutoff = new Date(now.getTime() - 6 * 3_600_000).toISOString();
+  const rows = (await db.execute(sql`
+    select l.id as location_id, recent.last_at
+    from locations l
+    cross join lateral (
+      select count(*)::int as n, bool_and(s.status = 'failed' and s.error = ${GOOGLE_NOT_FOUND_CODE}) as all_nf, max(s.at) as last_at
+      from (select status, error, coalesce(finished_at, created_at) as at from review_syncs s
+            where s.location_id = l.id and s.status <> 'pending'
+            order by s.finished_at desc nulls last, s.created_at desc, s.id desc limit 3) s
+    ) recent
+    cross join lateral (
+      select min(f.finished_at) as at from review_syncs f
+      where f.location_id = l.id and f.status = 'failed' and f.error = ${GOOGLE_NOT_FOUND_CODE}
+        and f.finished_at > coalesce((select max(d.finished_at) from review_syncs d
+                                      where d.location_id = l.id and d.status = 'done'), '-infinity'::timestamptz)
+    ) since
+    where l.status = 'active' and recent.n = 3 and recent.all_nf and since.at is not null and since.at <= ${cutoff}::timestamptz`)) as unknown as {
+    location_id: string; last_at: string | Date;
+  }[];
+  return new Map(rows.map((r) => [r.location_id, new Date(r.last_at)]));
+}
+
+/** The review sync of a backed-off location may run again once its newest settled sync is this old. */
+export function notFoundBackoffElapsed(lastSettledAt: Date, now = new Date()): boolean {
+  return now.getTime() - lastSettledAt.getTime() >= REVIEWS_CONFIG.notFoundBackoffHours * 3_600_000;
 }

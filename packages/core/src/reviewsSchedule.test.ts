@@ -85,7 +85,7 @@ describe("scheduled review sync", () => {
     await db.insert(reviewSyncs).values({ orgId, locationId: pending.id, requestedBy: null });
 
     const first = await enqueueScheduledReviewSyncs(db, { orgIds: [orgId] });
-    expect(first).toEqual({ locations: 3, queued: 2, skippedPending: 1 });
+    expect(first).toEqual({ locations: 3, queued: 2, skippedPending: 1, skippedNotFound: 0 });
 
     const syncs = await db.select().from(reviewSyncs).where(eq(reviewSyncs.orgId, orgId));
     const byLoc = (id: string) => syncs.filter((s) => s.locationId === id);
@@ -120,7 +120,7 @@ describe("scheduled review sync", () => {
     );
 
     const second = await enqueueScheduledReviewSyncs(db, { orgIds: [orgId] });
-    expect(second).toEqual({ locations: 3, queued: 0, skippedPending: 3 });
+    expect(second).toEqual({ locations: 3, queued: 0, skippedPending: 3, skippedNotFound: 0 });
     expect(await db.select().from(reviewSyncs).where(eq(reviewSyncs.orgId, orgId))).toHaveLength(3);
   });
 });

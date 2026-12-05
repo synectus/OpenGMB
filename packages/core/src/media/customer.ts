@@ -17,6 +17,7 @@ import { workerAudit } from "../reviews/reply-state";
 import { recipientsForLocation } from "../notifications";
 import { orgIsActive } from "../account-state";
 import { googleAccessKept } from "../google/access-lost";
+import { locationsInNotFoundBackoff } from "../reviews/not-found";
 
 export const CUSTOMER_MEDIA_SCAN_QUEUE = "media.customer_scan";
 export const CUSTOMER_MEDIA_SCHEDULE_QUEUE = "media.customer_schedule";
@@ -54,8 +55,8 @@ export async function enqueueCustomerMediaScans(
   db: Db,
   /** Tests: limit the fan-out to one organization (the shared test database holds many). */
   scope: { orgId?: string } = {},
-): Promise<{ enqueued: number }> {
-  const rows = await db
+): Promise<{ enqueued: number; skippedNotFound: number }> {
+  const all = await db
     .select({ id: locations.id, orgId: locations.orgId })
     .from(locations)
     .where(
@@ -69,12 +70,14 @@ export async function enqueueCustomerMediaScans(
         googleAccessKept(locations.connectionId), // OPS3
       ),
     );
+  const backoff = await locationsInNotFoundBackoff(db); // FX11
+  const rows = all.filter((r) => !backoff.has(r.id));
   // One transaction: the fan-out is all-or-nothing and a thousand locations stay one round of commits.
   await db.transaction(async (tx) => {
     const stagger = orgStagger();
     for (const r of rows) await enqueueJob(tx, CUSTOMER_MEDIA_SCAN_QUEUE, { locationId: r.id }, { startAfterSeconds: stagger(r.orgId) });
   });
-  return { enqueued: rows.length };
+  return { enqueued: rows.length, skippedNotFound: all.length - rows.length };
 }
 
 export type CustomerMediaScanOutcome = {
