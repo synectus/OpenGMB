@@ -2,7 +2,7 @@
 import { Sparkles } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
-import { guardrailLabel } from "../../lib/labels";
+import { aiBlockKey, guardrailLabel } from "../../lib/labels";
 import { useAiNotice } from "../ai-notice";
 import { runCall } from "../post-card";
 import { hintClass } from "./section";
@@ -35,6 +35,7 @@ export function AiDraftButton({
   onFill: (text: string) => void;
 }) {
   const t = useTranslations("profile");
+  const tc = useTranslations("common");
   const notice = useAiNotice();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,8 +55,12 @@ export function AiDraftButton({
     }
     const d = r.data;
     if (d.status !== "ok" || d.draft === null) {
+      const aiKey = aiBlockKey(d.blockedRuleIds);
       return setNotes([
-        { tone: "bad", text: t("editor.aiBlocked", { rules: d.blockedRuleIds.map((id) => guardrailLabel(id)).join(", ") }) },
+        {
+          tone: "bad",
+          text: aiKey ? tc(`aiBlock.${aiKey}`) : t("editor.aiBlocked", { rules: d.blockedRuleIds.map((id) => guardrailLabel(id)).join(", ") }),
+        },
       ]);
     }
     onFill(d.draft);

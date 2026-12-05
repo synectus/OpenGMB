@@ -1,11 +1,14 @@
 // English is the source language. hi.ts and es.ts must have exactly these keys (messages.test.ts).
 // Review text, post text, Google data and emails are never translated: they are not in these files.
+import { aiBlockText } from "./ai-block-text";
+
 const en = {
   common: {
     or: "or",
     saving: "Saving…",
     saved: "Saved.",
     notLive: "Not live",
+    aiBlock: aiBlockText.en,
     aiNotice: {
       title: "Before the first AI draft",
       body: "AI drafts are written by Anthropic's Claude. To write one, OpenGMB sends the review text, star rating and the reviewer's first name to Anthropic in the United States. For posts and descriptions it sends the business details and any idea you type. Anthropic does not train its models on it and deletes it within {days} days. Check every draft before you approve it.",

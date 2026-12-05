@@ -1,3 +1,4 @@
+import { aiBlockText } from "../messages/ai-block-text";
 // Plain words for system values (U2). Every page that would otherwise print a Google id, an enum,
 // a status code, a guardrail rule id or an epoch date goes through here. Nothing in this file
 // returns the raw value; the worst case is the value spoken as words.
@@ -193,10 +194,30 @@ const RULE: Record<string, string> = {
 };
 export const GUARDRAIL_RULE_IDS: readonly string[] = Object.keys(RULE);
 
+type AiBlockKey = keyof typeof aiBlockText.en;
+const AI_BLOCK_KEY: Record<string, AiBlockKey> = {
+  "AI.notes": "notes",
+  "AI.out_of_room": "outOfRoom",
+  "AI.declined": "declined",
+  "AI.stopped": "stopped",
+  "AI.budget": "monthlyLimit",
+  "AI.credit": "credit",
+};
+/** The English line for a draft the AI itself got wrong (core AI_BLOCKS). Not guardrail rules, so not in RULE. */
+const AI_BLOCK: Record<string, string> = Object.fromEntries(
+  Object.entries(AI_BLOCK_KEY).map(([id, key]) => [id, aiBlockText.en[key]]),
+);
+
+/** The message key (common.aiBlock.<key>) when the ids are an AI failure rather than a guardrail finding, else null. */
+export function aiBlockKey(ruleIds: string[]): AiBlockKey | null {
+  const id = ruleIds.find((r) => r in AI_BLOCK_KEY);
+  return id ? AI_BLOCK_KEY[id]! : null;
+}
+
 /** The human line for a guardrail finding: its own message when it has one, else the rule's plain name. */
 export function guardrailLabel(ruleId: string | null | undefined, message?: string | null): string {
   if (message && message.trim()) return message;
-  return (ruleId && RULE[ruleId]) || "A content rule blocked this";
+  return (ruleId && (RULE[ruleId] ?? AI_BLOCK[ruleId])) || "A content rule blocked this";
 }
 
 const FIELD: Record<string, string> = {

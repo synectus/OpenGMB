@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDb, reviews } from "@opengmb/db";
 import { MockGoogleClient } from "./google/mock-client";
-import { codeOf, makeKit, uniq, type Org } from "./testkit";
+import { codeOf, makeKit, uniq, type Org, finalTagged } from "./testkit";
 import { setAiTestOverrides, type AiModel } from "./ai/model";
 import { AI_OFF_MESSAGE } from "./ai/switch";
 import type { Actor } from "./actor";
@@ -24,7 +24,7 @@ const model: AiModel = async (req) => {
 beforeAll(async () => {
   org = await kit.makeOrg();
   loc = await org.mkLoc(org.a);
-  setAiTestOverrides({ model, env: { AI_MONTHLY_BUDGET_USD: "1000" } });
+  setAiTestOverrides({ model: finalTagged(model), env: { AI_MONTHLY_BUDGET_USD: "1000" } });
 });
 afterAll(async () => {
   setAiTestOverrides({});

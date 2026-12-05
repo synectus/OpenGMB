@@ -38,8 +38,11 @@ export const AI_DEFAULTS = {
    * each, each committed on its own), so the run is kept short.
    */
   bulkDraftMax: 20,
-  /** Output ceiling per call (tokens); also what the pre-call cap check assumes will be spent. */
-  maxOutputTokens: 1_000,
+  /**
+   * Output ceiling per call (tokens); also what the pre-call cap check assumes will be spent. Thinking is on (adaptive) and
+   * "counts toward max_tokens", so this leaves room for it; effort "low" keeps it short (FX5).
+   */
+  maxOutputTokens: 3_000,
   /** Characters per token used only to estimate input size before the call (conservative: 3). */
   charsPerToken: 3,
   requestTimeoutMs: 60_000,

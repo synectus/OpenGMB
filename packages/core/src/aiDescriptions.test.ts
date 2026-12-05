@@ -2,8 +2,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { eq } from "drizzle-orm";
 import { aiUsage, auditLog, createDb, searchKeywordsMonthly } from "@opengmb/db";
 import { MockGoogleClient } from "./google/mock-client";
-import { codeOf, makeKit, type Org } from "./testkit";
-import { setAiTestOverrides, type AiModel } from "./ai/model";
+import { codeOf, makeKit, type Org, finalTagged } from "./testkit";
+import { AiProviderError, setAiTestOverrides, type AiModel } from "./ai/model";
+import { retryFailure } from "./ai/draft";
+import { AI_BLOCKS } from "./ai/clean-output";
+import { AccessError } from "./actor";
+import { CreditExhaustedError } from "./billing";
 import { PROFILE_LIMITS } from "./config/profile-limits";
 import { lastCompleteMonth } from "./performance/dates";
 
@@ -57,7 +61,7 @@ const fake =
     calls.push({ system: req.system, user: req.user });
     return { text: answers[Math.min(calls.length - 1, answers.length - 1)]!, inputTokens: 100, outputTokens: 50 };
   };
-const useModel = (m: AiModel) => setAiTestOverrides({ model: m, env: { AI_MONTHLY_BUDGET_USD: "1000" } });
+const useModel = (m: AiModel) => setAiTestOverrides({ model: finalTagged(m), env: { AI_MONTHLY_BUDGET_USD: "1000" } });
 const usage = (workspaceId: string) => db.select().from(aiUsage).where(eq(aiUsage.workspaceId, workspaceId));
 const chars = (s: string | null) => Array.from(s ?? "").length;
 
@@ -132,6 +136,60 @@ describe("ai.draftBusinessDescription", () => {
     expect(r.status).toBe("ok");
     expect(chars(r.draft)).toBeLessThanOrEqual(BUSINESS_MAX);
     expect(r.draft!.endsWith("town.")).toBe(true);
+  });
+
+  it("FX5: the retry failing (provider down) keeps the first call metered and returns blocked, not an error; attempts stays 1", async () => {
+    let n = 0;
+    useModel(async (req) => {
+      calls.push({ system: req.system, user: req.user });
+      if (++n === 2) throw new AiProviderError("provider down", 529);
+      return { text: sentences(BUSINESS_MAX + 200), inputTokens: 100, outputTokens: 50 };
+    });
+    const before = (await usage(org.a)).length;
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await business();
+    log.mockRestore();
+    expect(r).toMatchObject({ status: "blocked", draft: null, blockedRuleIds: ["AI.stopped"] });
+    expect((await usage(org.a)).length).toBe(before + 1);
+    const audit = await kit.auditRows(org.orgId, "ai.draft");
+    expect(audit.at(-1)!.after).toMatchObject({ attempts: 1, status: "blocked" });
+  });
+
+  it("FX5: a monthly cap that stops the retry keeps the first call and says so (AI.budget), not 'stopped'", async () => {
+    useModel(async (req) => {
+      calls.push({ system: req.system, user: req.user });
+      return { text: sentences(BUSINESS_MAX + 200), inputTokens: 100, outputTokens: 600_000 }; // 300_010 micro-USD
+    });
+    await run(org.owner, "aiUsage.setClientCap", { workspaceId: org.a, monthlyCapUsd: 0.3005 });
+    const before = (await usage(org.a)).length;
+    try {
+      const r = await business();
+      expect(r).toMatchObject({ status: "blocked", draft: null, blockedRuleIds: ["AI.budget"] });
+      expect(calls).toHaveLength(1);
+      expect((await usage(org.a)).length).toBe(before + 1);
+    } finally {
+      await run(org.owner, "aiUsage.setClientCap", { workspaceId: org.a, monthlyCapUsd: null });
+    }
+  });
+
+  it("FX5: retryFailure maps budget, credit and provider failures, and rethrows anything else", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(retryFailure(new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: x"))).toBe(AI_BLOCKS.budget);
+    expect(retryFailure(new CreditExhaustedError(2, 1))).toBe(AI_BLOCKS.credit);
+    expect(retryFailure(new AiProviderError("down", 529))).toBe(AI_BLOCKS.stopped);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]![0]).not.toContain("down");
+    expect(() => retryFailure(new Error("db exploded"))).toThrow("db exploded");
+    log.mockRestore();
+  });
+
+  it("FX5: a retry that answers with notes is blocked (AI.notes) and both calls stay metered", async () => {
+    useModel(fake([sentences(BUSINESS_MAX + 200), "Wait, rules: no links (none used). Let me check."]));
+    const before = (await usage(org.a)).length;
+    const r = await business();
+    expect(r).toMatchObject({ status: "blocked", draft: null, blockedRuleIds: ["AI.notes"] });
+    expect(calls).toHaveLength(2);
+    expect((await usage(org.a)).length).toBe(before + 2);
   });
 
   it("a link in the model output is blocked and no text comes back", async () => {

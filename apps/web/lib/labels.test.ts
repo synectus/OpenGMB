@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { allRules } from "../../../packages/core/src/guardrails";
+import { aiBlockText } from "../messages/ai-block-text";
+import { AI_BLOCKS } from "../../../packages/core/src/ai/clean-output";
 import {
   GUARDRAIL_RULE_IDS,
+  aiBlockKey,
   UNKNOWN_DATE,
   attributeLabel,
   categoryLabel,
@@ -82,6 +85,16 @@ describe("guardrailLabel", () => {
     expect(guardrailLabel("U7.url")).toBe("Contains a link");
     expect(guardrailLabel("ZZ.unknown")).toBe("A content rule blocked this");
     expect(guardrailLabel(undefined)).toBe("A content rule blocked this");
+  });
+  it("maps each AI block id to a message key, and a guardrail id to none", () => {
+    expect(Object.values(AI_BLOCKS).map((b) => aiBlockKey([b.id]))).toEqual(["notes", "outOfRoom", "declined", "stopped", "monthlyLimit", "credit"]);
+    expect(aiBlockKey(["U7.url"])).toBeNull();
+  });
+  it("has the same plain line as core for each AI block id", () => {
+    for (const b of Object.values(AI_BLOCKS)) expect(guardrailLabel(b.id)).toBe(b.message);
+    // hi and es have every key the English has
+    for (const l of ["hi", "es"] as const) expect(Object.keys(aiBlockText[l])).toEqual(Object.keys(aiBlockText.en));
+    for (const b of Object.values(AI_BLOCKS)) expect(Object.values(aiBlockText.en)).toContain(b.message);
   });
   it("covers every rule in the core packs, and lists no rule that no longer exists", () => {
     const ids = allRules().map((r) => r.id);

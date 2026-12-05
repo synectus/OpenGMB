@@ -12,7 +12,7 @@ import {
   workspaces,
 } from "@opengmb/db";
 import { MockGoogleClient } from "./google/mock-client";
-import { codeOf, makeKit, uniq, type Org } from "./testkit";
+import { codeOf, makeKit, uniq, type Org, finalTagged } from "./testkit";
 import { setAiTestOverrides, type AiModel } from "./ai/model";
 import { ensureQueues } from "./jobs";
 import { parseIdeas } from "./actions/aiPosts";
@@ -53,7 +53,7 @@ const echo =
     const n = calls.length;
     return { text: tweak(`Visit ${businessOf(req.user)} this week, number ${n}. ${CANARY}`, n), inputTokens: tokens.i, outputTokens: tokens.o };
   };
-const useModel = (m: AiModel) => setAiTestOverrides({ model: m, env: { AI_MONTHLY_BUDGET_USD: "1000" } });
+const useModel = (m: AiModel) => setAiTestOverrides({ model: finalTagged(m), env: { AI_MONTHLY_BUDGET_USD: "1000" } });
 
 let seq = 0;
 async function mkLocs(n: number, city = "Austin") {
@@ -165,6 +165,43 @@ describe("ai.postIdeas and ai.draftPost", () => {
     useModel(echo());
     expect(await codeOf(run(org.manager, "ai.draftPost", { workspaceId: org.a, locationId: "00000000-0000-4000-8000-000000000001" }))).toMatch(/NOT_FOUND/);
     expect(await codeOf(run(org.viewerA, "ai.postIdeas", { workspaceId: org.a, locationId: l!.row.id }))).toMatch(/^FORBIDDEN/);
+  });
+});
+
+describe("FX5: an AI failure on posts is blocked with an AI.* id and still metered", () => {
+  const NOTES = "Wait, rules: no hashtags (none used). Let me check the length.";
+  it("ai.draftPost and ai.postIdeas: notes and a cut-off answer are blocked, no text, one metered call each", async () => {
+    const [l] = await mkLocs(1);
+    for (const [action, input] of [
+      ["ai.draftPost", { workspaceId: org.a, locationId: l!.row.id }],
+      ["ai.postIdeas", { workspaceId: org.a, locationId: l!.row.id }],
+    ] as const) {
+      useModel(async () => ({ text: NOTES, inputTokens: 100, outputTokens: 50 }));
+      const before = await usageCount();
+      const r = await run<{ status: string; blockedRuleIds: string[]; draft?: unknown; ideas?: unknown[] }>(org.manager, action, input);
+      expect(r).toMatchObject({ status: "blocked", blockedRuleIds: ["AI.notes"] });
+      expect(r.draft ?? null).toBeNull();
+      expect(r.ideas ?? []).toEqual([]);
+      expect(await usageCount()).toBe(before + 1);
+    }
+    useModel(async () => ({ text: "1. A\n2. B", inputTokens: 100, outputTokens: 50, stopReason: "max_tokens" }));
+    const cut = await run<{ status: string; blockedRuleIds: string[] }>(org.manager, "ai.postIdeas", { workspaceId: org.a, locationId: l!.row.id });
+    expect(cut).toMatchObject({ status: "blocked", blockedRuleIds: ["AI.out_of_room"] });
+  });
+
+  it("variants: the failed location is blocked with the plain AI message, the others are drafted, all metered", async () => {
+    const ls = await mkLocs(3);
+    let n = 0;
+    useModel(async (req) => {
+      calls.push({ system: req.system, user: req.user });
+      n++;
+      return { text: n === 2 ? NOTES : `Visit ${businessOf(req.user)} this week, number ${n}.`, inputTokens: 100, outputTokens: 50 };
+    });
+    const before = await usageCount();
+    const r = await variants(ls.map((l) => l.row.id));
+    expect(r.results.map((x) => x.outcome)).toEqual(["drafted", "blocked", "drafted"]);
+    expect(r.results[1]!.reason).toContain("Try again");
+    expect(await usageCount()).toBe(before + 3);
   });
 });
 

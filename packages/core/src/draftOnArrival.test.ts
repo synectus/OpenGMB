@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { and, eq, inArray } from "drizzle-orm";
 import { PgBoss } from "pg-boss";
 import {
+  aiUsage,
   createDb,
   memberships,
   reviewAutoDrafts,
@@ -15,7 +16,7 @@ import { MockGoogleClient } from "./google/mock-client";
 import { DRAFT_ARRIVAL_QUEUE, processArrivalDraft } from "./reviews/draft-on-arrival";
 import { processReviewSync, REVIEW_SYNC_QUEUE } from "./reviews/sync";
 import { REPLY_PUBLISH_QUEUE } from "./reviews/reply-jobs";
-import { makeKit, type Org, type Loc } from "./testkit";
+import { makeKit, type Org, type Loc, finalTagged } from "./testkit";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 const url = process.env.DATABASE_URL_TEST;
@@ -43,7 +44,7 @@ const fake: AiModel = async () => {
   modelCalls++;
   return { text: "Thank you for the kind words. We hope to see you again soon.", inputTokens: 100, outputTokens: 50 };
 };
-const useModel = () => setAiTestOverrides({ model: fake, env: { AI_MONTHLY_BUDGET_USD: "1000" } });
+const useModel = () => setAiTestOverrides({ model: finalTagged(fake), env: { AI_MONTHLY_BUDGET_USD: "1000" } });
 
 beforeEach(() => {
   modelCalls = 0;
@@ -120,6 +121,28 @@ describe("draft on arrival", () => {
     const audit = await kit.auditRows(c.o.orgId, "review_draft.arrival");
     expect(audit).toHaveLength(1);
     expect(JSON.stringify(audit)).not.toContain("Waited a long time");
+  });
+
+  it("FX5: a refused (notes) answer is recorded as blocked and metered, with no retry and no second model call", async () => {
+    const c = await mkCase();
+    const notes = "The reviewer is Will? No. Wait, rules: no exclamation marks (none used). Let me check the length.";
+    let asked = 0;
+    setAiTestOverrides({
+      model: async () => (asked++, { text: notes, inputTokens: 100, outputTokens: 50 }),
+      env: { AI_MONTHLY_BUDGET_USD: "1000" },
+    });
+    add(c, { starRating: "TWO", comment: "Waited a long time." });
+    await syncLoc(c);
+    const usage = () => db.select().from(aiUsage).where(eq(aiUsage.workspaceId, c.o.a));
+    expect(await runJobs(c)).toEqual(["blocked"]); // returned, not thrown: pg-boss has nothing to retry
+    expect(asked).toBe(1);
+    expect(await usage()).toHaveLength(1); // the paid call is kept
+    expect(await repliesFor(c)).toHaveLength(0);
+    const [claim] = await db.select().from(reviewAutoDrafts).where(eq(reviewAutoDrafts.workspaceId, c.o.a));
+    expect(claim!.outcome).toBe("blocked");
+    expect(await runJobs(c)).toEqual(["duplicate"]);
+    expect(asked).toBe(1);
+    expect(await usage()).toHaveLength(1);
   });
 
   it("does nothing when the setting is off (the default)", async () => {

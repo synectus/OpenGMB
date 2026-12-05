@@ -1,7 +1,7 @@
 // Pure logic for the Bulk reply view: rows, counts, selection, the sequential draft runner and the
 // agent prompt. Client-safe: only a type comes from core (erased at build).
 import type { reviewsListUnreplied } from "@opengmb/core";
-import { guardrailLabel } from "./labels";
+import { aiBlockKey, guardrailLabel } from "./labels";
 import { enTr, type Tr } from "./reviews-tools-t";
 import type { TimeFormat } from "./time-format";
 
@@ -139,8 +139,10 @@ export function aiOutcomeLine(i: AiItem, t: Tr = enTr): string {
       return i.warningRuleIds.length > 0
         ? t("bulk.aiDraftedWarn", { rules: ruleNames(i.warningRuleIds) })
         : t("bulk.aiDrafted");
-    case "blocked":
-      return t("bulk.aiBlocked", { rules: ruleNames(i.blockedRuleIds) });
+    case "blocked": {
+      const aiKey = aiBlockKey(i.blockedRuleIds);
+      return aiKey ? t(`bulk.aiBlock.${aiKey}`) : t("bulk.aiBlocked", { rules: ruleNames(i.blockedRuleIds) });
+    }
     case "refused":
       return t("bulk.aiRefused", { reason });
     case "skipped":

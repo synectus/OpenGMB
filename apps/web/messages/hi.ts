@@ -1,6 +1,7 @@
 // MACHINE DRAFT (2026-10-20): Hindi written by an AI model, not reviewed by a native speaker.
 // Native sign-off needed before this is called finished. English (en.ts) is the source.
 import type { Messages } from "./en";
+import { aiBlockText } from "./ai-block-text";
 
 const hi: Messages = {
   common: {
@@ -8,6 +9,7 @@ const hi: Messages = {
     saving: "सहेजा जा रहा है…",
     saved: "सहेजा गया।",
     notLive: "अभी उपलब्ध नहीं",
+    aiBlock: aiBlockText.hi,
     aiNotice: {
       title: "पहले AI मसौदे से पहले",
       body: "AI मसौदे Anthropic के Claude द्वारा लिखे जाते हैं। एक लिखने के लिए OpenGMB समीक्षा का पाठ, स्टार रेटिंग और समीक्षक का पहला नाम संयुक्त राज्य अमेरिका में Anthropic को भेजता है। पोस्ट और विवरणों के लिए यह व्यवसाय का विवरण और आपका लिखा कोई विचार भेजता है। Anthropic इससे अपने मॉडल को प्रशिक्षित नहीं करता और इसे {days} दिनों में हटा देता है। मंज़ूर करने से पहले हर मसौदा जाँचें।",

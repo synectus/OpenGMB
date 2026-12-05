@@ -17,6 +17,7 @@ import { PRIVACY_LINE } from "./guardrails";
 import { ensureQueues } from "./jobs";
 import { REPLY_PUBLISH_QUEUE } from "./reviews/reply-jobs";
 import { originalReviewText } from "./actions/aiReplies";
+import { countRepliesWithNotes } from "./reviews/ai-draft-guard";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 const url = process.env.DATABASE_URL_TEST;
@@ -45,11 +46,17 @@ const CANARY_OUT = "ZQXCANARYOUTPUT";
 const calls: { system: string; user: string }[] = [];
 /** A fake model: answers by call index (the last answer repeats), records what it was sent. */
 const fake =
-  (answers: string[], tokens: { i: number; o: number } = { i: 100, o: 50 }): AiModel =>
+  (answers: string[], tokens: { i: number; o: number } = { i: 100, o: 50 }, stopReason?: string, wrap = true): AiModel =>
   async (req) => {
     calls.push({ system: req.system, user: req.user });
     const text = answers[Math.min(calls.length - 1, answers.length - 1)]!;
-    return { text, inputTokens: tokens.i, outputTokens: tokens.o };
+    // The prompt asks for the finished text inside one <final> tag, so a well-behaved model answers that way.
+    return {
+      text: wrap && !/<\/?final>/i.test(text) ? `<final>${text}</final>` : text,
+      inputTokens: tokens.i,
+      outputTokens: tokens.o,
+      ...(stopReason ? { stopReason } : {}),
+    };
   };
 const useModel = (m: AiModel, cap = "1000") =>
   setAiTestOverrides({ model: m, env: { AI_MONTHLY_BUDGET_USD: cap } });
@@ -327,7 +334,7 @@ describe("ai.draftReplies (bulk)", () => {
     useModel(async (req) => {
       calls.push({ system: req.system, user: req.user });
       if (++n === 3) throw new Error("boom");
-      return { text: `Thanks for writing, number ${n}.`, inputTokens: 100, outputTokens: 50 };
+      return { text: `<final>Thanks for writing, number ${n}.</final>`, inputTokens: 100, outputTokens: 50 };
     });
     const before = (await db.select().from(aiUsage).where(eq(aiUsage.workspaceId, org.a))).length;
     const out = await bulk(rs.map((r) => r.id));
@@ -345,5 +352,90 @@ describe("ai.draftReplies (bulk)", () => {
     expect(out.results.map((r) => r.outcome)).toEqual(["drafted", "skipped"]);
     expect(await codeOf(bulk([mine.id], org.viewerA))).toMatch(/^FORBIDDEN/);
     expect(await codeOf(run(org.manager, "ai.draftReplies", { reviewIds: [] }))).toMatch(/INVALID_INPUT/);
+  });
+});
+
+// FX5: production shape from 2026-11-24 (fictional details): the model's reasoning and rule checks were saved as the reply.
+const REASONING_LEAK = `The reviewer is Sam? No, the review has no name given. So I cannot greet by name. Write reply.
+
+Thanks so much for the kind words. The window seats are the best spot in the house, and the staff love seeing them full. We hope to see you for another cappuccino soon.
+
+Wait, rules: no exclamation marks (none used), 2-4 sentences (3, fine). Avoid "so much"? fine. British spelling ... Let me check the second sentence isn't too long; fine.
+
+Thanks for the kind words. The window seats are the best spot in the house, and the staff love seeing them full. We hope to see you for another cappuccino soon.`;
+
+const usageRows = (orgId: string) => db.select().from(aiUsage).where(eq(aiUsage.orgId, orgId));
+
+describe("FX5: a model's reasoning never becomes a draft, and a refused draft is still metered", () => {
+  it("ai.draftReply: a leaked answer is blocked (AI.notes), returns no text, saves nothing, and keeps its usage row", async () => {
+    useModel(fake([REASONING_LEAK]));
+    const r = await mkReview({ rating: 5, comment: "Wonderful coffee and window seats!", name: null });
+    const before = (await usageRows(org.orgId)).length;
+    const d = await draftReply(r.id);
+    expect(d).toMatchObject({ status: "blocked", draft: null, blockedRuleIds: ["AI.notes"] });
+    expect(await repliesFor([r.id])).toHaveLength(0);
+    const rows = await usageRows(org.orgId);
+    expect(rows).toHaveLength(before + 1);
+    expect(rows.at(-1)!.outputTokens).toBe(50);
+  });
+
+  it("takes only the tagged text and drops what is around it", async () => {
+    useModel(fake(["Short check first.\n<final>Thanks for coming in. See you soon.</final>"]));
+    const r = await mkReview({ rating: 5 });
+    const d = await draftReply(r.id);
+    expect(d).toMatchObject({ status: "ok", draft: "Thanks for coming in. See you soon." });
+  });
+
+  it("an answer without exactly one <final> tag is refused, and still metered", async () => {
+    const r = await mkReview({ rating: 5 });
+    for (const text of ["Thanks for coming in. See you soon.", "<final>One.</final> <final>Two.</final>", "<final>Never closed."]) {
+      const before = (await usageRows(org.orgId)).length;
+      useModel(fake([text], undefined, undefined, false));
+      expect(await draftReply(r.id)).toMatchObject({ status: "blocked", draft: null, blockedRuleIds: ["AI.notes"] });
+      expect(await usageRows(org.orgId)).toHaveLength(before + 1);
+    }
+  });
+
+  it.each([
+    ["max_tokens", "AI.out_of_room"],
+    ["refusal", "AI.declined"],
+    ["pause_turn", "AI.stopped"],
+    ["tool_use", "AI.stopped"],
+  ])("stop reason %s is refused as %s, even with a clean tagged text, and is metered", async (stopReason, ruleId) => {
+    useModel(fake(["Thanks for coming in."], undefined, stopReason));
+    const r = await mkReview({ rating: 5 });
+    const before = (await usageRows(org.orgId)).length;
+    expect(await draftReply(r.id)).toMatchObject({ status: "blocked", draft: null, blockedRuleIds: [ruleId] });
+    expect(await usageRows(org.orgId)).toHaveLength(before + 1);
+  });
+
+  it.each(["end_turn", "stop_sequence"])("stop reason %s is a finished answer", async (stopReason) => {
+    useModel(fake(["Thanks for coming in."], undefined, stopReason));
+    expect(await draftReply((await mkReview({ rating: 5 })).id)).toMatchObject({ status: "ok", draft: "Thanks for coming in." });
+  });
+
+  it("bulk: the leaked review is blocked with a plain reason, nothing saved, all three calls metered; the others are drafted", async () => {
+    const rs = await Promise.all([mkReview({ rating: 5 }), mkReview({ rating: 5 }), mkReview({ rating: 5 })]);
+    useModel(fake(["Thank you for visiting us.", REASONING_LEAK, "Thank you for your kind words."]));
+    const before = (await usageRows(org.orgId)).length;
+    const out = await bulk(rs.map((r) => r.id));
+    expect(out.results.map((x) => x.outcome)).toEqual(["drafted", "blocked", "drafted"]);
+    expect(out.results[1]!.blockedRuleIds).toEqual(["AI.notes"]);
+    expect(out.results[1]!.reason).toContain("Try again");
+    expect(await repliesFor([rs[1]!.id])).toHaveLength(0);
+    expect(await usageRows(org.orgId)).toHaveLength(before + 3);
+  });
+});
+
+describe("FX5: the count of waiting replies with notes", () => {
+  it("finds waiting replies with notes and returns ids only", async () => {
+    const r = await mkReview({ rating: 5 });
+    useModel(fake(["Thank you for visiting us."]));
+    const id = (await bulk([r.id])).results[0]!.replyId!;
+    await db.update(reviewReplies).set({ body: REASONING_LEAK }).where(eq(reviewReplies.id, id));
+    const c = await countRepliesWithNotes(db);
+    expect(c.flaggedIds).toContain(id);
+    expect(c.flagged).toBe(c.flaggedIds.length);
+    expect(c.inspected).toBeGreaterThanOrEqual(c.flagged);
   });
 });

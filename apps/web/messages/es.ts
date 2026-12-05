@@ -1,6 +1,7 @@
 // MACHINE DRAFT (2026-10-20): Spanish written by an AI model, not reviewed by a native speaker.
 // Native sign-off needed before this is called finished. English (en.ts) is the source.
 import type { Messages } from "./en";
+import { aiBlockText } from "./ai-block-text";
 
 const es: Messages = {
   common: {
@@ -8,6 +9,7 @@ const es: Messages = {
     saving: "Guardando…",
     saved: "Guardado.",
     notLive: "No disponible",
+    aiBlock: aiBlockText.es,
     aiNotice: {
       title: "Antes del primer borrador de IA",
       body: "Los borradores de IA los escribe Claude, de Anthropic. Para escribir uno, OpenGMB envía el texto de la reseña, la puntuación y el nombre de pila del autor a Anthropic en Estados Unidos. Para publicaciones y descripciones envía los datos del negocio y cualquier idea que escriba. Anthropic no entrena sus modelos con ello y lo elimina en {days} días. Revise cada borrador antes de aprobarlo.",

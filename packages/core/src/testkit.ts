@@ -16,6 +16,7 @@ import { CoreError } from "./errors";
 import { executeAction } from "./executor";
 import { seedMockGoogleConnection } from "./google/dev-seed";
 import type { MockGoogleClient } from "./google/mock-client";
+import type { AiModel } from "./ai/model";
 
 /** Shared fixtures for the profile watch / media / suspension / place action suites. Tests only. */
 let locSeq = 0;
@@ -183,3 +184,14 @@ export async function seedMixedPosts(
     names: { g: [name("G1"), name("G2"), name("G3")], mine2: name("MINE2") },
   };
 }
+
+/**
+ * A fake draft model that answers the way the prompt asks: the finished text inside one <final> tag. An answer that
+ * already carries a tag is left as it is, so a test can still send a broken one.
+ */
+export const finalTagged =
+  (m: AiModel): AiModel =>
+  async (req) => {
+    const r = await m(req);
+    return /<\/?final>/i.test(r.text) ? r : { ...r, text: `<final>${r.text}</final>` };
+  };

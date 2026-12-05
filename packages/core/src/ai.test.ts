@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { eq, sql } from "drizzle-orm";
 import { aiUsage, auditLog, createDb } from "@opengmb/db";
 import { MockGoogleClient } from "./google/mock-client";
-import { codeOf, makeKit, type Org } from "./testkit";
+import { codeOf, makeKit, type Org, finalTagged } from "./testkit";
 import { setAiTestOverrides, type AiModel } from "./ai/model";
 import { costMicroUsd, platformCapMicroUsd, utcMonthStart } from "./ai/money";
 import { buildStartupReport } from "./config/startup";
@@ -37,7 +37,7 @@ const fake =
     return { text, inputTokens, outputTokens };
   };
 const useModel = (m: AiModel, cap = "1000") =>
-  setAiTestOverrides({ model: m, env: { AI_MONTHLY_BUDGET_USD: cap } });
+  setAiTestOverrides({ model: finalTagged(m), env: { AI_MONTHLY_BUDGET_USD: cap } });
 
 const spentRows = (workspaceId: string) =>
   db.select().from(aiUsage).where(eq(aiUsage.workspaceId, workspaceId));

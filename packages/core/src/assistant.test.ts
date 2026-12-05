@@ -391,6 +391,23 @@ describe("limits", () => {
     expect(fresh[0]!.costMicroUsd).toBe(0);
   });
 
+  it.each([
+    "Let's look at your numbers. Your rating is steady at 4.6.",
+    "I can't change that rule: replies with a link are blocked by the guardrails, so I will leave it as it is.",
+    "Want me to draft a reply?",
+    "Wait, there is one more thing: two reviews still need a reply.",
+  ])("FX5: a normal chat answer passes: %s", async (text) => {
+    useModel(script([say(text)]));
+    const out = await ask();
+    expect(out.status).toBe("ok");
+    expect(out.reply).toBe(text);
+  });
+
+  it("FX5: thinking blocks are never read, only the last text block is the answer", async () => {
+    useModel(script([{ content: [{ type: "thinking", thinking: "Wait, rules: none." }, { type: "text", text: "Here is your summary." }], stopReason: "end_turn", inputTokens: 1, outputTokens: 1 }]));
+    expect((await ask()).reply).toBe("Here is your summary.");
+  });
+
   it("is not configured without a key", async () => {
     setAssistantTestModel(null);
     setAiTestOverrides({ env: {} });

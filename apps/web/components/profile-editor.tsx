@@ -46,7 +46,7 @@ import { Violations } from "./reply-panel";
 import { buttonClass, ErrorText, inputClass, linkClass, secondaryButtonClass } from "./ui";
 
 /** Where people connect an MCP agent today. Plan 5A moves this to /agents. */
-const AGENT_HREF = "/settings/tokens";
+const AGENT_HREF = "/agents";
 const infoRow = "flex items-center gap-2 rounded-lg bg-info-bg px-3 py-2 text-sm font-semibold text-info";
 
 export type ProfileLimits = {

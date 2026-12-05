@@ -1,4 +1,5 @@
 import { namespace } from "./define";
+import { aiBlockText } from "../ai-block-text";
 
 // Reviews > Analytics, Bulk reply and Requests tabs. Hindi and Spanish are MACHINE DRAFTS (2026-10-20).
 export default namespace({
@@ -135,6 +136,7 @@ export default namespace({
       aiDrafted: "Drafted, waiting for approval",
       aiDraftedWarn: "Drafted, waiting for approval. Check: {rules}",
       aiHeld: "Saved as a draft, not sent for approval. A person must read these warnings first: {rules}",
+      aiBlock: aiBlockText.en,
       aiBlocked: "Blocked by the guardrails: {rules}",
       aiRefused: "Not drafted: {reason}",
       aiSkipped: "Skipped: {reason}",
@@ -444,6 +446,7 @@ export default namespace({
       aiDrafted: "ड्राफ़्ट बना, मंज़ूरी का इंतज़ार",
       aiDraftedWarn: "ड्राफ़्ट बना, मंज़ूरी का इंतज़ार। देखें: {rules}",
       aiHeld: "ड्राफ़्ट के रूप में सहेजा, मंज़ूरी के लिए नहीं भेजा। पहले कोई व्यक्ति ये चेतावनियाँ पढ़े: {rules}",
+      aiBlock: aiBlockText.hi,
       aiBlocked: "गार्डरेल ने रोका: {rules}",
       aiRefused: "ड्राफ़्ट नहीं हुआ: {reason}",
       aiSkipped: "छोड़ा गया: {reason}",
@@ -753,6 +756,7 @@ export default namespace({
       aiDrafted: "Redactada, en espera de aprobación",
       aiDraftedWarn: "Redactada, en espera de aprobación. Revisa: {rules}",
       aiHeld: "Guardado como borrador, sin enviar a aprobación. Una persona debe leer antes estas advertencias: {rules}",
+      aiBlock: aiBlockText.es,
       aiBlocked: "Bloqueada por las barreras de protección: {rules}",
       aiRefused: "Sin redactar: {reason}",
       aiSkipped: "Omitida: {reason}",

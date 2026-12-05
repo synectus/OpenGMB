@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { ai_draftPost, ai_draftPostVariants, ai_postIdeas } from "../../app/_generated/actions";
 import { approvalsHref } from "../../lib/approvals";
-import { guardrailLabel } from "../../lib/labels";
+import { aiBlockKey, guardrailLabel } from "../../lib/labels";
 import { useAiNotice } from "../ai-notice";
 import { runCall } from "../post-card";
 import { ErrorText, linkClass } from "../ui";
@@ -15,7 +15,7 @@ const small =
 type Ideas = { status: string; ideas: string[]; blockedRuleIds: string[] };
 type Draft = { status: string; draft: string | null; blockedRuleIds: string[] };
 type Variants = {
-  results: { locationId: string; outcome: string; reason: string | null }[];
+  results: { locationId: string; outcome: string; reason: string | null; blockedRuleIds?: string[] }[];
   counts: { drafted: number };
 };
 
@@ -41,6 +41,15 @@ export function AiPostPanel({
   onWrite(text: string): void;
 }) {
   const tp = useTranslations("posts");
+  const tc = useTranslations("common");
+  const reasonOf = (x: { reason: string | null; blockedRuleIds?: string[] }) => {
+    const aiKey = aiBlockKey(x.blockedRuleIds ?? []);
+    return aiKey ? tc(`aiBlock.${aiKey}`) : x.reason;
+  };
+  const blockedText = (ids: string[]) => {
+    const aiKey = aiBlockKey(ids);
+    return aiKey ? tc(`aiBlock.${aiKey}`) : tp("comp.ai.blocked", { rules: ids.map((id) => guardrailLabel(id)).join(", ") });
+  };
   const notice = useAiNotice();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +69,7 @@ export function AiPostPanel({
     setBusy(false);
     if ("error" in r) return setError(r.error);
     if (r.data.status !== "ok") {
-      return setError(tp("comp.ai.blocked", { rules: r.data.blockedRuleIds.map((id) => guardrailLabel(id)).join(", ") }));
+      return setError(blockedText(r.data.blockedRuleIds));
     }
     setIdeas(r.data.ideas);
   }
@@ -76,7 +85,7 @@ export function AiPostPanel({
     setBusy(false);
     if ("error" in r) return setError(r.error);
     if (r.data.status !== "ok" || r.data.draft === null) {
-      return setError(tp("comp.ai.blocked", { rules: r.data.blockedRuleIds.map((id) => guardrailLabel(id)).join(", ") }));
+      return setError(blockedText(r.data.blockedRuleIds));
     }
     onWrite(r.data.draft);
     setInfo(tp("comp.ai.filled"));
@@ -141,7 +150,7 @@ export function AiPostPanel({
             {sent.results.map((x) => (
               <li key={x.locationId}>
                 {titleOf(x.locationId)}: {tp(`comp.ai.outcome.${x.outcome}`)}
-                {x.reason && x.outcome !== "drafted" ? ` (${x.reason})` : ""}
+                {x.outcome !== "drafted" && reasonOf(x) ? ` (${reasonOf(x)})` : ""}
               </li>
             ))}
           </ul>
