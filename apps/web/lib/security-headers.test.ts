@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import nextConfig from "../next.config";
 import { SECURITY_HEADERS, buildCsp } from "./security-headers";
 
@@ -45,6 +45,18 @@ describe("security headers", () => {
       const csp = buildCsp("abc123", true);
       expect(directive(csp, "script-src")).toContain("'unsafe-eval'");
       expect(directive(csp, "style-src")).toContain("'unsafe-inline'");
+    });
+
+    it("OBS1: without a DSN connect-src is unchanged; with one it gains exactly the DSN origin", () => {
+      vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", "");
+      const before = directive(buildCsp("n", false), "connect-src");
+      expect(before).not.toContain("gt.example.com");
+      vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", "https://k@gt.example.com/3");
+      const after = directive(buildCsp("n", false), "connect-src");
+      expect(after.split(" ").filter((x) => !before.split(" ").includes(x))).toEqual(["https://gt.example.com"]);
+      vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", "not a url");
+      expect(directive(buildCsp("n", false), "connect-src")).toBe(before);
+      vi.unstubAllEnvs();
     });
 
     it("the nonce differs per request value it is given", () => {

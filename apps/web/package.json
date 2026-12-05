@@ -19,6 +19,7 @@
     "@next/env": "^16.4.6",
     "@opengmb/core": "workspace:*",
     "@opengmb/db": "workspace:*",
+    "@sentry/nextjs": "11.16.0",
     "better-auth": "^1.7.7",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",

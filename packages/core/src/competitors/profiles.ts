@@ -5,6 +5,7 @@ import { DfsAccountError, DfsHttpError, DfsRetryableError } from "../geogrid/dri
 import { dataForSeoBaseUrl, platformDataForSeoCredentials } from "../geogrid/drivers/source";
 import type { DfsCredentials } from "../geogrid/drivers/fixtures";
 import type { CompetitorRow } from "../geogrid/analytics";
+import { dfsBodyCode, dfsPayer, reportDfsFailure } from "../geogrid/drivers/failure";
 
 export type ProfileKind = "info" | "updates";
 
@@ -157,7 +158,9 @@ export function liveProfileTransport(opts: { fetch?: typeof fetch; credentials?:
   const cfg = COMPETITOR_PROFILES;
   const doFetch = opts.fetch ?? globalThis.fetch;
   async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; json: unknown }> {
-    const creds = await (opts.credentials ?? platformDataForSeoCredentials)();
+    const credentials = opts.credentials ?? platformDataForSeoCredentials;
+    const payer = dfsPayer(credentials);
+    const creds = await credentials();
     if (!creds) throw new Error("DataForSEO login and password are not set");
     const res = await doFetch(`${dataForSeoBaseUrl()}${path}`, {
       method,
@@ -167,8 +170,12 @@ export function liveProfileTransport(opts: { fetch?: typeof fetch; credentials?:
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(cfg.timeoutMs),
+    }).catch((e: unknown) => {
+      reportDfsFailure("competitor_profiles", payer, 0);
+      throw e;
     });
     const json = await res.json().catch(() => null);
+    reportDfsFailure("competitor_profiles", payer, res.status, dfsBodyCode(json));
     if (res.status === 401 || res.status === 402) throw new DfsAccountError(res.status, "");
     if (!res.ok) throw new DfsHttpError(res.status);
     const code = (json as { status_code?: number } | null)?.status_code;

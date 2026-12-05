@@ -2,6 +2,7 @@ import { DFS_ERROR_CLASSES } from "../config/geogrid";
 import { AI_VISIBILITY, type AiEngine } from "../config/ai-visibility";
 import { DfsAccountError, DfsHttpError, DfsRetryableError } from "../geogrid/drivers/errors";
 import { dataForSeoBaseUrl, platformDataForSeoCredentials } from "../geogrid/drivers/source";
+import { dfsBodyCode, reportDfsFailure } from "../geogrid/drivers/failure";
 
 export type AskContext = { locationCode: number; countryIso: string; business: string };
 export type Asked = { result: unknown; costUsd: number };
@@ -43,12 +44,16 @@ export function liveAiTransport(opts: { fetch?: typeof fetch } = {}): AiTranspor
         },
         body: JSON.stringify([requestBody(engine, prompt, ctx)]),
         signal: AbortSignal.timeout(AI_VISIBILITY.timeoutMs),
+      }).catch((e: unknown) => {
+        reportDfsFailure("ai_visibility", "platform", 0);
+        throw e;
       });
       const json = (await res.json().catch(() => null)) as {
         status_code?: number;
         status_message?: string;
         tasks?: { status_code?: number; cost?: number; result?: unknown[] | null }[];
       } | null;
+      reportDfsFailure("ai_visibility", "platform", res.status, dfsBodyCode(json));
       if (res.status === 401 || res.status === 402) throw new DfsAccountError(res.status, json?.status_message ?? "");
       if (!res.ok) throw new DfsHttpError(res.status);
       const code = json?.status_code;

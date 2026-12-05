@@ -8,6 +8,7 @@ import type {
   DfsTaskGetResponse,
   DfsTaskPostResponse,
 } from "./fixtures";
+import { dfsBodyCode, dfsPayer, reportDfsFailure } from "./failure";
 
 export type LiveDataForSeoOptions = {
   baseUrl: string;
@@ -40,7 +41,8 @@ export function liveDataForSeoTransport(opts: LiveDataForSeoOptions): DataForSeo
   const doFetch = opts.fetch ?? globalThis.fetch;
   const timeoutMs = opts.timeoutMs ?? 30_000;
 
-  async function call(method: "GET" | "POST", path: string, body?: unknown, ms = timeoutMs): Promise<{ status: number; json: unknown }> {
+  const payer = dfsPayer(opts.credentials);
+  async function call(method: "GET" | "POST", path: string, body?: unknown, ms = timeoutMs, operation = "maps_serp"): Promise<{ status: number; json: unknown }> {
     const creds = await opts.credentials();
     if (!creds) throw new Error("DataForSEO login and password are not set");
     const res = await doFetch(`${opts.baseUrl}${path}`, {
@@ -51,15 +53,19 @@ export function liveDataForSeoTransport(opts: LiveDataForSeoOptions): DataForSeo
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(ms),
+    }).catch((e: unknown) => {
+      reportDfsFailure(operation, payer, 0);
+      throw e;
     });
     const json = await res.json().catch(() => null);
+    reportDfsFailure(operation, payer, res.status, dfsBodyCode(json));
     return { status: res.status, json };
   }
 
   return {
     async checkCredentials(): Promise<DfsCredentialCheck> {
       try {
-        const { status, json } = await call("GET", DATAFORSEO_ENDPOINTS.userData);
+        const { status, json } = await call("GET", DATAFORSEO_ENDPOINTS.userData, undefined, timeoutMs, "user_data");
         const j = json as {
           status_code?: number;
           status_message?: string;

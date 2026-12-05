@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { PLATFORM_EMAIL_BRAND, oneLine, renderBrandedEmail, type EmailBrand } from "./email";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as limitAlerts from "./limits/alerts";
+import * as providerFailures from "./monitoring/provider-failures";
+import { PLATFORM_EMAIL_BRAND, oneLine, renderBrandedEmail, resendSendEmail, type EmailBrand } from "./email";
 
 const AGENCY: EmailBrand = { agencyName: "Northside Marketing", logoUrl: null, primaryColor: null };
 const HOSTILE = `<img src=x onerror=alert(1)> "Q" & Co`;
@@ -316,5 +318,34 @@ describe("oneLine", () => {
   it("squeezes whitespace and control characters and cuts", () => {
     expect(oneLine("a \n\t b\u0007c\u007fd")).toBe("a b c d");
     expect(oneLine("x".repeat(200), 10)).toBe("xxxxxxxxxx");
+  });
+});
+
+describe("Resend failures are counted (OBS1)", () => {
+  const providerSpy = vi.spyOn(providerFailures, "reportProviderFailure").mockImplementation(() => {});
+  const limitSpy = vi.spyOn(limitAlerts, "reportLimitEvent").mockImplementation(() => {});
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    providerSpy.mockClear();
+    limitSpy.mockClear();
+  });
+  const msg = { from: "a@x.test", to: "b@x.test", subject: "s", html: "h", text: "t", idempotencyKey: "k" };
+
+  it("a 401 reports resend/send and keeps the email_failed limit event", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"message":"API key is invalid re_SECRET"}', { status: 401 })));
+    await expect(resendSendEmail("re_test")(msg)).rejects.toThrow("Resend responded 401");
+    expect(providerSpy).toHaveBeenCalledWith({ provider: "resend", operation: "send", status: 401, payer: "platform" });
+    expect(limitSpy).toHaveBeenCalledWith("email_failed");
+    expect(JSON.stringify(providerSpy.mock.calls)).not.toContain("SECRET");
+  });
+
+  it("no answer reports status 0; a 200 reports nothing", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("fetch failed"))));
+    await expect(resendSendEmail("re_test")(msg)).rejects.toThrow();
+    expect(providerSpy).toHaveBeenCalledWith({ provider: "resend", operation: "send", status: 0, payer: "platform" });
+    providerSpy.mockClear();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    await resendSendEmail("re_test")(msg);
+    expect(providerSpy).not.toHaveBeenCalled();
   });
 });

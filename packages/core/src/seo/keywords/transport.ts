@@ -11,6 +11,7 @@ import type { RankedResult } from "../../geogrid/drivers/types";
 import { fixtureDomainOverview, fixtureRankedKeywords, fixtureRelevantPages } from "../sites/fixtures";
 import { fixtureCompetitorsDomain, fixtureDomainIntersection } from "../competitors/fixtures";
 import { fixtureAdsItem, fixtureGeoRows, fixtureLabsItem, fixtureLabsItems, type AdsItem, type GeoRow } from "./fixtures";
+import { dfsBodyCode, dfsPayer, reportDfsFailure } from "../../geogrid/drivers/failure";
 
 export type { AdsItem, GeoRow };
 export type LabsKind = "suggestions" | "ideas";
@@ -73,6 +74,7 @@ type Envelope = {
 export function liveKeywordTransport(opts: { fetch?: typeof fetch; credentials?: () => Promise<DfsCredentials | null> } = {}): SeoRunTransport {
   const doFetch = opts.fetch ?? globalThis.fetch;
   const credentials = opts.credentials ?? platformDataForSeoCredentials;
+  const payer = dfsPayer(credentials);
 
   async function call(path: string, body: unknown | null, timeoutMs: number = SEO_KEYWORDS.timeoutMs): Promise<{ task: NonNullable<Envelope["tasks"]>[number]; cost: number | null }> {
     const creds = await credentials();
@@ -82,8 +84,12 @@ export function liveKeywordTransport(opts: { fetch?: typeof fetch; credentials?:
       headers: { authorization: `Basic ${Buffer.from(`${creds.login}:${creds.password}`).toString("base64")}`, "content-type": "application/json" },
       ...(body === null ? {} : { body: JSON.stringify([body]) }),
       signal: AbortSignal.timeout(timeoutMs),
+    }).catch((e: unknown) => {
+      reportDfsFailure("keywords", payer, 0);
+      throw e;
     });
     const json = (await res.json().catch(() => null)) as Envelope | null;
+    reportDfsFailure("keywords", payer, res.status, dfsBodyCode(json));
     if (res.status === 401 || res.status === 402) throw new DfsAccountError(res.status, json?.status_message ?? "");
     if (!res.ok) throw new DfsHttpError(res.status);
     const code = json?.status_code;

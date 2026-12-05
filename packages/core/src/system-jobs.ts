@@ -7,6 +7,7 @@ import { PROFILE_WATCH_CONFIG } from "./config/profile-watch";
 import { REVIEWS_CONFIG } from "./config/reviews";
 import { WEBHOOK_PURGE_CRON } from "./config/webhooks";
 import { GRID_SWEEP_CRON } from "./config/geogrid";
+import { AI_HEALTH } from "./config/monitoring";
 import { CoreError } from "./errors";
 
 /** The scheduled jobs System status reports, with the cron the worker schedules them on. */
@@ -18,6 +19,7 @@ export const SYSTEM_JOBS = [
   { key: "monthly_reports", label: "Monthly reports", cron: PERFORMANCE_CONFIG.monthlyReportSweepCron, schedule: "Hourly sweep; sent on the 1st at 09:00 in each client's time zone" },
   { key: "webhook_purge", label: "Webhook delivery cleanup", cron: WEBHOOK_PURGE_CRON, schedule: "Daily 04:15" },
   { key: "geogrid_sweep", label: "Rank scan sweeper", cron: GRID_SWEEP_CRON, schedule: "Every 10 minutes" },
+  { key: "ai_health", label: "AI health check", cron: AI_HEALTH.cron, schedule: "Daily 02:45" },
 ] as const;
 export type SystemJobKey = (typeof SYSTEM_JOBS)[number]["key"];
 

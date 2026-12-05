@@ -28,6 +28,14 @@ export const SECURITY_HEADERS: { key: string; value: string }[] = [
  * hot reload; production never gets them.
  */
 export function buildCsp(nonce: string, dev: boolean): string {
+  // OBS1: the browser SDK posts to the error server named by the public DSN. Nothing is added without a DSN.
+  const sentryHost = (() => {
+    try {
+      return process.env.NEXT_PUBLIC_SENTRY_DSN ? new URL(process.env.NEXT_PUBLIC_SENTRY_DSN).origin : "";
+    } catch {
+      return "";
+    }
+  })();
   const directives = [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,
@@ -38,7 +46,7 @@ export function buildCsp(nonce: string, dev: boolean): string {
     "font-src 'self' https://fonts.gstatic.com",
     // The origins Google's CSP guide for the Maps JavaScript API lists (rank map).
     // Extra hosts the full server's payment checkout needs (site-edition.ts); the community edition adds none.
-    `connect-src 'self' https://*.googleapis.com https://*.google.com https://*.gstatic.com ${[...CSP_EXTRA_HOSTS.connect, "data:", "blob:"].join(" ")}`,
+    `connect-src 'self' https://*.googleapis.com https://*.google.com https://*.gstatic.com ${[...CSP_EXTRA_HOSTS.connect, ...(sentryHost ? [sentryHost] : []), "data:", "blob:"].join(" ")}`,
     ...(CSP_EXTRA_HOSTS.frame.length ? [`frame-src ${CSP_EXTRA_HOSTS.frame.join(" ")}`] : []),
     "worker-src 'self' blob:",
     "object-src 'none'",

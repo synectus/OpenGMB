@@ -34,6 +34,8 @@ import type {
 import { recordOrgGoogleCall } from "../admin-capture";
 import { recordGoogleCall } from "../monitoring/google-usage";
 import { googleOutcome } from "../status-history/google-outcome";
+import { reportProviderFailure } from "../monitoring/provider-failures";
+import { googleFailure } from "./failure";
 import { recordGoogleOutcome } from "../status-history/samples";
 import { reportLimitEvent } from "../limits/alerts";
 import { GoogleApiError, GoogleOrgLimitError, GoogleRateLimitError, GoogleRetriesExhaustedError } from "./errors";
@@ -66,14 +68,15 @@ function locationOf(name: string): string {
 }
 
 /** Wraps a client so every method call (retries included) is counted per UTC day for the H2 quota view, and per org when it has one (AP1b). */
-function countingClient(inner: GoogleClient, db: Db, orgId?: string): GoogleClient {
+function countingClient(inner: GoogleClient, db: Db, clock: Clock, orgId?: string): GoogleClient {
   return new Proxy(inner, {
     get(target, prop, receiver) {
       const v = Reflect.get(target, prop, receiver);
       if (typeof v !== "function" || typeof prop !== "string") return v;
       return async (...args: unknown[]) => {
-        await recordGoogleCall(db, prop);
-        if (orgId) await recordOrgGoogleCall(db, orgId);
+        const now = new Date(clock.now()); // the injected clock, so a test with a fake clock counts on its own day
+        await recordGoogleCall(db, prop, now);
+        if (orgId) await recordOrgGoogleCall(db, orgId, now);
         return v.apply(target, args);
       };
     },
@@ -102,8 +105,8 @@ export class ThrottledGoogleClient {
     clock: Partial<Clock> = {},
     private readonly orgId?: string,
   ) {
-    this.inner = countingClient(inner, db, orgId);
     this.clock = { ...realClock, ...clock };
+    this.inner = countingClient(inner, db, this.clock, orgId);
     this.limiter = new PostgresRateLimiter(db, this.clock);
   }
 
@@ -119,6 +122,8 @@ export class ThrottledGoogleClient {
       // 429 retries used up: Google answered every time.
       const outcome = googleOutcome(e instanceof GoogleRetriesExhaustedError ? e.cause : e);
       if (outcome) this.noteOutcome(outcome);
+      const failure = googleFailure(e);
+      if (failure) reportProviderFailure(failure);
       throw e;
     }
     this.noteOutcome("ok");

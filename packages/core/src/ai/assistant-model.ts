@@ -1,6 +1,5 @@
 import { AI_DEFAULTS, type AiModelId } from "../config/ai-models";
-import { CoreError } from "../errors";
-import { aiEnv } from "./model";
+import { aiEnv, anthropicErrorType, anthropicFailure } from "./model";
 
 /** A content block as the Messages API sends and expects it (text, tool_use, tool_result, thinking ...). */
 export type ChatBlock = { type: string; [k: string]: unknown };
@@ -64,10 +63,10 @@ async function callAnthropicChat(key: string, req: ChatRequest): Promise<ChatRes
       signal: AbortSignal.timeout(req.timeoutMs),
     });
   } catch {
-    throw new CoreError("CONFLICT", "The AI service could not be reached. Try again.");
+    throw anthropicFailure("messages_chat", 0);
   }
   if (!res.ok) {
-    throw new CoreError("CONFLICT", `The AI service answered with an error (HTTP ${res.status}).`);
+    throw anthropicFailure("messages_chat", res.status, await anthropicErrorType(res));
   }
   const body = (await res.json()) as {
     content?: ChatBlock[];

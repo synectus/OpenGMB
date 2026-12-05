@@ -12,6 +12,7 @@
   "dependencies": {
     "@opengmb/core": "workspace:*",
     "@opengmb/db": "workspace:*",
+    "@sentry/node": "11.16.0",
     "drizzle-orm": "^0.45.4",
     "pg-boss": "^12.37.1"
   },

@@ -42,6 +42,7 @@ describe("SYSTEM_JOBS", () => {
       ["monthly_reports", "0 * * * *", "Hourly sweep; sent on the 1st at 09:00 in each client's time zone"],
       ["webhook_purge", "15 4 * * *", "Daily 04:15"],
       ["geogrid_sweep", "*/10 * * * *", "Every 10 minutes"],
+      ["ai_health", "45 2 * * *", "Daily 02:45"],
     ]);
   });
 });

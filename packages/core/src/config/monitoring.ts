@@ -21,3 +21,17 @@ export const MONITORING = {
 export function alertEmail(env: Record<string, string | undefined> = process.env): string | null {
   return env.ALERT_EMAIL?.trim() || null;
 }
+
+/** Provider-failure counting (OBS1). Our own choices, no source URL: change them here. */
+export const PROVIDER_FAILURES = {
+  /** Platform auth/billing failures send at most one alert per kind string in this window. */
+  alertWindow: "utc_hour",
+  /** Item lines shown in the daily summary section. */
+  dailyLinesShown: 8,
+} as const;
+
+/**
+ * Daily AI health check (OBS1): one tiny real call proves the Anthropic key still works. Our own choices, no source URL.
+ * 02:45 UTC so the result is in the 03:30 UTC daily admin summary.
+ */
+export const AI_HEALTH = { cron: "45 2 * * *", maxTokens: 8 } as const;

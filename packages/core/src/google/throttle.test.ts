@@ -2,7 +2,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { and, eq, gte, like, lt } from "drizzle-orm";
 import { createDb, googleIdempotencyKeys, googleRateWindows, organizations } from "@opengmb/db";
 import { CoreError } from "../errors";
-import { GoogleApiError, GoogleRateLimitError, GoogleRetriesExhaustedError } from "./errors";
+import * as providerFailures from "../monitoring/provider-failures";
+import { GoogleApiError, GoogleOrgLimitError, GoogleRateLimitError, GoogleRetriesExhaustedError, GoogleTokenRefreshError } from "./errors";
 import { createGoogleClient } from "./factory";
 import { LiveGoogleClient } from "./live-client";
 import { MockGoogleClient } from "./mock-client";
@@ -240,6 +241,104 @@ describe("throttled client: retries", () => {
     mock.rateLimitNext(2);
     await g.listAccounts();
     expect((await windows("project"))[0]!.count).toBe(3);
+  });
+});
+
+describe("throttled client: provider failures are counted (OBS1)", () => {
+  const spy = vi.spyOn(providerFailures, "reportProviderFailure").mockImplementation(() => {});
+  beforeEach(() => spy.mockClear());
+
+  it("our OAuth client refused: platform, auth, token_refresh", async () => {
+    const { mock, g } = build();
+    mock.failNext(1, () => new GoogleTokenRefreshError(401, { error: "invalid_client" }));
+    await expect(g.listAccounts()).rejects.toBeInstanceOf(GoogleTokenRefreshError);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "token_refresh", status: 401, payer: "platform", kind: "auth" });
+  });
+
+  it("a customer's refresh token (invalid_grant) is counted as the customer's", async () => {
+    const { mock, g } = build();
+    mock.failNext(1, () => new GoogleTokenRefreshError(400, { error: "invalid_grant" }));
+    await g.listAccounts().catch(() => {});
+    expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "token_refresh", status: 400, payer: "customer" });
+  });
+
+  it("a 403 on a call is the customer's connection", async () => {
+    const { mock, g } = build();
+    mock.failNext(1, () => new GoogleApiError(403, {}));
+    await g.listAccounts().catch(() => {});
+    expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "api", status: 403, payer: "customer" });
+  });
+
+  // Project-level reasons from Google's docs (google/error-info.ts): our Cloud project is the problem, so platform, whoever's call it was.
+  const reason = (status: string, code: number, r: string) => ({ error: { code, status, message: "CANARY-text", details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: r, domain: "googleapis.com" }] } });
+  it.each([
+    [403, "PERMISSION_DENIED", "SERVICE_DISABLED", "auth"],
+    [403, "PERMISSION_DENIED", "BILLING_DISABLED", "billing"],
+    [400, "INVALID_ARGUMENT", "API_KEY_INVALID", "auth"],
+  ] as const)("HTTP %i %s with reason %s is our project's problem (platform, %s)", async (code, status, r, kind) => {
+    const { mock, g } = build();
+    mock.failNext(1, () => new GoogleApiError(code, reason(status, code, r)));
+    await g.listAccounts().catch(() => {});
+    expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "api", status: code, payer: "platform", kind });
+    expect(JSON.stringify(spy.mock.calls)).not.toContain("CANARY");
+  });
+
+  it("legacy errors[].reason accessNotConfigured and dailyLimitExceeded are ours too", async () => {
+    const { mock, g } = build();
+    mock.failNext(1, () => new GoogleApiError(403, { error: { errors: [{ reason: "accessNotConfigured" }] } }));
+    await g.listAccounts().catch(() => {});
+    expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "api", status: 403, payer: "platform", kind: "auth" });
+    spy.mockClear();
+    mock.failNext(1, () => new GoogleApiError(403, { error: { errors: [{ reason: "dailyLimitExceeded" }] } }));
+    await g.listAccounts().catch(() => {});
+    expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "api", status: 403, payer: "platform", kind: "billing" });
+  });
+
+  it("a per-connection 403 (ACCESS_TOKEN_EXPIRED, userRateLimitExceeded, no reason) or a plain 400 stays the customer's", async () => {
+    for (const [code, body] of [
+      [401, reason("UNAUTHENTICATED", 401, "ACCESS_TOKEN_EXPIRED")],
+      [403, { error: { errors: [{ reason: "userRateLimitExceeded" }] } }],
+      [400, reason("INVALID_ARGUMENT", 400, "FIELD_INVALID")],
+    ] as const) {
+      spy.mockClear();
+      const { mock, g } = build();
+      mock.failNext(1, () => new GoogleApiError(code, body));
+      await g.listAccounts().catch(() => {});
+      expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "api", status: code, payer: "customer" });
+    }
+  });
+
+  it("the token endpoint answering 503 is Google's outage: platform, not the customer's and not auth", async () => {
+    const { mock, g } = build();
+    mock.failNext(10, () => new GoogleTokenRefreshError(503, null));
+    await g.listAccounts().catch(() => {});
+    expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "token_refresh", status: 503, payer: "platform" });
+  });
+
+  it("503 retried until used up reports once, not per attempt", async () => {
+    const { mock, g } = build();
+    mock.failNext(10, () => new GoogleApiError(503, null));
+    await g.listAccounts().catch(() => {});
+    expect(mock.callCount).toBe(3);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "api", status: 503, payer: "platform" });
+  });
+
+  it("429 retries used up reports once as a platform rate limit", async () => {
+    const { mock, g } = build();
+    mock.rateLimitNext(100);
+    await g.listAccounts().catch(() => {});
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "api", status: 429, payer: "platform" });
+  });
+
+  it("our own per-org limit and a success report nothing", async () => {
+    const { mock, g } = build();
+    mock.failNext(1, () => new GoogleOrgLimitError(60_000));
+    await g.listAccounts().catch(() => {});
+    await g.listAccounts();
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 

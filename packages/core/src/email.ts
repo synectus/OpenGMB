@@ -1,5 +1,6 @@
 import { getIntegration } from "./integrations";
 import { reportLimitEvent } from "./limits/alerts";
+import { reportProviderFailure } from "./monitoring/provider-failures";
 
 export type EmailMessage = {
   from: string;
@@ -42,10 +43,12 @@ export function resendSendEmail(apiKey: string): SendEmail {
       body: JSON.stringify(body),
     }).catch((e: unknown) => {
       reportLimitEvent("email_failed");
+      reportProviderFailure({ provider: "resend", operation: "send", status: 0, payer: "platform" });
       throw e;
     });
     if (!res.ok) {
       reportLimitEvent("email_failed");
+      reportProviderFailure({ provider: "resend", operation: "send", status: res.status, payer: "platform" });
       throw new Error(`Resend responded ${res.status}`);
     }
   };

@@ -44,6 +44,11 @@ services:
     build:
       context: ../..
       dockerfile: deploy/selfhost/Dockerfile
+      # Optional error tracking (SETUP.md section 9): both empty unless set in .env, and the build is then unchanged.
+      # NEXT_PUBLIC_SENTRY_DSN is baked into the browser bundle at build time, so changing it needs a rebuild.
+      args:
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+        SOURCE_COMMIT: ${SOURCE_COMMIT:-}
     restart: "no"
     command: ["pnpm", "db:migrate"]
     depends_on:

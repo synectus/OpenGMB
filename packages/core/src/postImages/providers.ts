@@ -1,6 +1,7 @@
 import { AI_IMAGE_PROMPT_GUARD, AI_IMAGES, STOCK_PHOTOS } from "../config/post-image-sources";
 import { CoreError } from "../errors";
 import { integrationEnv } from "../integrations";
+import { reportProviderFailure } from "../monitoring/provider-failures";
 
 type Env = Record<string, string | undefined>;
 type Fetch = typeof fetch;
@@ -90,9 +91,15 @@ async function pixabayGet(params: Record<string, string>): Promise<{ total?: num
   try {
     res = await doFetch(u.toString(), { signal: AbortSignal.timeout(20_000) });
   } catch {
-    // The url carries the key, so the error text is fixed and never echoes it.
+    // The url carries the key, so the error text is fixed and never echoes it (and the report below carries no url either).
+    reportProviderFailure({ provider: "pixabay", operation: "search", status: 0, payer: "platform" });
     throw new CoreError("CONFLICT", "The stock photo service could not be reached. Try again.");
   }
+  // OBS1: https://pixabay.com/api/docs/ documents no status for an invalid or missing key (it only says the `key` parameter is
+  // required) and names 429 as the one error: "API rate limit exceeded". So 429 is a rate limit (counted, never alerted), and a
+  // 401/403 counts as auth by HTTP semantics only (not guaranteed by Pixabay). Anything else (400, ...) is "other": no alert,
+  // because the error text, the only other signal, is plain text that must not be read.
+  if (!res.ok) reportProviderFailure({ provider: "pixabay", operation: "search", status: res.status, payer: "platform" });
   if (res.status === 429) throw new CoreError("CONFLICT", "The stock photo service is busy. Try again in a while.");
   if (!res.ok) throw new CoreError("CONFLICT", `The stock photo service answered with an error (HTTP ${res.status}).`);
   return res.json();
@@ -172,12 +179,18 @@ export async function generateImage(subject: string): Promise<GeneratedImage> {
       signal: AbortSignal.timeout(AI_IMAGES.requestTimeoutMs),
     });
   } catch {
+    reportProviderFailure({ provider: "openai_images", operation: "generate", status: 0, payer: "platform" });
     throw new CoreError("CONFLICT", "The AI image service could not be reached. Try again.");
   }
+  // 400 is a content refusal of this description, not a problem with our key: not reported.
   if (res.status === 400) {
     throw new CoreError("INVALID_INPUT", "The AI image service refused this description. Try different wording.");
   }
-  if (!res.ok) throw new CoreError("CONFLICT", `The AI image service answered with an error (HTTP ${res.status}).`);
+  if (!res.ok) {
+    // 429 here is a rate limit or exhausted credit; the status alone cannot tell them apart (counted, not alerted).
+    reportProviderFailure({ provider: "openai_images", operation: "generate", status: res.status, payer: "platform" });
+    throw new CoreError("CONFLICT", `The AI image service answered with an error (HTTP ${res.status}).`);
+  }
   const body = (await res.json()) as {
     data?: { b64_json?: string }[];
     usage?: { input_tokens?: number; output_tokens?: number };

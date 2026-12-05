@@ -1,6 +1,7 @@
 import { PLACES_ENDPOINTS } from "../config/places";
 import type { PlacesSearchRequest, PlacesSearchResponse, PlacesTransport } from "../geogrid/drivers/fixtures";
 import { getIntegrationFresh, integrationEnv } from "../integrations";
+import { reportPlacesFailure } from "./failure";
 
 /** A non-2xx Places answer. Carries Google's `error.status` (such as PERMISSION_DENIED), never the key. */
 export class PlacesHttpError extends Error {
@@ -44,11 +45,15 @@ export function livePlacesTransport(opts: LivePlacesOptions): PlacesTransport {
         },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
+      }).catch((e: unknown) => {
+        reportPlacesFailure("places_search", 0);
+        throw e;
       });
       const json = (await res.json().catch(() => null)) as {
         places?: { id?: string }[];
         error?: { status?: string };
       } | null;
+      if (!res.ok) reportPlacesFailure("places_search", res.status, json);
       if (!res.ok) throw new PlacesHttpError(res.status, json?.error?.status ?? null);
       return { places: (json?.places ?? []).flatMap((p) => (p.id ? [{ id: p.id }] : [])) };
     },
@@ -76,8 +81,12 @@ export function liveAutocomplete(opts: LiveAutocompleteOptions): (input: string)
       headers: { "content-type": "application/json", "x-goog-api-key": key, "x-goog-fieldmask": opts.fieldMask },
       body: JSON.stringify({ input, languageCode: "en" }),
       signal: AbortSignal.timeout(opts.timeoutMs ?? 5_000),
+    }).catch((e: unknown) => {
+      reportPlacesFailure("places_autocomplete", 0);
+      throw e;
     });
     const json = (await res.json().catch(() => null)) as { error?: { status?: string } } | null;
+    if (!res.ok) reportPlacesFailure("places_autocomplete", res.status, json);
     if (!res.ok) throw new PlacesHttpError(res.status, json?.error?.status ?? null);
     return json;
   };
@@ -97,8 +106,10 @@ export function livePlaceExists(opts: LivePlacesOptions): (placeId: string) => P
         signal: AbortSignal.timeout(opts.timeoutMs ?? 5_000),
       });
       if (res.ok) return true;
+      reportPlacesFailure("places_details", res.status, await res.json().catch(() => null));
       return res.status === 404 ? false : null;
     } catch {
+      reportPlacesFailure("places_details", 0);
       return null;
     }
   };
