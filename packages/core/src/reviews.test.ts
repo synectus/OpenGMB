@@ -63,6 +63,7 @@ type Item = {
   id: string;
   googleReviewName: string;
   location: { id: string; name: string };
+  reviewer: { displayName: string | null; isAnonymous: boolean; photoUrl: string | null };
   rating: number | null;
   comment: string | null;
   createTime: string;
@@ -376,6 +377,112 @@ describe("reviews.sync action and job", () => {
     expect(res).toEqual({ inserted: 0, updated: 0 });
     const [after] = await db.select().from(reviews).where(eq(reviews.id, row!.id));
     expect(after!.comment).toBe(row!.comment);
+  });
+
+  it("stores the reviewer photo only for non-anonymous https URLs, returns it as reviewer.photoUrl, and refreshes it on the next sync", async () => {
+    const { upsertReviews } = await import("./reviews/upsert");
+    const photoLoc = await org.mkLoc(org.b, "Photo Clinic");
+    const at = "2026-11-01T10:00:00Z";
+    const mk = (id: string, reviewer: Record<string, unknown> | undefined, updateTime = at) => ({
+      name: `${photoLoc.googleAccountName}/${photoLoc.googleLocationId}/reviews/ph-${id}`,
+      reviewId: `ph-${id}`,
+      reviewer,
+      starRating: 5,
+      createTime: at,
+      updateTime,
+    });
+    const ok = "https://photos.example/ok.jpg";
+    const incoming = [
+      mk("ok", { displayName: "A", profilePhotoUrl: ok, isAnonymous: false }),
+      mk("anon", { displayName: "Anon", profilePhotoUrl: ok, isAnonymous: true }),
+      mk("none", { displayName: "B", isAnonymous: false }),
+      mk("noreviewer", undefined),
+      mk("http", { displayName: "C", profilePhotoUrl: "http://photos.example/x.jpg", isAnonymous: false }),
+      mk("js", { displayName: "D", profilePhotoUrl: "javascript:alert(1)", isAnonymous: false }),
+      mk("junk", { displayName: "E", profilePhotoUrl: "not a url", isAnonymous: false }),
+      mk("long", { displayName: "F", profilePhotoUrl: `https://photos.example/${"a".repeat(2048)}`, isAnonymous: false }),
+    ];
+    await db.transaction((tx) => upsertReviews(tx, photoLoc, incoming));
+    const stored = async () =>
+      Object.fromEntries(
+        (await db.select().from(reviews).where(eq(reviews.locationId, photoLoc.id))).map((r) => [
+          r.googleReviewName.split("/ph-")[1],
+          r.reviewerPhotoUrl,
+        ]),
+      );
+    expect(await stored()).toEqual({
+      ok,
+      anon: null,
+      none: null,
+      noreviewer: null,
+      http: null,
+      js: null,
+      junk: null,
+      long: null,
+    });
+    // reviews.list / reviews.get return it
+    const items = await listAll(org.owner, { locationIds: [photoLoc.id] });
+    const byName = new Map(items.map((r) => [r.googleReviewName.split("/ph-")[1], r]));
+    expect(byName.get("ok")!.reviewer.photoUrl).toBe(ok);
+    expect(byName.get("anon")!.reviewer.photoUrl).toBeNull();
+    const got = (await run(org.owner, "reviews.get", { id: byName.get("ok")!.id })) as {
+      review: { reviewer: { photoUrl: string | null } };
+    };
+    expect(got.review.reviewer.photoUrl).toBe(ok);
+    // a row stored before this column existed (null) gets the URL on the next sync even though Google's update time did not move
+    await db.update(reviews).set({ reviewerPhotoUrl: null }).where(eq(reviews.locationId, photoLoc.id));
+    const res = await db.transaction((tx) => upsertReviews(tx, photoLoc, incoming));
+    expect(res.updated).toBe(1);
+    expect((await stored()).ok).toBe(ok);
+    // nothing changed: nothing is written
+    expect((await db.transaction((tx) => upsertReviews(tx, photoLoc, incoming)))).toEqual({ inserted: 0, updated: 0 });
+    // the same photo served with another size suffix or query string is not a change, and is stored without them
+    const lh = "https://lh3.googleusercontent.com/a-/AOh14GhFakePhotoId";
+    const sized = (suffix: string) => [mk("ok", { displayName: "A", profilePhotoUrl: lh + suffix, isAnonymous: false })];
+    await db.transaction((tx) => upsertReviews(tx, photoLoc, sized("=s120-c-rp-mo-br100")));
+    expect((await stored()).ok).toBe(lh);
+    for (const suffix of ["=s40-c", "=w60-h60-p-rp-mo", "=s120-c-rp-mo-br100?sz=64", "?sz=96"]) {
+      expect(await db.transaction((tx) => upsertReviews(tx, photoLoc, sized(suffix)))).toEqual({ inserted: 0, updated: 0 });
+    }
+    expect((await stored()).ok).toBe(lh);
+    // a changed photo is picked up too
+    const newer = "https://photos.example/new.jpg";
+    await db.transaction((tx) =>
+      upsertReviews(tx, photoLoc, [mk("ok", { displayName: "A", profilePhotoUrl: newer, isAnonymous: false })]),
+    );
+    expect((await stored()).ok).toBe(newer);
+    await db.update(locations).set({ status: "inactive" }).where(eq(locations.id, photoLoc.id));
+  });
+
+  it("a photo-only update on a 1-star review raises no negative alert, webhook delivery or arrival draft", async () => {
+    const { upsertReviewsWithChanges } = await import("./reviews/upsert");
+    const { alertNegativeReviews, isNegativeChange } = await import("./reviews/negative-alert");
+    const { emitReviewCreated } = await import("./webhooks/emit");
+    const { enqueueArrivalDrafts } = await import("./reviews/draft-on-arrival");
+    const negLoc = await org.mkLoc(org.b, "Negative Photo Clinic");
+    const at = new Date().toISOString();
+    const review = (photo: string) => ({
+      name: `${negLoc.googleAccountName}/${negLoc.googleLocationId}/reviews/neg-1`,
+      reviewId: "neg-1",
+      reviewer: { displayName: "Sad", profilePhotoUrl: photo, isAnonymous: false },
+      starRating: 1,
+      comment: "bad",
+      createTime: at,
+      updateTime: at,
+    });
+    await db.transaction((tx) => upsertReviewsWithChanges(tx, negLoc, [review("https://photos.example/a.jpg")]));
+    await db.transaction(async (tx) => {
+      const { updated, changes } = await upsertReviewsWithChanges(tx, negLoc, [review("https://photos.example/b.jpg")]);
+      expect(updated).toBe(1);
+      expect(changes).toHaveLength(1);
+      expect(changes[0]!.wasInserted).toBe(false);
+      expect(isNegativeChange(changes[0]!)).toBe(false);
+      const loc = { ...negLoc, name: "Negative Photo Clinic" };
+      expect((await alertNegativeReviews(tx, loc, changes)).size).toBe(0);
+      expect((await emitReviewCreated(tx, loc, changes)).deliveryIds).toEqual([]);
+      expect(await enqueueArrivalDrafts(tx, loc, changes, { firstSync: false })).toBe(0);
+    });
+    await db.update(locations).set({ status: "inactive" }).where(eq(locations.id, negLoc.id));
   });
 
   it("stores Google's reply moderation state from a recorded live response (REJECTED is surfaced)", async () => {

@@ -1,4 +1,4 @@
-import { inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { reviews, type Tx } from "@opengmb/db";
 import type { GoogleReview } from "../google/client";
 
@@ -17,6 +17,28 @@ export type ReviewChange = {
   updateTime: Date;
 };
 
+const MAX_PHOTO_URL = 2048;
+
+/**
+ * Google's reviewer photo URL if it is an https URL of a sane length, else null (never stored for anonymous reviewers).
+ * Stored without the query string and without Google's trailing size suffix (`=s120-c`, `=w60-h60-p`): Google can serve
+ * the same photo under a different size or query on each fetch, and that must not count as a change (it would rewrite
+ * every photo row on every sync).
+ */
+export function reviewerPhotoUrl(r: GoogleReview): string | null {
+  const u = r.reviewer?.profilePhotoUrl;
+  if (r.reviewer?.isAnonymous || !u || u.length > MAX_PHOTO_URL) return null;
+  try {
+    const url = new URL(u);
+    if (url.protocol !== "https:") return null;
+    url.search = "";
+    url.hash = "";
+    return url.toString().replace(/=[swh]\d[\w-]*$/i, "");
+  } catch {
+    return null;
+  }
+}
+
 function toRow(loc: ReviewLocation, r: GoogleReview, now: Date) {
   const reply = r.reviewReply?.comment ? r.reviewReply : null;
   return {
@@ -26,6 +48,7 @@ function toRow(loc: ReviewLocation, r: GoogleReview, now: Date) {
     googleReviewName: r.name,
     reviewerDisplayName: r.reviewer?.displayName ?? null,
     reviewerIsAnonymous: r.reviewer?.isAnonymous ?? false,
+    reviewerPhotoUrl: reviewerPhotoUrl(r),
     starRating: r.starRating,
     comment: r.comment ? r.comment : null,
     createTime: new Date(r.createTime),
@@ -79,9 +102,12 @@ export async function upsertReviewsWithChanges(
           .select({ name: reviews.googleReviewName, rating: reviews.starRating })
           .from(reviews)
           .where(
-            inArray(
-              reviews.googleReviewName,
-              rows.map((r) => r.googleReviewName),
+            and(
+              eq(reviews.locationId, loc.id),
+              inArray(
+                reviews.googleReviewName,
+                rows.map((r) => r.googleReviewName),
+              ),
             ),
           )
       ).map((r) => [r.name, r.rating]),
@@ -90,10 +116,11 @@ export async function upsertReviewsWithChanges(
       .insert(reviews)
       .values(rows)
       .onConflictDoUpdate({
-        target: reviews.googleReviewName,
+        target: [reviews.locationId, reviews.googleReviewName],
         set: {
           reviewerDisplayName: sql`excluded.reviewer_display_name`,
           reviewerIsAnonymous: sql`excluded.reviewer_is_anonymous`,
+          reviewerPhotoUrl: sql`excluded.reviewer_photo_url`,
           starRating: sql`excluded.star_rating`,
           comment: sql`excluded.comment`,
           createTime: sql`excluded.create_time`,
@@ -110,6 +137,7 @@ export async function upsertReviewsWithChanges(
           or excluded.reply_update_time is distinct from ${reviews.replyUpdateTime}
           or excluded.reply_state is distinct from ${reviews.replyState}
           or excluded.reply_policy_violation is distinct from ${reviews.replyPolicyViolation}
+          or excluded.reviewer_photo_url is distinct from ${reviews.reviewerPhotoUrl}
         )`,
       })
       .returning({

@@ -908,9 +908,11 @@ export const reviews = pgTable(
       .notNull()
       .references(() => locations.id, { onDelete: "cascade" }),
     /** `accounts/{a}/locations/{l}/reviews/{r}` */
-    googleReviewName: text("google_review_name").notNull().unique(),
+    googleReviewName: text("google_review_name").notNull(),
     reviewerDisplayName: text("reviewer_display_name"),
     reviewerIsAnonymous: boolean("reviewer_is_anonymous").notNull().default(false),
+    /** Google profile photo of the reviewer: https only, max 2048 chars; null when anonymous or Google sent none. Refreshed on each sync. */
+    reviewerPhotoUrl: text("reviewer_photo_url"),
     starRating: smallint("star_rating"),
     comment: text("comment"),
     createTime: timestamp("create_time", { withTimezone: true }).notNull(),
@@ -925,6 +927,9 @@ export const reviews = pgTable(
     syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    // FX13b: a Google mirror row belongs to ONE location row. After a location moves between accounts each account has its own
+    // row for the same Google review, so the name is unique per location row, not globally.
+    uniqueIndex("reviews_location_google_review_name_unique").on(t.locationId, t.googleReviewName),
     index("reviews_org_workspace_location_idx").on(t.orgId, t.workspaceId, t.locationId),
     index("reviews_location_unreplied_idx").on(t.locationId, sql`(${t.replyComment} is null)`),
     index("reviews_create_time_idx").on(t.createTime),
@@ -1527,7 +1532,7 @@ export const googleMedia = pgTable(
       .notNull()
       .references(() => locations.id, { onDelete: "cascade" }),
     /** `accounts/{a}/locations/{l}/media/{key}` */
-    googleMediaName: text("google_media_name").notNull().unique(),
+    googleMediaName: text("google_media_name").notNull(),
     category: text("category"),
     description: text("description"),
     googleUrl: text("google_url").notNull(),
@@ -1537,7 +1542,10 @@ export const googleMedia = pgTable(
     googleCreatedAt: timestamp("google_created_at", { withTimezone: true }),
     syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("google_media_org_location_idx").on(t.orgId, t.locationId)],
+  (t) => [
+    uniqueIndex("google_media_location_name_unique").on(t.locationId, t.googleMediaName),
+    index("google_media_org_location_idx").on(t.orgId, t.locationId),
+  ],
 );
 
 /**
@@ -1555,7 +1563,7 @@ export const googlePosts = pgTable(
       .notNull()
       .references(() => locations.id, { onDelete: "cascade" }),
     /** `accounts/{a}/locations/{l}/localPosts/{p}` */
-    googlePostName: text("google_post_name").notNull().unique(),
+    googlePostName: text("google_post_name").notNull(),
     topicType: text("topic_type").notNull(),
     /** Google's state (LIVE, PROCESSING, REJECTED); null when Google omits it, which counts as live. */
     state: text("state"),
@@ -1569,7 +1577,10 @@ export const googlePosts = pgTable(
     googleUpdatedAt: timestamp("google_updated_at", { withTimezone: true }),
     syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("google_posts_org_location_idx").on(t.orgId, t.locationId)],
+  (t) => [
+    uniqueIndex("google_posts_location_name_unique").on(t.locationId, t.googlePostName),
+    index("google_posts_org_location_idx").on(t.orgId, t.locationId),
+  ],
 );
 
 export const replyProfiles = ["general", "healthcare", "legal"] as const;

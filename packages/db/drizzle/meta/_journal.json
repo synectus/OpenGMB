@@ -113,6 +113,20 @@
       "when": 1795597279144,
       "tag": "0015_confused_falcon",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796476650862,
+      "tag": "0016_eager_wind_dancer",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796483422689,
+      "tag": "0017_marvelous_corsair",
+      "breakpoints": true
     }
   ]
 }

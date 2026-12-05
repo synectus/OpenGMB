@@ -27,7 +27,7 @@ describe("rows", () => {
     expect(bulkRow(item({ id: "a", createTime: "2026-10-17T22:00:00.000Z" }), ist).where).toBe("Rivermoor South · 18/10/2026");
   });
   it("anonymous reviewers and long text", () => {
-    const r = bulkRow(item({ id: "a", reviewer: { displayName: null, isAnonymous: true }, comment: "x".repeat(300) }), utc);
+    const r = bulkRow(item({ id: "a", reviewer: { displayName: null, isAnonymous: true, photoUrl: null }, comment: "x".repeat(300) }), utc);
     expect(r.reviewer).toBe("Anonymous");
     expect(r.text.length).toBeLessThanOrEqual(121);
     expect(r.text.endsWith("…")).toBe(true);

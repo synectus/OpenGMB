@@ -1,0 +1,1 @@
+ALTER TABLE "reviews" ADD COLUMN "reviewer_photo_url" text;

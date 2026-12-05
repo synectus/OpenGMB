@@ -85,6 +85,7 @@ export type ReviewRow = {
   locationName: string;
   reviewerDisplayName: string | null;
   reviewerIsAnonymous: boolean;
+  reviewerPhotoUrl: string | null;
   starRating: number | null;
   comment: string | null;
   createTime: Date;
@@ -106,6 +107,7 @@ const selection = {
   locationName: locations.name,
   reviewerDisplayName: reviews.reviewerDisplayName,
   reviewerIsAnonymous: reviews.reviewerIsAnonymous,
+  reviewerPhotoUrl: reviews.reviewerPhotoUrl,
   starRating: reviews.starRating,
   comment: reviews.comment,
   createTime: reviews.createTime,
@@ -226,7 +228,12 @@ export const reviewItemOut = z.object({
   replyStage: z.enum(REPLY_STAGES),
   googleReviewName: z.string(),
   location: z.object({ id: z.string(), name: z.string() }),
-  reviewer: z.object({ displayName: z.string().nullable(), isAnonymous: z.boolean() }),
+  reviewer: z.object({
+    displayName: z.string().nullable(),
+    isAnonymous: z.boolean(),
+    /** Google profile photo (https URL, hosted by Google, not proxied by us); null for anonymous reviewers or when Google sent none. Filled on the review's next sync. */
+    photoUrl: z.string().nullable(),
+  }),
   rating: z.number().int().nullable(),
   comment: z.string().nullable(),
   createTime: z.string(),
@@ -248,7 +255,11 @@ export function toReviewItem(r: ReviewRow): z.input<typeof reviewItemOut> {
     replyStage: r.replyStage,
     googleReviewName: r.googleReviewName,
     location: { id: r.locationId, name: r.locationName },
-    reviewer: { displayName: r.reviewerDisplayName, isAnonymous: r.reviewerIsAnonymous },
+    reviewer: {
+      displayName: r.reviewerDisplayName,
+      isAnonymous: r.reviewerIsAnonymous,
+      photoUrl: r.reviewerPhotoUrl,
+    },
     rating: r.starRating,
     comment: r.comment,
     createTime: r.createTime.toISOString(),

@@ -68,6 +68,12 @@
             },
             "appUrl": {
               "type": "string"
+            },
+            "reviewerPhotoUrl": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -82,7 +88,8 @@
             "reviewerName",
             "createTime",
             "updateTime",
-            "appUrl"
+            "appUrl",
+            "reviewerPhotoUrl"
           ],
           "additionalProperties": false
         }

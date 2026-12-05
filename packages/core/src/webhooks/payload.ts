@@ -25,6 +25,8 @@ export const reviewCreatedPayload = z.object({
       createTime: z.string(),
       updateTime: z.string(),
       appUrl: z.string(),
+      /** Added after v1 shipped (appended so the frozen required list only grows). */
+      reviewerPhotoUrl: z.string().nullable(),
     }),
   }),
 });
@@ -68,6 +70,7 @@ export async function buildReviewCreatedEvents(
             starRating: x.r.starRating,
             comment: x.r.comment,
             reviewerName: x.r.reviewerIsAnonymous ? null : x.r.reviewerDisplayName,
+            reviewerPhotoUrl: x.r.reviewerIsAnonymous ? null : x.r.reviewerPhotoUrl,
             createTime: x.r.createTime.toISOString(),
             updateTime: x.r.updateTime.toISOString(),
             appUrl: `${appBase()}/reviews?review=${id}`,
@@ -100,6 +103,7 @@ export function sampleReviewCreatedPayload(
         starRating: 5,
         comment: "This is a test event from OpenGMB.",
         reviewerName: "Sample reviewer",
+        reviewerPhotoUrl: "https://photos.example/sample-reviewer.jpg",
         createTime: now.toISOString(),
         updateTime: now.toISOString(),
         appUrl: `${appBase()}/reviews?review=${id}`,

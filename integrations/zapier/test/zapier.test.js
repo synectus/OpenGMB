@@ -182,7 +182,7 @@ describe('OpenGMB Zapier integration', () => {
                 replyStage: 'needs_reply',
                 googleReviewName: fixture.data.review.googleReviewName,
                 location: { id: fixture.data.review.locationId, name: fixture.data.review.locationName },
-                reviewer: { displayName: 'Sam', isAnonymous: false },
+                reviewer: { displayName: 'Sam', isAnonymous: false, photoUrl: 'https://photos.example/sam.jpg' },
                 rating: 2,
                 comment: 'Long wait.',
                 createTime: fixture.data.review.createTime,
@@ -209,7 +209,7 @@ describe('OpenGMB Zapier integration', () => {
         data: {
           items: [{
             id: 'r1', replyStage: 'needs_reply', googleReviewName: 'g', location: { id: 'l', name: 'L' },
-            reviewer: { displayName: null, isAnonymous: true }, rating: null, comment: null,
+            reviewer: { displayName: 'Hidden', isAnonymous: true, photoUrl: 'https://photos.example/hidden.jpg' }, rating: null, comment: null,
             createTime: 't', updateTime: 't', reply: null,
           }],
           nextCursor: null,
@@ -220,6 +220,7 @@ describe('OpenGMB Zapier integration', () => {
       assert.strictEqual(r.workspaceId, 'w1');
       assert.strictEqual(r.workspaceName, 'Acme');
       assert.strictEqual(r.reviewerName, null);
+      assert.strictEqual(r.reviewerPhotoUrl, null);
     });
   });
 

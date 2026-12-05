@@ -51,6 +51,7 @@ describe("review.created payload", () => {
         locationId: loc.row.id,
         googleReviewName: `${loc.parent}/reviews/p1-${Math.random()}`,
         reviewerDisplayName: "Pat Reviewer",
+        reviewerPhotoUrl: "https://photos.example/pat.jpg",
         starRating: 4,
         comment: "Great service",
         createTime,
@@ -66,6 +67,7 @@ describe("review.created payload", () => {
         googleReviewName: `${loc.parent}/reviews/p2-${Math.random()}`,
         reviewerDisplayName: "A Google User",
         reviewerIsAnonymous: true,
+        reviewerPhotoUrl: "https://photos.example/anon.jpg",
         createTime,
         updateTime: createTime,
       })
@@ -90,12 +92,14 @@ describe("review.created payload", () => {
           starRating: 4,
           comment: "Great service",
           reviewerName: "Pat Reviewer",
+          reviewerPhotoUrl: "https://photos.example/pat.jpg",
           createTime: "2026-10-20T10:00:00.000Z",
         },
       },
     });
     expect(p.payload.data.review.appUrl.endsWith(`/reviews?review=${r!.id}`)).toBe(true);
     expect(byId.get(anon!.id)!.payload.data.review.reviewerName).toBeNull();
+    expect(byId.get(anon!.id)!.payload.data.review.reviewerPhotoUrl).toBeNull();
     expect(byId.get(anon!.id)!.payload.data.review.starRating).toBeNull();
   });
 

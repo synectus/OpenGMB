@@ -268,11 +268,18 @@
                   },
                   "isAnonymous": {
                     "type": "boolean"
+                  },
+                  "photoUrl": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
                   "displayName",
-                  "isAnonymous"
+                  "isAnonymous",
+                  "photoUrl"
                 ],
                 "additionalProperties": false
               },
@@ -749,6 +756,12 @@
               },
               "appUrl": {
                 "type": "string"
+              },
+              "reviewerPhotoUrl": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -763,7 +776,8 @@
               "reviewerName",
               "createTime",
               "updateTime",
-              "appUrl"
+              "appUrl",
+              "reviewerPhotoUrl"
             ],
             "additionalProperties": false
           }
