@@ -44,6 +44,7 @@ export * from "./config/reviews";
 export * from "./jobs";
 export * from "./locations/google";
 export * from "./locations/import";
+export * from "./locations/moved-email";
 export * from "./locations/center";
 export * from "./locations/center-backfill";
 export * from "./guardrails";

@@ -73,7 +73,7 @@ export async function syncGoogleMedia(
       await tx
         .insert(googleMedia)
         .values(values)
-        .onConflictDoUpdate({ target: googleMedia.googleMediaName, set: values });
+        .onConflictDoUpdate({ target: [googleMedia.locationId, googleMedia.googleMediaName], set: values });
     }
     let removed = 0;
     if (!truncated) {

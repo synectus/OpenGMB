@@ -14,7 +14,7 @@ export type PostReader = Pick<Db, "select">;
 
 /** Live on Google: Google omits state or says LIVE (PROCESSING and REJECTED posts are not posts yet). */
 const live = or(isNull(googlePosts.state), eq(googlePosts.state, "LIVE"));
-const notMadeHere = sql`not exists (select 1 from ${postTargets} where ${postTargets.googlePostName} = ${googlePosts.googlePostName})`;
+const notMadeHere = sql`not exists (select 1 from ${postTargets} where ${postTargets.googlePostName} = ${googlePosts.googlePostName} and ${postTargets.orgId} = ${googlePosts.orgId})`;
 const googleOnly = and(live, notMadeHere);
 
 export type GoogleOnlyPost = {

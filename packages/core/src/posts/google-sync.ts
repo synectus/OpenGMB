@@ -67,7 +67,7 @@ export async function syncGooglePosts(
       await tx
         .insert(googlePosts)
         .values(values)
-        .onConflictDoUpdate({ target: googlePosts.googlePostName, set: values });
+        .onConflictDoUpdate({ target: [googlePosts.locationId, googlePosts.googlePostName], set: values });
     }
     let removed = 0;
     if (!truncated) {

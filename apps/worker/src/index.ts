@@ -41,6 +41,9 @@ import {
   runAiVisibilityCheck,
   enqueueDueCompetitorRefreshes,
   LOCATION_IMPORT_QUEUE,
+  LOCATION_MOVED_EMAIL_QUEUE,
+  processLocationMovedEmail,
+  type LocationMove,
   LOCATION_CENTER_QUEUE,
   LOCATION_CENTER_QUEUE_OPTIONS,
   processLocationCenter,
@@ -163,6 +166,14 @@ await boss.createQueue(GOOGLE_NOTIFICATION_QUEUE);
 // the first import job can run on a fresh database.
 await createPerformanceQueues(boss);
 await boss.createQueue(LOCATION_IMPORT_QUEUE);
+// FX13b: the owners of the account a location moved away from are emailed by a job queued in the move's own transaction.
+await boss.createQueue(LOCATION_MOVED_EMAIL_QUEUE);
+await boss.work<LocationMove>(LOCATION_MOVED_EMAIL_QUEUE, async (jobs) => {
+  for (const job of jobs) {
+    const r = await processLocationMovedEmail(db, job.data);
+    console.log(`[worker] ${LOCATION_MOVED_EMAIL_QUEUE} job ${job.id} processed (${r.sent} sent)`);
+  }
+});
 // Coordinates for a new (or moved) location, its own job so the import never waits on it.
 await boss.createQueue(LOCATION_CENTER_QUEUE, LOCATION_CENTER_QUEUE_OPTIONS);
 await boss.updateQueue(LOCATION_CENTER_QUEUE, LOCATION_CENTER_QUEUE_OPTIONS);

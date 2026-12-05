@@ -158,8 +158,8 @@ describe("FX6 claim: two takers at once", () => {
     await relink; // no 40P01: the importer let go of the old org's audit chain when it finished
     expect((await fx.row(seeded.id)).status).toBe("active");
     expect(await actionsOf(old.orgId, "location.released_by_claim")).toHaveLength(0);
-    // The relink is committed now, so the copy is linked and a retry is a plain conflict.
-    expect((await fx.importAs(taker, taker.owner.id, [name])).results[0]).toMatchObject({ result: "conflict", reason: "other_account" });
+    // The relink is committed now, so the copy is linked and healthy: a retry moves it on the importer's Google access (FX13b).
+    expect((await fx.importAs(taker, taker.owner.id, [name])).results[0]).toMatchObject({ result: "taken_over" });
   });
 
   it("if placing the location fails after the release, the release and its audit row are rolled back", async () => {
@@ -317,7 +317,7 @@ describe("FX6 import: the client that was picked", () => {
 });
 
 describe("FX6 claim: roles through the worker import path", () => {
-  it("an owner of the old org who is only a manager in the importing org cannot take a healthy copy", async () => {
+  it("an owner of the old org who is only a manager in the importing org moves a healthy copy on Google access, not as the same person", async () => {
     const old = await fx.makeOrg();
     const taker = await fx.makeOrg();
     const name = freshLocationName();
@@ -329,17 +329,24 @@ describe("FX6 claim: roles through the worker import path", () => {
       { orgId: taker.orgId, userId: u, role: "manager" },
     ]);
     const res = (await fx.importAs(taker, u, [name])).results[0]!;
-    expect(res.result).toBe("conflict");
-    expect((await fx.row(seeded.id)).status).toBe("active");
-    expect(await actionsOf(old.orgId, "location.released_by_claim")).toHaveLength(0);
-    // Canary: made an owner of the importing org too, the same request does move it.
+    expect(res.result).toBe("taken_over");
+    expect((await fx.row(seeded.id)).status).toBe("inactive");
+    // Not the "same person" case: the audit row is a system row with the Google-access reason, and nobody is named as the actor.
+    const [released] = await actionsOf(old.orgId, "location.released_by_claim");
+    expect(released).toMatchObject({ actorUserId: null, actorType: "system" });
+    expect(released!.after).toMatchObject({ reason: "moved_by_google_access" });
+    // Canary: made an owner of the importing org too, a second healthy copy is moved as the same person.
     await db.update(memberships).set({ role: "owner" }).where(and(eq(memberships.orgId, taker.orgId), eq(memberships.userId, u)));
-    expect((await fx.importAs(taker, u, [name])).results[0]!.result).toBe("taken_over");
+    const name2 = freshLocationName();
+    const seeded2 = await fx.seedLocation(old, name2);
+    expect((await fx.importAs(taker, u, [name2])).results[0]!.result).toBe("taken_over");
+    const [r2] = (await actionsOf(old.orgId, "location.released_by_claim")).filter((a) => a.entityId === seeded2.id);
+    expect(r2).toMatchObject({ actorUserId: u, actorType: "user" });
   });
 });
 
 describe("FX6 import: each conflict says what it is", () => {
-  it("another client of the same org: other_client with the client's name; another healthy account: other_account", async () => {
+  it("another client of the same org: other_client with the client's name; another healthy account: moved on Google access", async () => {
     const o = await fx.makeOrg();
     const other = await fx.makeOrg();
     const inClient = freshLocationName();
@@ -348,7 +355,7 @@ describe("FX6 import: each conflict says what it is", () => {
     await fx.seedLocation(other, inAccount);
     const rs = (await fx.importAs(o, o.owner.id, [inClient, inAccount])).results;
     expect(rs[0]).toMatchObject({ result: "conflict", reason: "other_client", workspaceName: "W2" });
-    expect(rs[1]).toMatchObject({ result: "conflict", reason: "other_account" });
+    expect(rs[1]).toMatchObject({ result: "taken_over" });
     expect(rs[1]!.workspaceName).toBeUndefined(); // names nothing of the other account
   });
 });
@@ -359,7 +366,7 @@ describe("FX6 claim: a false invalid_grant is rechecked once", () => {
   const lost8 = (orgConnectionId: string) => db.update(googleConnections).set({ accessLostAt: daysAgo(8) }).where(eq(googleConnections.id, orgConnectionId));
   const lostAt = async (id: string) => (await db.select().from(googleConnections).where(eq(googleConnections.id, id)))[0]!.accessLostAt;
 
-  it("a refresh that works clears the flag, so the copy is not stale and nothing is taken", async () => {
+  it("a refresh that works clears the flag, so the copy is not stale: it is moved on Google access, not as a stale copy", async () => {
     resetAccessRecheckMemory();
     const old = await fx.makeOrg();
     const taker = await fx.makeOrg();
@@ -369,9 +376,11 @@ describe("FX6 claim: a false invalid_grant is rechecked once", () => {
     let calls = 0;
     const res = (await fx.importAs(taker, taker.owner.id, [name], { exchangeToken: async () => void calls++ })).results[0]!;
     expect(calls).toBe(1); // canary: the refresh really ran
-    expect(res).toMatchObject({ result: "conflict", reason: "other_account" });
+    expect(res).toMatchObject({ result: "taken_over" });
     expect(await lostAt(old.connectionId)).toBeNull();
-    expect((await fx.row(seeded.id)).status).toBe("active");
+    expect((await fx.row(seeded.id)).status).toBe("inactive");
+    const [released] = await actionsOf(old.orgId, "location.released_by_claim");
+    expect(released!.after).toMatchObject({ reason: "moved_by_google_access" });
   });
 
   it("a refresh that fails leaves the flag, and the copy is taken", async () => {
@@ -420,7 +429,7 @@ describe("FX6 claim: a false invalid_grant is rechecked once", () => {
     ["a 503 from Google", () => new GoogleTokenRefreshError(503, null)],
     ["a 429 from Google", () => new GoogleTokenRefreshError(429, { error: "rate_limit_exceeded" })],
     ["an answer we do not know", () => new GoogleTokenRefreshError(400, { error: "something_new" })],
-  ])("%s proves nothing: no takeover, the flag stays, and the try is not remembered", async (_n, failure) => {
+  ])("%s proves nothing: the flag stays, the try is not remembered, and the move is not worded as stale", async (_n, failure) => {
     resetAccessRecheckMemory();
     const old = await fx.makeOrg();
     const taker = await fx.makeOrg();
@@ -433,15 +442,17 @@ describe("FX6 claim: a false invalid_grant is rechecked once", () => {
       throw failure();
     };
     const first = (await fx.importAs(taker, taker.owner.id, [name], { exchangeToken: flaky })).results[0]!;
-    expect(first).toMatchObject({ result: "conflict", reason: "lost_race" });
-    expect((await fx.row(seeded.id)).status).toBe("active");
+    // The importer's Google access is the proof (FX13b), so the move happens; only the reason is not "stale", because it was not confirmed.
+    expect(first.result).toBe("taken_over");
+    expect(calls).toBe(1);
+    expect((await fx.row(seeded.id)).status).toBe("inactive");
+    expect((await actionsOf(old.orgId, "location.released_by_claim"))[0]!.after).toMatchObject({ reason: "moved_by_google_access" });
     expect(await lostAt(old.connectionId)).not.toBeNull(); // not cleared, not decided
-    // Not remembered: the next import tries again, and this time Google gives the definitive answer.
-    const second = (await fx.importAs(taker, taker.owner.id, [name], { exchangeToken: flaky })).results[0]!;
-    expect(second.reason).toBe("lost_race");
+    // Not remembered: another location on the same connection tries the refresh again.
+    const name2 = freshLocationName();
+    await fx.seedLocation(old, name2);
+    await fx.importAs(taker, taker.owner.id, [name2], { exchangeToken: flaky });
     expect(calls).toBe(2);
-    const third = (await fx.importAs(taker, taker.owner.id, [name], { exchangeToken: async () => { throw deadToken(); } })).results[0]!;
-    expect(third.result).toBe("taken_over");
   });
 
   it("a location the importer's Google list did not return never triggers a refresh of another org's token", async () => {

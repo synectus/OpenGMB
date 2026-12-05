@@ -24,6 +24,8 @@ import { MockGoogleClient } from "./google/mock-client";
 import { MOCK_GOOGLE_EMAIL, seedMockGoogleConnection } from "./google/dev-seed";
 import { fetchAllLocations } from "./locations/google";
 import { LOCATION_IMPORT_QUEUE, processLocationImport } from "./locations/import";
+import { LOCATION_MOVED_EMAIL_QUEUE } from "./locations/moved-email";
+import { setGoogleAccessProof } from "./locations/claim";
 import { LOCATION_CENTER_QUEUE } from "./locations/center";
 import { REVIEW_SYNC_QUEUE } from "./reviews/sync";
 import { PERFORMANCE_SNAPSHOT_QUEUE } from "./performance/snapshot";
@@ -136,8 +138,10 @@ let org2: Org;
 
 beforeAll(async () => {
   process.env.GOOGLE_BUSINESS_API_MODE = "mock";
+  setGoogleAccessProof(true);
   await boss.start();
   await boss.createQueue(LOCATION_IMPORT_QUEUE);
+  await boss.createQueue(LOCATION_MOVED_EMAIL_QUEUE);
   await boss.createQueue(REVIEW_SYNC_QUEUE);
   await boss.createQueue(PERFORMANCE_SNAPSHOT_QUEUE);
   await boss.createQueue(LOCATION_CENTER_QUEUE);
@@ -356,8 +360,7 @@ describe("locations.import", () => {
     expect(again.results[0]).toMatchObject({ result: "already_imported" });
     const otherWs = await importAs(org1, org1.b, [loc(L1, A1)]);
     expect(otherWs.results[0]!.result).toBe("conflict");
-    const otherOrg = await importAs(org2, org2.a, [loc(L1, A1)]);
-    expect(otherOrg.results[0]!.result).toBe("conflict");
+    // Another organization whose Google lists it does not conflict any more: it moves (FX13b tests below), so it is not run here.
     expect(
       await db.select().from(locations).where(eq(locations.googleLocationId, L1)),
     ).toHaveLength(1);
@@ -873,12 +876,16 @@ describe("FX6: remove from OpenGMB, re-import, and claiming a stale copy", () =>
     await purge("locations", `google_location_id = '${L3}'`);
   });
 
-  it("a healthy copy of someone else is never taken: conflict, claim null, nothing changes", async () => {
+  it("FX13b: a healthy copy of someone else moves to the importer whose Google lists it: claim google, old row inactive, one active owner", async () => {
     const { owner, taker, id } = await pair();
-    expect(await listed(taker, L3)).toMatchObject({ activeInAnotherOrg: true, claim: null });
-    expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result).toBe("conflict");
-    expect((await rowsOf(owner.orgId))[0]).toMatchObject({ id, status: "active" });
-    expect(await rowsOf(taker.orgId)).toHaveLength(0);
+    expect(await listed(taker, L3)).toMatchObject({ activeInAnotherOrg: true, claim: "google" });
+    const res = (await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!;
+    expect(res.result).toBe("taken_over");
+    expect((await rowsOf(owner.orgId))[0]).toMatchObject({ id, status: "inactive" });
+    expect((await rowsOf(taker.orgId))[0]).toMatchObject({ id: res.locationId, status: "active", connectionId: taker.connectionId });
+    const released = await db.select().from(auditLog).where(and(eq(auditLog.orgId, owner.orgId), eq(auditLog.action, "location.released_by_claim")));
+    expect(released[0]!.after).toMatchObject({ reason: "moved_by_google_access" });
+    expect(await actionsOf(taker.orgId)).toContain("location.claimed");
   });
 
   it("a stale copy (disconnected for over a week) moves to the importer, history kept, both audited", async () => {
@@ -916,21 +923,19 @@ describe("FX6: remove from OpenGMB, re-import, and claiming a stale copy", () =>
     expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result).toBe("taken_over");
   });
 
-  it("a single bad refresh or a short gap never makes a copy claimable (7 day window)", async () => {
+  it("a single bad refresh or a short gap is not called stale (7 day window): the copy is claimed on Google access instead", async () => {
     const { owner, taker, id } = await pair();
     // A single invalid_grant, just now, and one 6 days ago: not stale.
     for (const days of [0, 6]) {
       await db.update(googleConnections).set({ accessLostAt: daysAgo(days) }).where(eq(googleConnections.id, owner.connectionId));
-      expect(await listed(taker, L3), `access lost ${days}d ago`).toMatchObject({ claim: null });
-      expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result).toBe("conflict");
+      expect(await listed(taker, L3), `access lost ${days}d ago`).toMatchObject({ claim: "google" });
     }
     // Disconnected just now / 6 days ago: not stale either.
     await db.update(googleConnections).set({ accessLostAt: null }).where(eq(googleConnections.id, owner.connectionId));
     await disconnect(owner);
     for (const days of [0, 6]) {
       await db.update(locations).set({ connectionLostAt: daysAgo(days) }).where(eq(locations.id, id));
-      expect(await listed(taker, L3), `disconnected ${days}d ago`).toMatchObject({ claim: null });
-      expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result).toBe("conflict");
+      expect(await listed(taker, L3), `disconnected ${days}d ago`).toMatchObject({ claim: "google" });
     }
     expect((await rowsOf(owner.orgId))[0]).toMatchObject({ id, status: "active" });
     expect(await rowsOf(taker.orgId)).toHaveLength(0);
@@ -943,15 +948,14 @@ describe("FX6: remove from OpenGMB, re-import, and claiming a stale copy", () =>
     const relinked = (await importAs({ ...owner, connectionId }, owner.a, [loc(L3, A2)])).results[0]!;
     expect(relinked).toEqual({ locationName: L3, result: "relinked", locationId: id });
     expect(await lostAtOf(owner.orgId)).toBeNull();
-    // Even 30 days later the location is linked, so it is not claimable.
-    expect(await listed(taker, L3)).toMatchObject({ claim: null });
-    expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result).toBe("conflict");
+    // Linked and healthy: not stale, so it is claimed on Google access only.
+    expect(await listed(taker, L3)).toMatchObject({ claim: "google" });
   });
 
-  it("a location with no connection and no recorded time (legacy) is never claimable", async () => {
+  it("a location with no connection and no recorded time (legacy) is never called stale", async () => {
     const { owner, taker, id } = await pair();
     await db.update(locations).set({ connectionId: null, connectionLostAt: null }).where(eq(locations.id, id));
-    expect(await listed(taker, L3)).toMatchObject({ claim: null });
+    expect(await listed(taker, L3)).toMatchObject({ claim: "google" });
     expect(owner.orgId).not.toBe(taker.orgId);
   });
 
@@ -965,17 +969,16 @@ describe("FX6: remove from OpenGMB, re-import, and claiming a stale copy", () =>
     expect(await actionsOf(taker.orgId)).toContain("location.claimed");
   });
 
-  it("a co-manager (manager, admin or client role) in the healthy org cannot pull it", async () => {
+  it("a co-manager (manager, admin or client role) in the healthy org is not treated as its owner: claim google, not yours", async () => {
     for (const [role, ws] of [["manager", null], ["admin", null], ["client_viewer", "a"]] as const) {
       const { owner, taker } = await pair();
       await db.insert(memberships).values({ orgId: owner.orgId, userId: taker.ownerUser.id, role, workspaceId: ws ? owner.a : null });
-      expect(await listed(taker, L3), role).toMatchObject({ claim: null });
-      expect((await importAs(taker, taker.a, [loc(L3, A2)])).results[0]!.result, role).toBe("conflict");
+      expect(await listed(taker, L3), role).toMatchObject({ claim: "google" });
       expect((await rowsOf(owner.orgId))[0]!.status).toBe("active");
     }
   }, 30_000);
 
-  it("an owner of the old org who is only a manager in the importing org cannot pull it", async () => {
+  it("an owner of the old org who is only a manager in the importing org does not get the yours claim", async () => {
     const { owner, taker } = await pair();
     const u = `u-${uniq()}`;
     await db.insert(users).values({ id: u, name: "M", email: `${u}@example.test` });
@@ -985,7 +988,7 @@ describe("FX6: remove from OpenGMB, re-import, and claiming a stale copy", () =>
     ]);
     const mgr = await loadActor(db, { userId: u, surface: "ui", actorType: "user", orgId: taker.orgId });
     const avail = (await run(mgr, "locations.listAvailable", { connectionId: taker.connectionId })) as Avail;
-    expect(avail.accounts.flatMap((a) => a.locations).find((l) => l.locationName === L3)).toMatchObject({ claim: null });
+    expect(avail.accounts.flatMap((a) => a.locations).find((l) => l.locationName === L3)).toMatchObject({ claim: "google" });
   });
 
   it("the list says nothing about who holds a healthy copy", async () => {
@@ -995,7 +998,7 @@ describe("FX6: remove from OpenGMB, re-import, and claiming a stale copy", () =>
       .find((l) => l.locationName === L3);
     const entry = JSON.stringify(found);
     for (const secret of [owner.orgId, owner.a, owner.b, owner.ownerUser.id, owner.ownerUser.email]) expect(entry).not.toContain(secret);
-    expect(found).toMatchObject({ importedWorkspace: null, importedLocationId: null, claim: null });
+    expect(found).toMatchObject({ importedWorkspace: null, importedLocationId: null, claim: "google" });
   });
 
   it("removing a location never calls Google", async () => {

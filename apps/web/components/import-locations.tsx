@@ -82,9 +82,9 @@ export function ImportLocations({
   // Only a definite false counts as unverified; unknown (null) rows are never hidden.
   const unverified = (l: { hasVoiceOfMerchant: boolean | null }) => l.hasVoiceOfMerchant === false;
   const unverifiedCount = (available ?? []).reduce((n, a) => n + a.locations.filter(unverified).length, 0);
-  // Held by someone else's working account: not movable, so say what to do instead of leaving a dead end.
+  // Held by someone else's working account and listed by this Google account: importing moves it here, so say what that does.
   const otherAccountCount = (available ?? []).reduce(
-    (n, a) => n + a.locations.filter((l) => l.alreadyImported && !l.importedWorkspace && !l.claim).length,
+    (n, a) => n + a.locations.filter((l) => l.alreadyImported && !l.importedWorkspace && l.claim === "google").length,
     0,
   );
   function toggleHideUnverified(on: boolean) {
@@ -145,10 +145,10 @@ export function ImportLocations({
           : resultKnown.includes(r.result)
             ? t(`result_${r.result}` as "result_imported")
             : importResultLabel(r.result);
-  const pickerNoteText = (l: { alreadyImported: boolean; needsRelink: boolean; importedWorkspace: { name: string } | null; claim?: "stale" | "yours" | null }) => {
+  const pickerNoteText = (l: { alreadyImported: boolean; needsRelink: boolean; importedWorkspace: { name: string } | null; claim?: "stale" | "yours" | "google" | null }) => {
     if (!l.alreadyImported) return "";
     if (l.needsRelink) return t("pickerImportedNeedsRelink", { client: l.importedWorkspace?.name ?? "" });
-    if (l.claim) return t(l.claim === "stale" ? "pickerMoveStale" : "pickerMoveYours");
+    if (l.claim) return t(l.claim === "stale" ? "pickerMoveStale" : l.claim === "yours" ? "pickerMoveYours" : "pickerMoveGoogle");
     return l.importedWorkspace ? t("pickerAlreadyImported", { client: l.importedWorkspace.name }) : t("pickerOtherOrg");
   };
   const fresh = (results ?? [])

@@ -1,7 +1,8 @@
 // OM3: the owner's first run. Pure helpers for /welcome (no core runtime import, so client components can use it).
 import type { Available } from "./locations";
 
-export type OwnerLocation = { accountName: string; locationName: string; title: string; addressSummary: string | null };
+/** `moves`: another OpenGMB account holds it and this person's Google account manages it (FX13b). It is never set up without the person picking it. */
+export type OwnerLocation = { accountName: string; locationName: string; title: string; addressSummary: string | null; moves?: true };
 
 /**
  * What the first run does with the locations Google lists. A location counts when it can be imported (or moved here) and
@@ -25,11 +26,12 @@ export function planOwnerImport(accounts: Available): OwnerImportPlan {
         else elsewhere++;
       }
       else if (l.hasVoiceOfMerchant === false) unverified++;
-      else options.push({ accountName: a.accountName, locationName: l.locationName, title: l.title, addressSummary: l.addressSummary });
+      else options.push({ accountName: a.accountName, locationName: l.locationName, title: l.title, addressSummary: l.addressSummary, ...(l.claim === "google" ? { moves: true as const } : {}) });
     }
   }
-  if (options.length === 1) return { kind: "auto", location: options[0]! };
-  if (options.length > 1) return { kind: "pick", options };
+  // A move out of another account is never silent: even a single one is shown for the person to pick.
+  if (options.length === 1 && !options[0]!.moves) return { kind: "auto", location: options[0]! };
+  if (options.length > 0) return { kind: "pick", options };
   return { kind: "none", unverified, here, elsewhere };
 }
 

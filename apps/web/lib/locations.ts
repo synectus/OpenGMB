@@ -204,13 +204,13 @@ export type Available = {
     importedWorkspace: { name: string } | null;
     /** Where it can be removed again (the location page), when this account has it. */
     importedLocationId?: string | null;
-    /** FX6: another account holds it active, and importing moves it here ("stale" or "yours"), or null when it cannot be moved. */
-    claim?: "stale" | "yours" | null;
+    /** Another account holds it active, and importing moves it here: "stale" or "yours" (FX6), "google" (FX13b: your Google account manages it). null: no other account holds it. */
+    claim?: "stale" | "yours" | "google" | null;
   }[];
 }[];
 
 /** A row in the import list can be ticked unless it is already active here (re-link and move-here rows can). */
-export const isPickable = (l: { alreadyImported: boolean; needsRelink: boolean; claim?: "stale" | "yours" | null }) =>
+export const isPickable = (l: { alreadyImported: boolean; needsRelink: boolean; claim?: "stale" | "yours" | "google" | null }) =>
   !l.alreadyImported || l.needsRelink || !!l.claim;
 
 /** Guided import: tick the first location that can be imported and is not known to be unverified. Returns { locationName: accountName }. */

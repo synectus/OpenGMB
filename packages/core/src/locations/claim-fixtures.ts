@@ -5,6 +5,8 @@ import { locationImports, locations, memberships, organizations, users, workspac
 import { seedMockGoogleConnection } from "../google/dev-seed";
 import type { GoogleLocation } from "../google/client";
 import { LOCATION_IMPORT_QUEUE, processLocationImport } from "./import";
+import { LOCATION_MOVED_EMAIL_QUEUE } from "./moved-email";
+import { setGoogleAccessProof } from "./claim";
 import { LOCATION_CENTER_QUEUE } from "./center";
 import { REVIEW_SYNC_QUEUE } from "../reviews/sync";
 import { PERFORMANCE_SNAPSHOT_QUEUE } from "../performance/snapshot";
@@ -16,10 +18,11 @@ export const freshLocationName = () => `locations/9${Math.floor(Math.random() * 
 export const ACCOUNT = "accounts/700000000000000000001";
 
 export async function startQueues(url: string): Promise<PgBoss> {
+  setGoogleAccessProof(true); // these tests are about moves; the mock-mode default (no proof) has its own test
   process.env.GOOGLE_BUSINESS_API_MODE = "mock";
   const boss = new PgBoss(url);
   await boss.start();
-  for (const q of [LOCATION_IMPORT_QUEUE, REVIEW_SYNC_QUEUE, PERFORMANCE_SNAPSHOT_QUEUE, LOCATION_CENTER_QUEUE]) await boss.createQueue(q);
+  for (const q of [LOCATION_IMPORT_QUEUE, LOCATION_MOVED_EMAIL_QUEUE, REVIEW_SYNC_QUEUE, PERFORMANCE_SNAPSHOT_QUEUE, LOCATION_CENTER_QUEUE]) await boss.createQueue(q);
   return boss;
 }
 
@@ -68,7 +71,7 @@ export function claimFixtures(db: Db) {
       org: { orgId: string; ws: string; connectionId: string },
       userId: string,
       names: string[],
-      o: { workspaceId?: string; listed?: string[]; exchangeToken?: (c: { id: string; refreshTokenEnc: string }) => Promise<unknown> } = {},
+      o: { workspaceId?: string; listed?: string[]; exchangeToken?: (c: { id: string; refreshTokenEnc: string }) => Promise<unknown>; onlyIfStale?: boolean; ownClient?: boolean } = {},
     ) {
       const [req] = await db
         .insert(locationImports)
@@ -77,14 +80,14 @@ export function claimFixtures(db: Db) {
           workspaceId: o.workspaceId ?? org.ws,
           connectionId: org.connectionId,
           requestedBy: userId,
-          items: names.map((locationName) => ({ accountName: ACCOUNT, locationName })),
+          items: names.map((locationName) => ({ accountName: ACCOUNT, locationName, ...(o.onlyIfStale ? { onlyIfStale: true } : {}) })),
         })
         .returning();
       const listed = o.listed ?? names;
       const client = {
         listLocations: async () => ({ locations: listed.map((name) => ({ name, title: `Google ${name}` }) as GoogleLocation) }),
       };
-      return { importId: req!.id, results: (await processLocationImport(db, req!.id, { client, exchangeToken: o.exchangeToken }))! };
+      return { importId: req!.id, results: (await processLocationImport(db, req!.id, { ...(o.ownClient ? {} : { client }), exchangeToken: o.exchangeToken }))! };
     },
     row: async (id: string) => (await db.select().from(locations).where(eq(locations.id, id)))[0]!,
   };

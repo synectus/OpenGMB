@@ -64,7 +64,7 @@ export function ImportStep({ connectionId }: { connectionId: string }) {
     setError(null);
     const workspaceId = await ensureClient(clientNameFor(loc.title));
     if (!workspaceId) return setPhase("failed");
-    const r = await locations_import({ connectionId, workspaceId, locations: [{ accountName: loc.accountName, locationName: loc.locationName }] });
+    const r = await locations_import({ connectionId, workspaceId, locations: [{ accountName: loc.accountName, locationName: loc.locationName, ...(loc.moves ? {} : { onlyIfStale: true }) }] });
     if (!r.ok) {
       setError(r.error.message);
       return setPhase("failed");
@@ -146,6 +146,7 @@ export function ImportStep({ connectionId }: { connectionId: string }) {
               <span className="flex flex-col">
                 <strong className="text-foreground">{o.title}</strong>
                 {o.addressSummary ? <span className="text-muted-foreground">{o.addressSummary}</span> : null}
+                {o.moves ? <span className="text-muted-foreground">{t("pickMoves")}</span> : null}
               </span>
             </label>
           ))}

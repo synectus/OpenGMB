@@ -36,6 +36,11 @@ describe("planOwnerImport", () => {
     expect(planOwnerImport(acct(loc("1", { alreadyImported: true, needsRelink: true }))).kind).toBe("auto");
     expect(planOwnerImport(acct(loc("1", { alreadyImported: true, claim: "stale" }))).kind).toBe("auto");
   });
+  it("a location held by another account that this Google account manages is never set up silently: pick, with moves set", () => {
+    const p = planOwnerImport(acct(loc("1", { alreadyImported: true, claim: "google" })));
+    expect(p.kind).toBe("pick");
+    if (p.kind === "pick") expect(p.options).toEqual([expect.objectContaining({ locationName: "locations/1", moves: true })]);
+  });
   it("none: says how many were left out and why", () => {
     expect(planOwnerImport([])).toEqual({ kind: "none", unverified: 0, here: 0, elsewhere: 0 });
     expect(planOwnerImport(acct(loc("1", { hasVoiceOfMerchant: false }), loc("2", { alreadyImported: true }), loc("3", { alreadyImported: true, importedWorkspace: { name: "Mine" } })))).toEqual({ kind: "none", unverified: 1, here: 1, elsewhere: 1 });

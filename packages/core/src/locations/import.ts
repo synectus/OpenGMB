@@ -9,7 +9,8 @@ import { tryEnqueueLocationCenter } from "./center";
 import { createGoogleClient } from "../google/factory";
 import type { GoogleLocation } from "../google/client";
 import { addressSummary, fetchAllLocations } from "./google";
-import { claimStateFor, notifyLocationMoved, type ClaimState } from "./claim";
+import { claimStateFor, googleAccessIsProof, notifyLocationMoved, type ClaimState } from "./claim";
+import { LOCATION_MOVED_EMAIL_QUEUE, type LocationMove } from "./moved-email";
 import { deletedOrgIds } from "../account-state";
 import { LOCATION_CLAIM } from "../config/location-claim";
 import { recheckGoogleAccess } from "../google/access-recheck";
@@ -25,6 +26,11 @@ export const importItem = z.object({
   locationName: z
     .string()
     .regex(/^locations\/[^/\s]+$/, "locationName must look like locations/{id}"),
+  /**
+   * First-run setup picks a location for the person. A copy in another account is then moved only when it is confirmed stale
+   * (or is the person's own other account); one that is merely listed for this Google account is left for the person to pick.
+   */
+  onlyIfStale: z.boolean().optional(),
 });
 export type ImportItem = z.infer<typeof importItem>;
 
@@ -44,7 +50,7 @@ export const importResult = z.object({
   /** exists_inactive only: the client (workspace) this organization's removed copy is in, so the UI can say where to import it. */
   workspaceName: z.string().nullable().optional(),
   /**
-   * conflict only: other_account (a copy in another OpenGMB account that can still work), other_client (another client of
+   * conflict only: other_account (a copy in another account that was not moved: an automatic first-run import with onlyIfStale, a mock or sample Google whose listing proves nothing, or a stale copy that could not be confirmed), other_client (another client of
    * this organization holds it; workspaceName says which) or lost_race (someone else activated it at the same moment: try again).
    */
   reason: z.enum(["other_account", "other_client", "lost_race"]).optional(),
@@ -54,6 +60,13 @@ export type ImportResult = z.infer<typeof importResult>;
 type Fetcher = {
   listLocations: Parameters<typeof fetchAllLocations>[0]["listLocations"];
 };
+
+/** The audit reason words for each way a location can be moved (`placed`: the new account's row, `released`: the old one's). */
+const MOVE_AUDIT_WORDS = {
+  stale: { placed: "stale_copy_elsewhere", released: "stale_copy_claimed_by_google_manager" },
+  yours: { placed: "moved_by_same_person", released: "moved_by_same_person" },
+  google: { placed: "google_access_elsewhere", released: "moved_by_google_access" },
+} as const satisfies Record<ClaimState, { placed: string; released: string }>;
 
 /**
  * Worker side of `locations.import`. Phase 1 calls Google with no transaction open: the stored
@@ -68,10 +81,11 @@ type Fetcher = {
  * idempotent success); `relinked` (same, but its Google connection was removed, leaving connection_id
  * NULL: re-attached to the importing connection and re-synced; a location linked to another
  * existing connection of this org is never taken over); `reactivated` (this org had removed it, in the client picked: it comes back
- * with its history; in another client it is `exists_inactive` with that client's name); `taken_over` (FX6: active in ANOTHER organization, but that copy is stale or
- * belongs to the same person, see ./claim.ts: the other copy is deactivated, never deleted, and both organizations
- * get an audit row that names nothing of the other); `exists_inactive` (this org removed it earlier, in a DIFFERENT client than the one picked: nothing changes, `workspaceName` says where, also when a claimable copy elsewhere is left in place);
- * `conflict` with a `reason` (other_client: another client of this org holds it; other_account: a copy elsewhere that is not claimable; lost_race: the row was busy or taken at the same moment, retry); `not_found` (not
+ * with its history; in another client it is `exists_inactive` with that client's name); `taken_over` (FX6, FX13b: active in ANOTHER organization. The importer's own live Google listing returned it, which is the proof
+ * of the right to manage it, so it is moved here whatever state the other copy is in; see ./claim.ts. The other copy is deactivated,
+ * never deleted, its history stays, and both organizations get an audit row that names nothing of the other. When the
+ * copy was healthy and not the importer's own, the other account's owners are also emailed, once, after the move commits); `exists_inactive` (this org removed it earlier, in a DIFFERENT client than the one picked: nothing changes, `workspaceName` says where, also when a claimable copy elsewhere is left in place);
+ * `conflict` with a `reason` (other_client: another client of this org holds it; other_account: a healthy copy in another account that was not moved, which happens for an automatic first-run import (onlyIfStale), on a mock or sample Google (its listing proves nothing), or for a stale-looking copy whose staleness could not be confirmed; lost_race: the row was busy or taken at the same moment, retry); `not_found` (not
  * under the named account on this connection, which is also the proof that the importer manages it on Google).
  */
 /** The Google primary category id to store, when Google sent one (a row keeps what it had otherwise). */
@@ -262,9 +276,9 @@ export async function processLocationImport(
       x: Tx,
       item: ImportItem,
       g: GoogleLocation,
-      tookOver: Exclude<ClaimState, null> | null,
+      tookOver: ClaimState | null,
     ): Promise<{ result: ImportResult["result"]; id: string; workspaceName?: string } | null> => {
-      const why = tookOver ? { reason: tookOver === "stale" ? "stale_copy_elsewhere" : "moved_by_same_person" } : {};
+      const why = tookOver ? { reason: MOVE_AUDIT_WORDS[tookOver].placed } : {};
       const inactive = inactiveHere.find((a) => a.googleLocationId === item.locationName);
       // Removed here earlier, but in another client than the one picked: it is not brought back into the wrong client.
       if (inactive && inactive.workspaceId !== req.workspaceId) {
@@ -383,9 +397,16 @@ export async function processLocationImport(
             .where(and(eq(locations.id, act.id), eq(locations.status, "active")))
             .for("update", { noWait: true });
           if (!locked) throw new ClaimLost();
-          const claim = await claimStateFor(sp, req.requestedBy, req.orgId, locked);
-          if (!claim) return { result: "conflict", reason: "other_account" } satisfies Outcome;
-          if (claim === "stale" && locked.connectionId && unsure.has(locked.connectionId)) return { result: "conflict", reason: "lost_race" } satisfies Outcome; // could not confirm: retry later
+          // FX13b: the importer's own live Google listing returned this location (checked above, `g`), which is the proof. A copy
+          // that is neither stale nor the importer's own account is moved on that proof alone (`google`). A stale claim that
+          // could not be confirmed (the old connection's token refresh failed for a reason other than invalid_grant) is not
+          // worded as stale: it falls back to the Google-access claim.
+          let claim = await claimStateFor(sp, req.requestedBy, req.orgId, locked);
+          const unconfirmed = claim === "stale" && !!locked.connectionId && unsure.has(locked.connectionId);
+          if (unconfirmed) claim = googleAccessIsProof() ? "google" : null;
+          if (!claim) return { result: "conflict", reason: unconfirmed ? "lost_race" : "other_account" } satisfies Outcome;
+          // An automatic import never moves a healthy copy on Google access alone: the person has to pick it.
+          if (item.onlyIfStale && claim === "google") return { result: "conflict", reason: "other_account" } satisfies Outcome;
           // Our own removed copy sits in another client: say where, and release nothing.
           const elsewhere = inactiveHere.find((a) => a.googleLocationId === item.locationName && a.workspaceId !== req.workspaceId);
           if (elsewhere) return { result: "exists_inactive", id: elsewhere.id, workspaceName: elsewhere.workspaceName };
@@ -409,7 +430,7 @@ export async function processLocationImport(
             before: { status: "active" },
             after: {
               status: "inactive",
-              reason: claim === "stale" ? "stale_copy_claimed_by_google_manager" : "moved_by_same_person",
+              reason: MOVE_AUDIT_WORDS[claim].released,
             },
           });
           await notifyLocationMoved(sp, {
@@ -423,6 +444,8 @@ export async function processLocationImport(
           });
           const placed = await place(sp, item, g, claim);
           if (!placed || placed.result === "exists_inactive") throw new ClaimLost(); // roll the release back
+          // The email is a job queued in this same savepoint: it exists iff the move commits, and a retry delivers it.
+          if (claim === "google") await enqueueJob(sp, LOCATION_MOVED_EMAIL_QUEUE, { orgId: act.orgId, locationId: act.id, locationName: locked.name, importId } satisfies LocationMove);
           return placed;
         });
       } catch (e) {

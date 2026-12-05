@@ -45,7 +45,8 @@ export default namespace({
       notDone: "Your business is taking longer than usual to set up. Open Locations to see it.",
       openImport: "Set up by hand",
       goHome: "Go to Home",
-      takenOver: "We moved {title} from another OpenGMB account that had lost access to Google.",
+      takenOver: "We moved {title} here from another OpenGMB account. Nothing changed on Google.",
+      pickMoves: "Set up in another OpenGMB account. Your Google account manages it, so picking it moves it here and that account is told.",
       continue: "Continue",
     },
     style: {
@@ -145,7 +146,8 @@ export default namespace({
       notDone: "आपका बिज़नेस सेट होने में सामान्य से ज़्यादा समय लग रहा है। देखने के लिए स्थान खोलें।",
       openImport: "हाथ से सेट करें",
       goHome: "होम पर जाएँ",
-      takenOver: "हमने {title} को किसी दूसरे OpenGMB खाते से यहाँ ले आए, जिसका Google से एक्सेस खत्म हो गया था।",
+      takenOver: "हमने {title} को किसी दूसरे OpenGMB खाते से यहाँ ले आए। Google पर कुछ नहीं बदला।",
+      pickMoves: "किसी दूसरे OpenGMB खाते में है। आपका Google खाता इसे संभालता है, इसलिए इसे चुनने पर यह यहाँ आ जाएगा और उस खाते को बता दिया जाएगा।",
       continue: "आगे बढ़ें",
     },
     style: {
@@ -245,7 +247,8 @@ export default namespace({
       notDone: "Su negocio tarda más de lo normal en configurarse. Abra Ubicaciones para verlo.",
       openImport: "Configurar a mano",
       goHome: "Ir al inicio",
-      takenOver: "Movimos {title} desde otra cuenta de OpenGMB que había perdido el acceso a Google.",
+      takenOver: "Movimos {title} aquí desde otra cuenta de OpenGMB. No cambió nada en Google.",
+      pickMoves: "Está en otra cuenta de OpenGMB. Su cuenta de Google la gestiona, así que al elegirla se mueve aquí y esa cuenta será avisada.",
       continue: "Continuar",
     },
     style: {

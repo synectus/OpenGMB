@@ -15,12 +15,25 @@ import { LOCATION_CLAIM } from "../config/location-claim";
  *   support.
  * - `yours`: the importer is an org-wide OWNER of both organizations (same person, two accounts). A manager, a
  *   co-manager on Google or a client role in the other organization never qualifies.
- * - null: the other copy is active and healthy and belongs to someone else. Never moved.
+ * - `google` (FX13b, owner decision 2026-12-05): the other copy is healthy and belongs to someone else, but the importer's own
+ *   connected Google account has access to the location right now. That access is the proof of the right to manage it, so
+ *   importing moves it here and the other account is told.
  *
- * The caller has already proved the importer manages the location on Google (it came back in their own
- * connection's location list). Nothing here reveals who the other organization is.
+ * - null: healthy, someone else's, and Google access is not proof on this server (mock or sample Google: its fixtures list the
+ *   same locations for every connection, so a listing proves nothing). Never moved.
+ *
+ * The caller has already looked the location up in the importer's own live listing. Nothing here reveals who the other
+ * organization is.
  */
-export type ClaimState = "stale" | "yours" | null;
+export type ClaimState = "stale" | "yours" | "google";
+
+let proofOverride: boolean | null = null;
+/** Test hook: force whether a Google listing counts as proof of access (null restores the rule: only outside mock mode). */
+export function setGoogleAccessProof(v: boolean | null): void {
+  proofOverride = v;
+}
+/** A listing is proof only when it came from the real Google: the mock client answers every connection with the same fixtures. */
+export const googleAccessIsProof = (): boolean => proofOverride ?? (process.env.GOOGLE_BUSINESS_API_MODE?.trim() || "mock") !== "mock";
 
 export type ClaimCandidate = { orgId: string; connectionId: string | null; connectionLostAt: Date | null };
 
@@ -31,7 +44,7 @@ export async function claimStatesFor(
   importerOrgId: string,
   others: ClaimCandidate[],
   now: Date = new Date(),
-): Promise<ClaimState[]> {
+): Promise<(ClaimState | null)[]> {
   if (others.length === 0) return [];
   const cutoff = new Date(now.getTime() - LOCATION_CLAIM.staleAfterDays * 24 * 60 * 60 * 1000);
   const orgIds = [...new Set(others.map((o) => o.orgId))];
@@ -62,11 +75,12 @@ export async function claimStatesFor(
     ).map((m) => m.orgId),
   );
 
-  return others.map((o): ClaimState => {
+  const proof = googleAccessIsProof();
+  return others.map((o): ClaimState | null => {
     if (deleted.has(o.orgId)) return "stale";
     const lostSince = o.connectionId ? accessLostAt.get(`${o.orgId}:${o.connectionId}`) : o.connectionLostAt;
     if (lostSince && lostSince <= cutoff) return "stale";
-    return owned.has(o.orgId) && owned.has(importerOrgId) ? "yours" : null;
+    return owned.has(o.orgId) && owned.has(importerOrgId) ? "yours" : proof ? "google" : null;
   });
 }
 
@@ -76,7 +90,7 @@ export async function claimStateFor(
   importerOrgId: string,
   other: ClaimCandidate,
   now?: Date,
-): Promise<ClaimState> {
+): Promise<ClaimState | null> {
   return (await claimStatesFor(db, importerUserId, importerOrgId, [other], now))[0]!;
 }
 
@@ -95,7 +109,7 @@ export async function notifyLocationMoved(
     orgId: string;
     locationId: string;
     locationName: string;
-    claim: Exclude<ClaimState, null>;
+    claim: ClaimState;
     at: Date;
     /** The person who moved it (the `yours` case). */
     actorUserId?: string;
@@ -111,8 +125,11 @@ export async function notifyLocationMoved(
   const staleTitle = o.orgDeleted
     ? `${o.locationName} was moved to another OpenGMB account because this account was deleted`
     : `${o.locationName} was moved to another OpenGMB account because your Google connection had been lost for more than ${LOCATION_CLAIM.staleAfterDays} days`;
+  const googleTitle = `${o.locationName} was moved to another OpenGMB account whose Google account manages it. Nothing changed on Google.`;
   const titleFor = (userId: string) =>
-    o.claim !== "yours"
+    o.claim === "google"
+      ? googleTitle
+      : o.claim !== "yours"
       ? staleTitle
       : userId === o.actorUserId
         ? `You moved ${o.locationName} to your other OpenGMB account`
