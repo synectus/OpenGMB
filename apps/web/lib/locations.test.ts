@@ -16,6 +16,7 @@ import {
   locationsPage,
   parseStatusFilter,
   pickerNote,
+  isPickable,
   queuedNote,
   ratingText,
   reviewCountText,
@@ -143,6 +144,14 @@ describe("import copy", () => {
     );
     expect(pickerNote({ alreadyImported: false, needsRelink: false, importedWorkspace: null })).toBe("");
   });
+  it("which import rows can be ticked: re-link and move-here rows can, an active copy cannot", () => {
+    expect(isPickable({ alreadyImported: false, needsRelink: false })).toBe(true);
+    expect(isPickable({ alreadyImported: true, needsRelink: true })).toBe(true);
+    expect(isPickable({ alreadyImported: true, needsRelink: false, claim: "stale" })).toBe(true);
+    expect(isPickable({ alreadyImported: true, needsRelink: false, claim: "yours" })).toBe(true);
+    expect(isPickable({ alreadyImported: true, needsRelink: false, claim: null })).toBe(false);
+    expect(isPickable({ alreadyImported: true, needsRelink: false })).toBe(false);
+  });
   it("selection note and the limit", () => {
     expect(selectionNote(3, 100)).toEqual({ text: "3 selected. Up to 100 at a time.", over: false });
     expect(selectionNote(112, 100)).toEqual({ text: "Pick up to 100 locations at a time.", over: true });
@@ -157,6 +166,8 @@ describe("import copy", () => {
     expect(importResultTone("already_imported")).toBe("neutral");
     expect(importResultTone("exists_inactive")).toBe("warn");
     expect(importResultTone("conflict")).toBe("bad");
+    expect(importResultTone("reactivated")).toBe("good");
+    expect(importResultTone("taken_over")).toBe("good");
     expect(importResultTone("not_found")).toBe("bad");
   });
   it("queued note names the imported and re-linked locations", () => {

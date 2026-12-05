@@ -1,13 +1,15 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createHash } from "node:crypto";
 import type { AddressInfo } from "node:net";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import * as providerFailures from "../monitoring/provider-failures";
 import { and, eq } from "drizzle-orm";
 import {
   auditLog,
   createDb,
   googleConnections,
   googleOauthStates,
+  locations,
   memberships,
   organizations,
   users,
@@ -38,6 +40,8 @@ type Fake = {
   scope: string;
   refreshToken: string | null;
   tokenStatus: number;
+  /** What the token endpoint answers when it fails (default 400 invalid_grant). */
+  tokenFailure?: { status: number; error: string };
   revokeStatus: number;
   revokeThrows: boolean;
   userinfo: { sub: string; email: string };
@@ -85,7 +89,7 @@ beforeAll(async () => {
         form.get("client_id") === "test-client" &&
         form.get("client_secret") === "test-secret" &&
         form.get("grant_type") === "authorization_code";
-      if (fake.tokenStatus !== 200 || !ok) return json(400, { error: "invalid_grant" });
+      if (fake.tokenStatus !== 200 || !ok) return json(fake.tokenFailure?.status ?? 400, { error: fake.tokenFailure?.error ?? "invalid_grant" });
       return json(200, {
         access_token: ACCESS_TOKEN,
         ...(fake.refreshToken ? { refresh_token: fake.refreshToken } : {}),
@@ -352,6 +356,51 @@ describe("google connect flow", () => {
     expect(row!.accessLostAt).toBeNull();
   });
 
+  it("FX6: disconnect then reconnect the same Google account relinks that org's locations and clears the claim clock", async () => {
+    resetFake();
+    useFake();
+    const orgId = await makeOrg(db);
+    const owner = await makeMember(db, orgId, "owner");
+    const [ws] = await db.insert(workspaces).values({ orgId, name: `ws-${uniq()}` }).returning();
+    const first = await connectOnce(owner);
+    const mk = async (o: Partial<typeof locations.$inferInsert> = {}) =>
+      (await db.insert(locations).values({ orgId, workspaceId: ws!.id, name: `L-${uniq()}`, googleLocationId: `locations/${uniq()}`, connectionId: first.connectionId, ...o }).returning())[0]!;
+    const mine = await mk();
+    const removed = await mk({ status: "inactive" });
+    const sub = fake.userinfo.sub;
+    await executeAction(db, owner, "googleConnections.disconnect", { id: first.connectionId });
+    const after = async (id: string) => (await db.select().from(locations).where(eq(locations.id, id)))[0]!;
+    // Canary: the disconnect really orphaned them and recorded whose they were.
+    expect(await after(mine.id)).toMatchObject({ connectionId: null, connectionLostAccountId: sub });
+    expect((await after(mine.id)).connectionLostAt).toBeInstanceOf(Date);
+    // A different Google account connecting relinks nothing.
+    const stranger = await makeOrg(db);
+    const strangerOwner = await makeMember(db, stranger, "owner");
+    resetFake();
+    await connectOnce(owner);
+    expect((await after(mine.id)).connectionId).toBeNull();
+    await connectOnce(strangerOwner); // another org, whatever account
+    expect((await after(mine.id)).connectionId).toBeNull();
+    // The same Google account again: active locations are relinked, the removed one is left alone.
+    fake.userinfo.sub = sub;
+    const back = await connectOnce(owner);
+    expect(await after(mine.id)).toMatchObject({ connectionId: back.connectionId, connectionLostAt: null, connectionLostAccountId: null });
+    expect(await after(removed.id)).toMatchObject({ connectionId: null });
+    const rel = (await auditFor(orgId)).filter((a) => a.action === "location.relinked");
+    expect(rel.map((a) => a.entityId)).toEqual([mine.id]);
+  });
+
+  it("FX6: a location that lost its connection before the account was recorded (legacy) is not relinked by a reconnect", async () => {
+    resetFake();
+    useFake();
+    const orgId = await makeOrg(db);
+    const owner = await makeMember(db, orgId, "owner");
+    const [ws] = await db.insert(workspaces).values({ orgId, name: `ws-${uniq()}` }).returning();
+    const [legacy] = await db.insert(locations).values({ orgId, workspaceId: ws!.id, name: "Legacy", googleLocationId: `locations/${uniq()}`, connectionId: null, connectionLostAt: new Date() }).returning();
+    await connectOnce(owner);
+    expect((await db.select().from(locations).where(eq(locations.id, legacy!.id)))[0]!.connectionId).toBeNull();
+  });
+
   it("a different Google account in the same org gets its own row", async () => {
     resetFake();
     useFake();
@@ -463,6 +512,39 @@ describe("google connect flow", () => {
     const owner = await makeMember(db, await makeOrg(db), "owner");
     fake.tokenStatus = 400;
     expect(await reasonOf(connectOnce(owner))).toBe("exchange_failed");
+  });
+
+  describe("a failed token exchange is counted (OBS1)", () => {
+    const spy = vi.spyOn(providerFailures, "reportProviderFailure").mockImplementation(() => {});
+    const run = async (failure: { status: number; error: string }) => {
+      resetFake();
+      useFake();
+      spy.mockClear();
+      const owner = await makeMember(db, await makeOrg(db), "owner");
+      fake.tokenStatus = failure.status;
+      fake.tokenFailure = failure;
+      expect(await reasonOf(connectOnce(owner))).toBe("exchange_failed");
+    };
+    it("invalid_grant (a used or expired code) is the customer's", async () => {
+      await run({ status: 400, error: "invalid_grant" });
+      expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "token_exchange", status: 400, payer: "customer" });
+    });
+    it("invalid_client is our OAuth client: platform, auth", async () => {
+      await run({ status: 401, error: "invalid_client" });
+      expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "token_exchange", status: 401, payer: "platform", kind: "auth" });
+    });
+    it("a 5xx from Google is its outage (platform, counted, not auth)", async () => {
+      await run({ status: 503, error: "backend_error" });
+      expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "token_exchange", status: 503, payer: "platform" });
+    });
+    it("a success reports nothing", async () => {
+      resetFake();
+      useFake();
+      spy.mockClear();
+      const owner = await makeMember(db, await makeOrg(db), "owner");
+      await connectOnce(owner);
+      expect(spy).not.toHaveBeenCalled();
+    });
   });
 
   it("a code that was not issued for this state's PKCE challenge is rejected", async () => {

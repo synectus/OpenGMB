@@ -16,6 +16,7 @@ import { AiVisibilityPanel } from "../../../../components/ai-visibility/panel";
 import { ProvenanceChip } from "../../../../components/approvals/provenance-chip";
 import { LocationPagePanel } from "../../../../components/locations/location-page-panel";
 import { LocationStatusToggle } from "../../../../components/locations/location-status-toggle";
+import { RemoveFromOpenGmb } from "../../../../components/locations/remove-from-opengmb";
 import { Sparkline } from "../../../../components/locations/sparkline";
 import { Pill } from "../../../../components/page-parts";
 import { ErrorText, Panel, linkClass } from "../../../../components/ui";
@@ -459,6 +460,8 @@ export default async function LocationOverviewPage({ params }: { params: Promise
               </ul>
             )}
           </Panel>
+
+          {canManage && o.location.status === "active" && <RemoveFromOpenGmb id={id} name={o.location.name} />}
         </div>
       </div>
     </div>

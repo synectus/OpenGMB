@@ -15,6 +15,7 @@ const LINK_LABEL: Record<string, string> = {
   "media.customer_photo": "View photo",
   "geogrid.budget_exceeded": "See usage",
   "google.access_lost": "Reconnect Google",
+  "location.moved": "Open location",
 };
 
 /** The action link's text, or null when the notification has no link (Google notifications). */
@@ -40,6 +41,7 @@ export const PREFERENCE_ROWS: { kind: string; label: string; inApp: boolean; ema
   { kind: "media.customer_photo", label: "Customer photo", inApp: true, email: false, digest: true },
   { kind: "geogrid.budget_exceeded", label: "Rank tracking budget reached", inApp: true, email: false, digest: true },
   { kind: "google.access_lost", label: "Google access removed", inApp: true, email: true, digest: true },
+  { kind: "location.moved", label: "A location was moved to another account", inApp: true, email: false, digest: true },
   { kind: "google.location_not_found", label: "Google cannot find a location", inApp: false, email: true, digest: false },
 ];
 

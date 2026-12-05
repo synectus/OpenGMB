@@ -569,6 +569,21 @@ describe("schedules", () => {
     await enqueueDueGridRuns(db, { drivers, now, orgIds: [o.orgId] }); // same period: nothing new
     expect(await mine(daily)).toBe(1);
 
+    // FX6: a location removed from OpenGMB stops costing money: its due config is neither scanned nor marked scheduled.
+    const o3 = await makeOrg();
+    const removed = await createConfig(o3, { schedule: "daily" });
+    const kept = await createConfig(o3, { schedule: "daily", locationId: o3.locB });
+    await db.update(locations).set({ status: "inactive" }).where(eq(locations.id, o3.locA));
+    const r3 = await enqueueDueGridRuns(db, { drivers, now, orgIds: [o3.orgId] });
+    expect(r3).toMatchObject({ checked: 1, enqueued: 1 }); // the denominator: 2 due configs, 1 on an active location
+    expect(await mine(removed)).toBe(0);
+    expect(await mine(kept)).toBe(1);
+    expect((await db.select().from(gridConfigs).where(eq(gridConfigs.id, removed)))[0]!.lastScheduledAt).toBeNull();
+    // Activated again, it is scanned on the next pass.
+    await db.update(locations).set({ status: "active" }).where(eq(locations.id, o3.locA));
+    expect((await enqueueDueGridRuns(db, { drivers, now, orgIds: [o3.orgId] })).enqueued).toBe(1);
+    expect(await mine(removed)).toBe(1);
+
     // Over budget: skipped, audited, still marked scheduled.
     const o2 = await makeOrg();
     await run(o2.owner, "geogrid.settings.update", { monthlyBudgetUsd: 0 });

@@ -92,6 +92,18 @@ async function saveCheckpoint(
 }
 
 /**
+ * Take the audit chain locks of several orgs up front, always in the same (sorted) order. A transaction that will
+ * write audit rows for two organizations (FX6: the importer's and the one it takes a location from) must call this
+ * before its first audit write; two such transactions going the opposite ways would otherwise each hold one org's
+ * lock and wait for the other's. The locks are re-entrant, so the writeAudit calls that follow just pass.
+ */
+export async function lockAuditChains(tx: Tx, orgIds: string[]) {
+  for (const id of [...new Set(orgIds)].sort()) {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${id}::text, 0))`);
+  }
+}
+
+/**
  * Append an audit row inside the caller's transaction. The per-org advisory lock
  * serialises writers so the hash chain stays linear. Needs READ COMMITTED (the default):
  * a snapshot taken before the lock was granted would miss the previous writer's row.

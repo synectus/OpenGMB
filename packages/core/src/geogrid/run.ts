@@ -1,7 +1,7 @@
 import { useAccountDaily } from "../limits/counters";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
-import { gridCompetitorSnapshots, gridConfigs, gridPoints, gridRuns, gridTasks, type Db, type Tx } from "@opengmb/db";
+import { gridCompetitorSnapshots, gridConfigs, gridPoints, gridRuns, gridTasks, locations, type Db, type Tx } from "@opengmb/db";
 import { usdToMicro } from "../ai/money";
 import { assertCredit, debit, CreditExhaustedError } from "../billing";
 import { deferBlockedJob, deferIfBlocked, enqueueJob, enqueueJobs } from "../jobs";
@@ -680,6 +680,8 @@ export async function enqueueDueGridRuns(
         ne(gridConfigs.schedule, "manual"),
         deps.orgIds ? inArray(gridConfigs.orgId, deps.orgIds) : undefined,
         orgIsActive(gridConfigs.orgId),
+        // FX6: a location removed from OpenGMB stops costing money. Configs without a location (quick scans, site ranks) pass.
+        sql`not exists (select 1 from ${locations} where ${locations.id} = ${gridConfigs.locationId} and ${locations.status} <> 'active')`,
       ),
     );
   let enqueued = 0;

@@ -71,7 +71,7 @@ export function createAccessTokenProvider(
 }
 
 /** The OAuth error code of a failed refresh, else "refresh_failed". Never the message, which could carry more than a code. */
-function errorCode(e: unknown): string {
+export function errorCode(e: unknown): string {
   if (e instanceof GoogleApiError) {
     const code = (e.body as { error?: unknown } | null)?.error;
     return typeof code === "string" && code ? code : `http_${e.status}`;

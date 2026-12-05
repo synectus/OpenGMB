@@ -11,6 +11,7 @@ import {
   gridPoints,
   gridRuns,
   gridTasks,
+  locations,
   orgGridSettings,
   platformDfsSpend,
 } from "@opengmb/db";
@@ -19,7 +20,7 @@ import { MockGoogleClient } from "./google/mock-client";
 import { createDriverRegistry } from "./geogrid/drivers";
 import { GRID_COLLECT_QUEUE, GRID_RUN_QUEUE, markReceivedAndCollect, processGridCollect, processGridRun, requestGridRuns } from "./geogrid/run";
 import { monthToDateUsd } from "./geogrid/cost";
-import { collectCompetitorProfiles, refreshCompetitorProfiles } from "./competitors/refresh";
+import { collectCompetitorProfiles, enqueueDueCompetitorRefreshes, refreshCompetitorProfiles } from "./competitors/refresh";
 import { getCompetitorCategories } from "./competitors/categories";
 import { fixtureProfileTransport, type ProfileTransport } from "./competitors/profiles";
 import { codeOf, makeKit } from "./testkit";
@@ -104,6 +105,18 @@ describe("K2 part 2: profile refresh (fixture)", () => {
     const [cfg] = await db.select().from(gridConfigs).where(eq(gridConfigs.id, configId));
     expect(cfg!.competitorRefreshedAt).not.toBeNull();
     expect(await refreshCompetitorProfiles(db, configId, { source: "fixture" })).toEqual({ outcome: "not_due" });
+  });
+
+  it("FX6: a removed (inactive) location is neither refreshed nor swept by the daily job; active again, it is", async () => {
+    const { org, configId, locationId } = await tracker();
+    await db.update(locations).set({ status: "inactive" }).where(eq(locations.id, locationId));
+    expect(await refreshCompetitorProfiles(db, configId, { source: "fixture" })).toEqual({ outcome: "not_due" });
+    const swept = await enqueueDueCompetitorRefreshes(db, { source: "fixture", orgIds: [org.orgId] });
+    expect(swept.submitted).toBe(0);
+    expect(await tasksOf(org.orgId)).toHaveLength(0);
+    await db.update(locations).set({ status: "active" }).where(eq(locations.id, locationId));
+    expect((await enqueueDueCompetitorRefreshes(db, { source: "fixture", orgIds: [org.orgId] })).submitted).toBe(1);
+    expect((await tasksOf(org.orgId)).length).toBeGreaterThan(0);
   });
 
   it("does not fetch the same business twice in a day, even when the schedule is due again", async () => {

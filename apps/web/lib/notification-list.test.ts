@@ -20,11 +20,12 @@ const CORE_KINDS = [
   GEOGRID_BUDGET_EXCEEDED_KIND,
   GOOGLE_ACCESS_LOST_KIND,
   "approval.requested",
+  "location.moved", // LOCATION_MOVED_KIND in packages/core/src/locations/claim.ts, which core's index does not export.
 ];
 
 describe("kinds", () => {
-  it("canary: the preferences table lists exactly the 10 kinds core creates, plus the email-only break kind", () => {
-    expect(CORE_KINDS).toHaveLength(10);
+  it("canary: the preferences table lists exactly the 11 kinds core creates, plus the email-only break kind", () => {
+    expect(CORE_KINDS).toHaveLength(11);
     expect(PREFERENCE_ROWS.map((r) => r.kind).sort()).toEqual([...CORE_KINDS, "google.location_not_found"].sort());
   });
 

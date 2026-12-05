@@ -143,12 +143,14 @@ export type ImportResultCode =
   | "already_imported"
   | "relinked"
   | "exists_inactive"
+  | "reactivated"
+  | "taken_over"
   | "conflict"
   | "not_found";
 export const importResultLabel = (r: ImportResultCode | string) =>
   r === "relinked" ? "Re-linked to this Google connection" : statusWords(r);
 export function importResultTone(r: ImportResultCode | string): "good" | "warn" | "bad" | "neutral" {
-  if (r === "relinked") return "good";
+  if (r === "relinked" || r === "reactivated" || r === "taken_over") return "good";
   if (r === "exists_inactive") return "warn";
   if (r === "conflict" || r === "not_found") return "bad";
   return "neutral";
@@ -200,8 +202,16 @@ export type Available = {
     alreadyImported: boolean;
     needsRelink: boolean;
     importedWorkspace: { name: string } | null;
+    /** Where it can be removed again (the location page), when this account has it. */
+    importedLocationId?: string | null;
+    /** FX6: another account holds it active, and importing moves it here ("stale" or "yours"), or null when it cannot be moved. */
+    claim?: "stale" | "yours" | null;
   }[];
 }[];
+
+/** A row in the import list can be ticked unless it is already active here (re-link and move-here rows can). */
+export const isPickable = (l: { alreadyImported: boolean; needsRelink: boolean; claim?: "stale" | "yours" | null }) =>
+  !l.alreadyImported || l.needsRelink || !!l.claim;
 
 /** Guided import: tick the first location that can be imported and is not known to be unverified. Returns { locationName: accountName }. */
 export function firstImportPick(accounts: Available): Record<string, string> {

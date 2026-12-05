@@ -13,6 +13,10 @@ export async function isOrgBlocked(_db: Db | Tx, _orgId: string): Promise<boolea
   return false;
 }
 
+export async function deletedOrgIds(_db: Db | Tx, _orgIds: string[]): Promise<Set<string>> {
+  return new Set();
+}
+
 export async function isOrgPurged(_db: Db | Tx, _orgId: string): Promise<boolean> {
   return false;
 }

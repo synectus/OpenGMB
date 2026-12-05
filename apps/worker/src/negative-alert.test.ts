@@ -253,4 +253,10 @@ describe("R5 negative-review alerts", () => {
     expect(d.text).not.toContain("review.negative");
     expect(d.text + d.html).not.toContain("back pain");
   });
+
+  it("FX6: the digest labels location.moved in words, not as its kind", () => {
+    const d = renderDigest([{ kind: "location.moved", locationName: null }], "https://app.example.test");
+    expect(d.text).toContain("Locations moved to another account: 1");
+    expect(d.text).not.toContain("location.moved");
+  });
 });

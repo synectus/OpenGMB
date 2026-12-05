@@ -1,11 +1,20 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
-import { googleConnections, googleOauthStates, type Db, type Tx } from "@opengmb/db";
+import { googleConnections, googleOauthStates, locations, type Db, type Tx } from "@opengmb/db";
 import { authorize, loadActor } from "../actor";
 import { writeAudit } from "../audit";
 import { decryptSecret, encryptSecret } from "../crypto";
 import { GOOGLE_OAUTH_BRAND } from "../config/google-oauth-brand";
 import { CoreError } from "../errors";
+import { reportProviderFailure } from "../monitoring/provider-failures";
+import { GoogleTokenRefreshError } from "./errors";
+import { googleFailure } from "./failure";
+
+/** OBS1: counts a failed sign-in code exchange (customer's, unless our OAuth client is refused or Google is down). */
+function reportExchangeFailure(status: number, body: unknown): void {
+  const f = googleFailure(new GoogleTokenRefreshError(status, body), "token_exchange");
+  if (f) reportProviderFailure(f);
+}
 
 export const BUSINESS_MANAGE_SCOPE = "https://www.googleapis.com/auth/business.manage";
 const REQUESTED_SCOPE = `openid email ${BUSINESS_MANAGE_SCOPE}`;
@@ -187,8 +196,16 @@ export async function completeGoogleConnection(
       redirect_uri: cfg.redirectUri,
       grant_type: "authorization_code",
       code_verifier: state.codeVerifier,
+    }).catch((e: unknown) => {
+      reportExchangeFailure(0, null);
+      throw e;
     });
-    if (!res.ok) throw new Error(`token endpoint ${res.status}`);
+    if (!res.ok) {
+      // Only the OAuth `error` code is read: invalid_grant (a used or expired code) is the customer's; invalid_client etc. is ours.
+      const j = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      reportExchangeFailure(res.status, { error: typeof j?.error === "string" ? j.error : null });
+      throw new Error(`token endpoint ${res.status}`);
+    }
     tokens = (await res.json()) as TokenResponse;
   } catch {
     throw new GoogleOAuthError("exchange_failed", "Google rejected the sign-in. Start again.");
@@ -268,6 +285,34 @@ export async function completeGoogleConnection(
       before: existing ? connectionAuditView(existing) : null,
       after: connectionAuditView(row!),
     });
+    // FX6: locations of this org that lost their connection when THIS Google account was disconnected come back with it.
+    // Only active ones with a recorded account match; a row whose account was never recorded proves nothing and is left for
+    // an import to relink. This is what stops a disconnect-and-reconnect from leaving the location claimable.
+    const relinked = await tx
+      .update(locations)
+      .set({ connectionId: row!.id, connectionLostAt: null, connectionLostAccountId: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(locations.orgId, state.orgId),
+          eq(locations.status, "active"),
+          isNull(locations.connectionId),
+          eq(locations.connectionLostAccountId, sub),
+        ),
+      )
+      .returning({ id: locations.id });
+    for (const l of relinked) {
+      await writeAudit(tx, {
+        orgId: state.orgId,
+        actorUserId: state.userId,
+        actorType: "user",
+        surface: "ui",
+        action: "location.relinked",
+        entityType: "location",
+        entityId: l.id,
+        before: { connectionId: null },
+        after: { connectionId: row!.id, reason: "google_account_reconnected" },
+      });
+    }
     return { connectionId: row!.id, email, created: !existing };
   });
 }

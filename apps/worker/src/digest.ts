@@ -75,6 +75,7 @@ const KIND_LABEL: Record<string, string> = {
   "media.customer_photo": "New customer photos",
   "geogrid.budget_exceeded": "Rank tracking budget reached",
   "google.access_lost": "Google access removed",
+  "location.moved": "Locations moved to another account",
 };
 
 export function renderDigest(
