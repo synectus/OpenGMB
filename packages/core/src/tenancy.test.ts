@@ -4,6 +4,7 @@ import { createDb, memberships, organizations, users, workspaces } from "@opengm
 import type { Db } from "@opengmb/db";
 import {
   AccessError,
+  NoMembershipError,
   OrgSelectionRequiredError,
   authorize,
   getActorContext,
@@ -201,6 +202,14 @@ describe("loadActor", () => {
         code: "FORBIDDEN",
       },
     );
+  });
+
+  it("FX9: no memberships -> NoMembershipError with the plain message 'No account'", async () => {
+    const userId = await makeUser(db);
+    const err = await loadActor(db, { userId, surface: "ui", actorType: "user" }).catch((e) => e);
+    expect(err).toBeInstanceOf(NoMembershipError);
+    expect(err).toBeInstanceOf(AccessError);
+    expect(err).toMatchObject({ code: "FORBIDDEN", message: "No account" });
   });
 
   it("two orgs and no orgId -> OrgSelectionRequiredError; with orgId it resolves", async () => {

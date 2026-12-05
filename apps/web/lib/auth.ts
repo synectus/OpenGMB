@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { redirect } from "next/navigation";
 import { nextCookies } from "better-auth/next-js";
 import {
   countBackupCodes,
@@ -6,12 +7,14 @@ import {
   getActorContext,
   hasCredentialPassword,
   isGoogleConfigured,
+  NoMembershipError,
   loadActor,
   viewAsActor,
   type Actor,
 } from "@opengmb/core";
 import { activeViewAs, type ActiveViewAs } from "@opengmb/core/view-as";
 import { createDb } from "@opengmb/db";
+import { resumePath } from "./sign-up-entry";
 
 // One pool and one auth instance per server process (survives dev hot reloads).
 // Built lazily so `next build` does not need a database.
@@ -68,7 +71,14 @@ export async function refuseWhileViewing(): Promise<Response | null> {
 }
 
 export async function actorContextFor(userId: string) {
-  return getActorContext(instance().db, await sessionActor(userId));
+  try {
+    return await getActorContext(instance().db, await sessionActor(userId));
+  } catch (e) {
+    // FX9: no membership left (account deleted, or removed). Every app page and the layout come through here, so one redirect
+    // replaces a throw during render. An invitee has none yet by design: /invite finishes it.
+    if (e instanceof NoMembershipError) redirect((await resumePath()) ? "/invite" : "/no-account");
+    throw e;
+  }
 }
 
 /** Unused backup codes for a signed-in user, or null when they have no two-factor. Only the number leaves the server. */
