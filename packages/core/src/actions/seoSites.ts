@@ -1,14 +1,16 @@
-import { and, count, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { locations, seoDomainSnapshots, seoRuns, seoSites, type Db, type Tx } from "@opengmb/db";
 import { AccessError, authorize, type Actor } from "../actor";
 import { DFS_COUNTRY_LOCATIONS } from "../config/dfs-locations";
-import { SEO_PRICES, SEO_RUNS, SEO_SITES } from "../config/seo";
+import { SEO_PRICES, SEO_SITES } from "../config/seo";
+import { orgDfsMode } from "../geogrid/drivers/source";
 import { CoreError } from "../errors";
-import { orgDfsMode, type RankSource } from "../geogrid/drivers/source";
 import { enqueueJob } from "../jobs";
 import { roleHasPermission } from "../permissions";
 import { defineAction } from "../registry";
+import { competitorsOut, readCompetitors } from "../seo/competitors/read";
+import { findCached } from "../seo/runs/find-cached";
 import { domainCacheKey, domainEstimateUsd } from "../seo/runs/estimate";
 import { SEO_RUNS_QUEUE } from "../seo/runs/run";
 import { loadWorkspace, priceInfo, priceLine, priceOf, priceOut, reserveSpend } from "../seo/runs/shared";
@@ -16,34 +18,16 @@ import { normalizeSiteDomain } from "../seo/sites/domain";
 import type { DomainOverview, RankedKeyword, TopPage } from "../seo/sites/map";
 
 const COUNTRIES = Object.keys(DFS_COUNTRY_LOCATIONS.codes) as [string, ...string[]];
-type SiteRow = typeof seoSites.$inferSelect;
+export type SiteRow = typeof seoSites.$inferSelect;
 
 const keyOf = (s: Pick<SiteRow, "workspaceId" | "domain" | "countryIso" | "languageCode">) => domainCacheKey(s);
 
 /** A site of this organization, with the caller's permission checked for its workspace. */
-async function loadSite(tx: Tx | Db, actor: Actor, siteId: string, permission: "geogrid:read" | "geogrid:manage"): Promise<SiteRow> {
+export async function loadSite(tx: Tx | Db, actor: Actor, siteId: string, permission: "geogrid:read" | "geogrid:manage"): Promise<SiteRow> {
   const [s] = await tx.select().from(seoSites).where(and(eq(seoSites.id, siteId), eq(seoSites.orgId, actor.orgId)));
   if (!s) throw new AccessError("NOT_FOUND", "Site not found");
   authorize(actor, permission, { workspaceId: s.workspaceId });
   return s;
-}
-
-/**
- * A stored result that makes a repeat free: a `done` run that is complete (note null, or no_data: DataForSEO has nothing and
- * Labs data is weekly) inside the cache window, a partial run inside the shorter partial window, or an in-flight run
- * (queued or running, not yet stale). Matched by cache key, so it is shared by the same workspace, domain, country and language only.
- */
-async function findCached(tx: Tx | Db, orgId: string, key: string, now: Date, source: RankSource) {
-  const since = new Date(now.getTime() - SEO_SITES.cacheDays * 86_400_000);
-  const inFlightSince = new Date(now.getTime() - SEO_RUNS.sweepQueuedAfterMs);
-  const candidates = await tx
-    .select({ id: seoRuns.id, status: seoRuns.status, createdAt: seoRuns.createdAt, note: seoRuns.note })
-    .from(seoRuns)
-    .where(and(eq(seoRuns.orgId, orgId), eq(seoRuns.kind, "domain"), eq(seoRuns.cacheKey, key), inArray(seoRuns.status, ["done", "queued", "running"]), eq(seoRuns.dataSource, source), gte(seoRuns.createdAt, since)))
-    .orderBy(desc(seoRuns.createdAt))
-    .limit(10);
-  const partialSince = new Date(now.getTime() - SEO_SITES.partialCacheHours * 3_600_000);
-  return candidates.find((c) => (c.status === "done" ? c.note === null || c.note === "no_data" || (c.note === "partial" && c.createdAt >= partialSince) : c.createdAt >= inFlightSince)) ?? null;
 }
 
 async function quoteOf(tx: Tx, actor: Actor, site: SiteRow) {
@@ -106,8 +90,8 @@ type RunRow = typeof seoRuns.$inferSelect;
 export const seoSitesGet = defineAction({
   name: "seo.sites.get",
   description:
-    "Read the websites (sites) saved for a client. Give exactly one of workspaceId or siteId. workspaceId: the workspace's sites with domain, country, last check date and estimated monthly organic visits; add domain (a web address or domain) to look up only that site. siteId: one site with its latest result (the newest finished check, even while a newer one runs): estimated monthly organic visits from Google (an estimate from DataForSEO, updated weekly), the number of keywords it ranks for and how many are in the top 3, 4 to 10, 11 to 20 and 21 to 100, the top 100 ranked keywords by estimated traffic and the top 50 pages; pending (a check that is queued or running now, else null); failed (the newest check failed, else null); the last 10 checks; and quote, the price of a check: chargedUsd in whole cents, 0 when a stored result under 7 days old (24 hours when it is partial) is reused or the organization's own DataForSEO key pays. quote and every chargedUsd are null without geogrid:cost (owner, admin, manager). Reads stored data only. Needs geogrid:read.",
-  input: z.object({ workspaceId: z.uuid().optional(), siteId: z.uuid().optional(), domain: z.string().trim().min(1).max(300).optional() }),
+    "Read the websites (sites) saved for a client. Give exactly one of workspaceId or siteId. workspaceId: the workspace's sites with domain, country, last check date and estimated monthly organic visits; add domain (a web address or domain) to look up only that site. siteId: one site with its latest result (the newest finished check, even while a newer one runs): estimated monthly organic visits from Google (an estimate from DataForSEO, updated weekly), the number of keywords it ranks for and how many are in the top 3, 4 to 10, 11 to 20 and 21 to 100, the top 100 ranked keywords by estimated traffic and the top 50 pages; pending (a check that is queued or running now, else null); failed (the newest check failed, else null); the last 10 checks; and quote, the price of a check: chargedUsd in whole cents, 0 when a stored result under 7 days old (24 hours when it is partial) is reused or the organization's own DataForSEO key pays. quote and every chargedUsd are null without geogrid:cost (owner, admin, manager). Add view \"competitors\" (with siteId) to read instead the site's competitor websites (not the Business Profile competitors of geogrid.competitors): the list, the latest suggestions (domain, shared keywords, average position, estimated visits, added), and the latest keyword gap (keywords where at least one competitor is in Google's top 10 and the site is not, with monthly searches, difficulty, each competitor's position, not in the top 10 or not known, and the site's own position when it is 11 to 100), each with pending, failed and its quote (null without geogrid:cost); the other fields are then empty. Reads stored data only. Needs geogrid:read.",
+  input: z.object({ workspaceId: z.uuid().optional(), siteId: z.uuid().optional(), domain: z.string().trim().min(1).max(300).optional(), view: z.enum(["overview", "competitors"]).optional() }),
   output: z.object({
     sites: z.array(listItemOut),
     site: siteOut.nullable(),
@@ -116,12 +100,15 @@ export const seoSitesGet = defineAction({
     failed: failedOut.nullable(),
     history: z.array(historyOut),
     quote: priceOut.nullable(),
+    /** Only with view "competitors" (and siteId); null otherwise. */
+    competitors: competitorsOut.nullable(),
   }),
   permission: "geogrid:read",
   kind: "read",
   async handler({ tx, actor }, input) {
     if (!!input.siteId === !!input.workspaceId) throw new CoreError("INVALID_INPUT", "Give exactly one of workspaceId or siteId");
     if (input.domain && !input.workspaceId) throw new CoreError("INVALID_INPUT", "domain goes with workspaceId");
+    if (input.view === "competitors" && !input.siteId) throw new CoreError("INVALID_INPUT", "view competitors goes with siteId");
     const showMoney = roleHasPermission(actor.role, "geogrid:cost");
     const { source } = await orgDfsMode(tx, actor.orgId);
     const charged = (r: RunRow) => (showMoney ? Number(r.chargedUsd ?? 0) : null);
@@ -140,7 +127,7 @@ export const seoSitesGet = defineAction({
       const filters = [eq(seoSites.orgId, actor.orgId), eq(seoSites.workspaceId, input.workspaceId)];
       if (input.domain) {
         const d = normalizeSiteDomain(input.domain);
-        if (!d.ok) return { sites: [], site: null, latest: null, pending: null, failed: null, history: [], quote: null };
+        if (!d.ok) return { sites: [], site: null, latest: null, pending: null, failed: null, history: [], quote: null, competitors: null };
         filters.push(eq(seoSites.domain, d.domain));
       }
       const base = tx.select().from(seoSites).where(and(...filters)).orderBy(desc(seoSites.createdAt));
@@ -166,10 +153,11 @@ export const seoSitesGet = defineAction({
         const run = runByKey.get(keyOf(s));
         return { ...shapeSite(s), lastCheckedAt: run?.completedAt ? run.completedAt.toISOString() : null, etv: run ? (etvByRun.get(run.id) ?? null) : null };
       });
-      return { sites: out, site: null, latest: null, pending: null, failed: null, history: [], quote: null };
+      return { sites: out, site: null, latest: null, pending: null, failed: null, history: [], quote: null, competitors: null };
     }
 
     const site = await loadSite(tx, actor, input.siteId!, "geogrid:read");
+    if (input.view === "competitors") return { sites: [], site: shapeSite(site), latest: null, pending: null, failed: null, history: [], quote: null, competitors: await readCompetitors(tx, actor, site) };
     const key = keyOf(site);
     // History is the site's checks of any data source: a switch between the organization's own key and ours hides nothing.
     const runs = await tx
@@ -205,7 +193,7 @@ export const seoSitesGet = defineAction({
         topPages: payload<{ total: number; items: TopPage[] }>("top_pages"),
       };
     }
-    return { sites: [], site: shapeSite(site), latest, pending, failed, history: runs.map(shapeRun), quote: showMoney ? await quoteOf(tx, actor, site) : null };
+    return { sites: [], site: shapeSite(site), latest, pending, failed, history: runs.map(shapeRun), quote: showMoney ? await quoteOf(tx, actor, site) : null, competitors: null };
   },
 });
 

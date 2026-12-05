@@ -99,7 +99,7 @@ export async function reserveSpend(
   tx: Tx,
   db: Db,
   actor: Actor,
-  p: { source: RankSource; byo: boolean; chargedUsd: number; providerUsd: number; kind: "seo_serp" | "seo_list_metrics" | "seo_domain" | "seo_planner"; now: Date },
+  p: { source: RankSource; byo: boolean; chargedUsd: number; providerUsd: number; kind: "seo_serp" | "seo_list_metrics" | "seo_domain" | "seo_competitors" | "seo_gap" | "seo_planner"; now: Date },
 ): Promise<string | null> {
   if (p.source !== "live" || p.byo) return null;
   try {

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PgBoss } from "pg-boss";
 import { createDb } from "@opengmb/db";
-import { enqueueJob } from "./jobs";
+import { enqueueJob, queueReady } from "./jobs";
+import { SEO_COMPETITOR_QUEUE } from "./seo/runs/run";
 
 const url = process.env.DATABASE_URL_TEST!;
 const { db, sql } = createDb(url);
@@ -35,5 +36,15 @@ describe("enqueueJob", () => {
     ).rejects.toThrow("rollback");
     expect(await count(ok)).toBe(1);
     expect(await count(bad)).toBe(0);
+  });
+});
+
+describe("queueReady", () => {
+  it("is false for a queue that does not exist and true once it does; send to a missing queue throws", async () => {
+    expect(await db.transaction((tx) => queueReady(tx, "no-such-queue"))).toBe(false);
+    await expect(db.transaction((tx) => enqueueJob(tx, "no-such-queue", {}))).rejects.toThrow();
+    expect(await db.transaction((tx) => queueReady(tx, Q))).toBe(true);
+    await boss.createQueue(SEO_COMPETITOR_QUEUE);
+    expect(await db.transaction((tx) => queueReady(tx, SEO_COMPETITOR_QUEUE))).toBe(true);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { SEO_PRICES, SEO_SERP, SEO_SITES } from "../../config/seo";
+import { SEO_COMPETITORS, SEO_PRICES, SEO_SERP, SEO_SITES } from "../../config/seo";
 import { chargeShownUsd } from "../money";
-import { domainCacheKey, domainEstimateUsd, listCacheKey, listEstimateUsd, plannerCacheKey, plannerEstimateUsd, serpCacheKey, serpEstimateUsd } from "./estimate";
+import { gapCacheKey, gapEstimateUsd, suggestCacheKey, suggestEstimateUsd, domainCacheKey, domainEstimateUsd, listCacheKey, listEstimateUsd, plannerCacheKey, plannerEstimateUsd, serpCacheKey, serpEstimateUsd } from "./estimate";
 
 describe("SEO2 estimates", () => {
   it("SERP: one page price per 10 results of depth", () => {
@@ -42,6 +42,26 @@ describe("SEO2 estimates", () => {
     expect(k).not.toBe(domainCacheKey({ ...base, countryIso: "GB" }));
     expect(k).not.toBe(domainCacheKey({ ...base, workspaceId: "w2" }));
     expect(k).not.toBe(domainCacheKey({ ...base, languageCode: "es" }));
+  });
+  it("SEO6 suggest and gap estimates come from config", () => {
+    const l = SEO_PRICES.labs;
+    expect(suggestEstimateUsd()).toBeCloseTo(l.perTaskUsd + (SEO_COMPETITORS.suggestions + 1) * l.perRowUsd, 8);
+    expect(gapEstimateUsd(3)).toBeCloseTo(6 * l.perTaskUsd + 6 * SEO_COMPETITORS.gapRowsPerCall * l.perRowUsd, 8);
+    console.log("shown", chargeShownUsd(suggestEstimateUsd(), 28), chargeShownUsd(gapEstimateUsd(3), 28), chargeShownUsd(gapEstimateUsd(5), 28));
+    expect(chargeShownUsd(suggestEstimateUsd(), 28)).toBe(0.02);
+    expect(chargeShownUsd(gapEstimateUsd(3), 28)).toBe(0.19);
+    expect(chargeShownUsd(gapEstimateUsd(5), 28)).toBe(0.31);
+  });
+  it("SEO6 gap key ignores order, case and repeats; changes with the set; suggest key has no set", () => {
+    const p = { workspaceId: "w", domain: "S.example", countryIso: "us", languageCode: "en" };
+    const a = gapCacheKey({ ...p, competitors: ["b.example", "a.example"] });
+    expect(gapCacheKey({ ...p, competitors: ["A.example", "b.example", "a.example"] })).toBe(a);
+    expect(gapCacheKey({ ...p, competitors: ["b.example", "a.example", "c.example"] })).not.toBe(a);
+    expect(a.startsWith("gap|")).toBe(true);
+    expect(a.endsWith("|top10")).toBe(true);
+    const s = suggestCacheKey(p);
+    expect(s.startsWith("competitors|")).toBe(true);
+    expect(s).not.toContain("a.example");
   });
 });
 

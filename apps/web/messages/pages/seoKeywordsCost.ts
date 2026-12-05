@@ -38,6 +38,7 @@ export default namespace({
       byo: "Checked daily on Google. Paid by your own DataForSEO key.",
     },
     sites: {
+      gapFailed: "The check failed. You were not charged.",
       cached: "Free now: stored result from {date}.",
       noData: "Google data has no rankings for this domain in {country}. This check cost {price}.",
       failed: "The check failed. You were not charged.",
@@ -83,6 +84,7 @@ export default namespace({
       byo: "Google पर रोज़ जाँच। भुगतान आपकी अपनी DataForSEO कुंजी से।",
     },
     sites: {
+      gapFailed: "जाँच पूरी नहीं हुई। आपसे कुछ चार्ज नहीं हुआ।",
       cached: "अभी मुफ़्त: {date} का सहेजा नतीजा।",
       noData: "Google डेटा में {country} में इस डोमेन की कोई रैंकिंग नहीं है। इस जाँच की लागत {price} रही।",
       failed: "जाँच पूरी नहीं हुई। आपसे कुछ चार्ज नहीं हुआ।",
@@ -128,6 +130,7 @@ export default namespace({
       byo: "Se consulta a diario en Google. Lo paga tu propia clave de DataForSEO.",
     },
     sites: {
+      gapFailed: "La comprobación falló. No se te cobró.",
       cached: "Gratis ahora: resultado guardado del {date}.",
       noData: "Los datos de Google no tienen posiciones para este dominio en {country}. Esta revisión costó {price}.",
       failed: "La revisión no terminó. No se te cobró nada.",

@@ -44,6 +44,8 @@ export const TITLE_OVERRIDES: Readonly<Record<string, string>> = {
   "seo.sites.save": "SEO sites: save",
   "seo.sites.remove": "SEO sites: remove",
   "seo.sites.refresh": "SEO sites: check domain (traffic, keywords, pages)",
+  "seo.competitors.update": "SEO competitor websites: add or remove",
+  "seo.competitors.run": "SEO competitor websites: suggest or check keyword gap",
   "seo.planner.get": "SEO service planner: get",
   "seo.planner.run": "SEO service planner: get search volumes",
 };
@@ -101,6 +103,8 @@ export const DESTRUCTIVE_ACTIONS: ReadonlySet<string> = new Set([
   "seo.lists.refresh", "seo.serp.check", "seo.lists.remove",
   // SEO5: a site check spends DataForSEO credit; removing a site deletes it
   "seo.sites.refresh", "seo.sites.remove",
+  // SEO6: removing a competitor website deletes it; a keyword gap check or suggestion spends DataForSEO credit
+  "seo.competitors.update", "seo.competitors.run",
   // SEO4: a planner run spends DataForSEO credit
   "seo.planner.run",
 ]);

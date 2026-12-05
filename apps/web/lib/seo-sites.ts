@@ -1,7 +1,7 @@
 // Pure display helpers for /seo/sites. No React; unit tested.
 import { enT, type Tr } from "./seo-keywords";
 
-export function sitesHref(p: { ws?: string; site?: string; location?: string; website?: string; country?: string; tab?: string } = {}): string {
+export function sitesHref(p: { ws?: string; site?: string; location?: string; website?: string; country?: string; tab?: string; gapSite?: string; gapShared?: string; all?: string } = {}): string {
   const q = new URLSearchParams();
   if (p.ws) q.set("ws", p.ws);
   if (p.site) q.set("site", p.site);
@@ -9,6 +9,9 @@ export function sitesHref(p: { ws?: string; site?: string; location?: string; we
   if (p.website) q.set("website", p.website);
   if (p.country) q.set("country", p.country);
   if (p.tab) q.set("tab", p.tab);
+  if (p.gapSite) q.set("gapSite", p.gapSite);
+  if (p.gapShared) q.set("gapShared", p.gapShared);
+  if (p.all) q.set("all", p.all);
   const s = q.toString();
   return s ? `/seo/sites?${s}` : "/seo/sites";
 }

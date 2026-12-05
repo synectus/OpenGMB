@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { SEO_PLANNER, SEO_PRICES, SEO_SERP, SEO_SITES } from "../../config/seo";
+import { SEO_COMPETITORS, SEO_PLANNER, SEO_PRICES, SEO_SERP, SEO_SITES } from "../../config/seo";
 import { normalizeSeed } from "../keywords/estimate";
 
 /** DataForSEO cost upper bound (USD, before markup) of one SERP view: one page per 10 results of depth. */
@@ -30,6 +30,26 @@ export function domainEstimateUsd(): number {
 /** One stored result per workspace, domain, country and language: another workspace never reuses it. */
 export function domainCacheKey(p: { workspaceId: string; domain: string; countryIso: string; languageCode: string }): string {
   return ["domain", p.workspaceId, p.domain.toLowerCase(), p.countryIso.toUpperCase(), p.languageCode.toLowerCase()].join("|");
+}
+
+/** Upper bound of one suggestions call: one Labs task returning at most suggestions + 1 items (the site itself comes back too). */
+export function suggestEstimateUsd(): number {
+  return SEO_PRICES.labs.perTaskUsd + (SEO_COMPETITORS.suggestions + 1) * SEO_PRICES.labs.perRowUsd;
+}
+
+/** Upper bound of one gap check: two Labs tasks per competitor, each returning at most gapRowsPerCall items. */
+export function gapEstimateUsd(competitors: number): number {
+  return 2 * competitors * SEO_PRICES.labs.perTaskUsd + 2 * competitors * SEO_COMPETITORS.gapRowsPerCall * SEO_PRICES.labs.perRowUsd;
+}
+
+export function suggestCacheKey(p: { workspaceId: string; domain: string; countryIso: string; languageCode: string }): string {
+  return ["competitors", p.workspaceId, p.domain.toLowerCase(), p.countryIso.toUpperCase(), p.languageCode.toLowerCase()].join("|");
+}
+
+/** The competitor set is part of the key, sorted and de-duplicated, so the same set in any order finds the same stored result. `top10` is the provider filter that would change the request. */
+export function gapCacheKey(p: { workspaceId: string; domain: string; countryIso: string; languageCode: string; competitors: string[] }): string {
+  const set = [...new Set(p.competitors.map((c) => c.trim().toLowerCase()))].sort();
+  return ["gap", p.workspaceId, p.domain.toLowerCase(), p.countryIso.toUpperCase(), p.languageCode.toLowerCase(), set.join(","), `top${SEO_COMPETITORS.competitorTop}`].join("|");
 }
 
 /** One Google Ads Live task whatever the number of keywords. */

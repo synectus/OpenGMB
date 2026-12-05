@@ -61,6 +61,9 @@ export const INTERNAL_ACTIONS: ReadonlySet<string> = new Set([
   "seo.sites.save",
   "seo.sites.remove",
   "seo.sites.refresh",
+  // SEO6: competitor websites and the keyword gap stay inside OpenGMB (DataForSEO is read, never written to).
+  "seo.competitors.update",
+  "seo.competitors.run",
   "seo.planner.run",
   "ai.draftPost",
   "ai.draftPostVariants",

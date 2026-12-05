@@ -228,6 +228,7 @@ async function seedTenant(opts: {
   await seed(db, tbl("seoSavedKeywords"), { ...c3, list_id: idOf(seoList) });
   const seoSerpRun = await seed(db, tbl("seoRuns"), c3, { kind: "serp" });
   const seoSite = await seed(db, tbl("seoSites"), c3, { domain: "isolation-seed.example", countryIso: "US" });
+  await seed(db, tbl("seoSiteCompetitors"), { ...c3, site_id: idOf(seoSite) }, { domain: "isolation-rival.example", source: "typed" });
   const reportDef = await seed(db, tbl("reportDefinitions"), c3);
   const reportRun = await seed(db, tbl("reportRuns"), { ...c3, definition_id: idOf(reportDef) });
   const share = await seed(db, tbl("reportShareLinks"), {

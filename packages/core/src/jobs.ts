@@ -25,6 +25,15 @@ export async function enqueueJob(
 }
 
 /**
+ * True when the queue exists. `send` on a missing queue throws (pg-boss 12 `Queue X does not exist`), so a caller that must not
+ * half-start work (a paid run that a newer worker alone may pick up) asks first and refuses with a plain message.
+ */
+export async function queueReady(tx: Tx | Db, name: string): Promise<boolean> {
+  const boss = new PgBoss({ db: fromDrizzle(tx, sql) });
+  return (await boss.getQueue(name)) !== null;
+}
+
+/**
  * Install the pg-boss schema (if missing) and create the given queues, then stop. The worker does
  * this at startup; scripts that enqueue before any worker has run against a fresh database (the
  * e2e seed) call it first.

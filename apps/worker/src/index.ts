@@ -28,6 +28,7 @@ import {
   SEO_KEYWORDS_SWEEP_QUEUE,
   SEO_KEYWORDS,
   SEO_RUNS,
+  SEO_COMPETITOR_QUEUE,
   SEO_RUNS_QUEUE,
   SEO_RUNS_SWEEP_QUEUE,
   runSeoJob,
@@ -520,6 +521,14 @@ await boss.work<{ runId: string }>(SEO_RUNS_QUEUE, async (jobs) => {
   for (const job of jobs) {
     const r = await runSeoJob(db, job.data.runId);
     console.log(`[worker] ${SEO_RUNS_QUEUE}: ${job.data.runId} ${r.outcome}`);
+  }
+});
+// SEO6: competitor suggestions and keyword gaps. Created only here, so a web release that is ahead of this worker refuses to start them.
+await boss.createQueue(SEO_COMPETITOR_QUEUE);
+await boss.work<{ runId: string }>(SEO_COMPETITOR_QUEUE, async (jobs) => {
+  for (const job of jobs) {
+    const r = await runSeoJob(db, job.data.runId);
+    console.log(`[worker] ${SEO_COMPETITOR_QUEUE}: ${job.data.runId} ${r.outcome}`);
   }
 });
 await boss.createQueue(SEO_RUNS_SWEEP_QUEUE);

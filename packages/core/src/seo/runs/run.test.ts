@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, platformDfsSpend, seoDomainSnapshots, seoKeywordLists, seoRuns, seoSavedKeywords, seoSites } from "@opengmb/db";
+import { createDb, platformDfsSpend, seoDomainSnapshots, seoKeywordLists, seoRuns, seoSavedKeywords, seoSiteCompetitors, seoSites } from "@opengmb/db";
 import { SEO_PLANNER, SEO_RUNS } from "../../config/seo";
 import { DfsRetryableError } from "../../geogrid/drivers/errors";
 import { MockGoogleClient } from "../../google/mock-client";
@@ -8,8 +8,9 @@ import { bumpCounter, readCounter } from "../../limits/counters";
 import { makeKit } from "../../testkit";
 import { plannerSelection, type PlannerResult } from "../planner/cells";
 import { ADS_COUNTER_KIND } from "../keywords/run";
-import { fixtureKeywordTransport, type SeoRunTransport } from "../keywords/transport";
+import { fixtureKeywordTransport, liveKeywordTransport, type SeoRunTransport } from "../keywords/transport";
 import { runSeoJob, sweepStaleSeoRuns } from "./run";
+import { runGapCalls, runSuggestCall } from "../competitors/run-competitors";
 
 vi.setConfig({ testTimeout: 30_000 });
 const url = process.env.DATABASE_URL_TEST;
@@ -409,6 +410,200 @@ describe("SEO2 paid run job", () => {
     const r = await reload(run.id);
     expect(r).toMatchObject({ status: "failed", error: "stale" });
     expect(Number(r.chargedUsd)).toBe(0);
+  });
+});
+
+const COMP = ["rival-a.example", "rival-b.example", "rival-c.example"];
+/** SEO6: a competitor_suggest or keyword_gap run with its frozen set. */
+async function mkComp(kind: "competitor_suggest" | "keyword_gap", p: { dataSource?: "fixture" | "live"; byo?: boolean; withSpend?: boolean; competitors?: string[] } = {}) {
+  const org = await kit.makeOrg();
+  const [site] = await db.insert(seoSites).values({ orgId: org.orgId, workspaceId: org.a, domain: "riverside.harbourlight.example", countryIso: "US", languageCode: "en" }).returning();
+  const comps = p.competitors ?? COMP;
+  const comp = await db.insert(seoSiteCompetitors).values(comps.map((domain) => ({ orgId: org.orgId, workspaceId: org.a, siteId: site!.id, domain, source: "typed" as const }))).returning();
+  let spendId: string | null = null;
+  if (p.withSpend) spendId = (await db.insert(platformDfsSpend).values({ kind: kind === "keyword_gap" ? "seo_gap" : "seo_competitors", costUsd: "0.1440" }).returning({ id: platformDfsSpend.id }))[0]!.id;
+  const [run] = await db.insert(seoRuns).values({
+    orgId: org.orgId, workspaceId: org.a, siteId: site!.id, kind, targetDomain: site!.domain, countryIso: "US", languageCode: "en",
+    cacheKey: `${kind}|${Math.random()}`, dataSource: p.dataSource ?? "fixture", byo: p.byo ?? false, status: "queued",
+    estimateChargeUsd: "0.2000", providerEstimateUsd: "0.144000", spendId, result: kind === "keyword_gap" ? { competitors: comps } : {},
+  }).returning();
+  return { org, site: site!, comp, run: run! };
+}
+/** Fixture answers with a cost per call; calls whose target1 is in `fail` throw (every call when `all`), `empty` answers with no rows. */
+function gapT(p: { cost?: number; fail?: { target1: string; intersections: boolean }[]; all?: boolean; empty?: boolean; suggestEmpty?: boolean; calls?: { n: number } } = {}): SeoRunTransport {
+  const fx = fixtureKeywordTransport();
+  return {
+    ...fx,
+    fixture: false,
+    labsCompetitors: async (q) => {
+      if (p.calls) p.calls.n++;
+      if (p.all) throw new DfsRetryableError(50000, "down");
+      const r = await fx.labsCompetitors(q);
+      return { result: p.suggestEmpty ? { total_count: 1, items: (r.result as { items: unknown[] }).items.slice(0, 1) } : r.result, costUsd: p.cost ?? 0 };
+    },
+    labsIntersection: async (q) => {
+      if (p.calls) p.calls.n++;
+      if (p.all || p.fail?.some((f) => f.target1 === q.target1 && f.intersections === q.intersections)) throw new DfsRetryableError(50000, "down");
+      if (p.empty) return { result: { total_count: 0, items: [] }, costUsd: p.cost ?? 0 };
+      return { ...(await fx.labsIntersection(q)), costUsd: p.cost ?? 0 };
+    },
+  };
+}
+
+describe("SEO6 competitor suggestions and keyword gap job", () => {
+  it("1. suggest, fixture: done, one snapshot with 10 items and not the site itself, charge 0", async () => {
+    const { run, site } = await mkComp("competitor_suggest");
+    expect(await runSeoJob(db, run.id, { now: freshNow() })).toEqual({ outcome: "done" });
+    expect(await reload(run.id)).toMatchObject({ status: "done", note: null });
+    const snaps = await snapsOf(run.id);
+    expect(snaps.map((x) => x.kind)).toEqual(["competitor_suggestions"]);
+    const items = (snaps[0]!.payload as { items: { domain: string }[] }).items;
+    expect(items).toHaveLength(10);
+    expect(items.some((i) => i.domain === site.domain)).toBe(false);
+    expect(Number((await reload(run.id)).chargedUsd)).toBe(0);
+  });
+
+  it("2. gap, fixture, 3 frozen competitors: done, one snapshot, every row has 3 cells, no requested key", async () => {
+    const { run } = await mkComp("keyword_gap");
+    expect(await runSeoJob(db, run.id, { now: freshNow() })).toEqual({ outcome: "done" });
+    const r = await reload(run.id);
+    expect(r.result).toEqual({ competitors: COMP });
+    expect(r.result).not.toHaveProperty("requested");
+    const snaps = await snapsOf(run.id);
+    expect(snaps.map((x) => x.kind)).toEqual(["keyword_gap"]);
+    const rows = (snaps[0]!.payload as { rows: { cells: unknown[] }[] }).rows;
+    console.log("gap fixture rows", rows.length);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.cells).toHaveLength(3);
+  });
+
+  it("3. gap, competitor 2's behind call throws: done partial, missing listed, competitors kept, cost is the 5 answered calls", async () => {
+    const { run } = await mkComp("keyword_gap", { dataSource: "live", withSpend: true });
+    const t = gapT({ cost: 0.01, fail: [{ target1: COMP[1]!, intersections: true }] });
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: t })).toEqual({ outcome: "done" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "done", note: "partial", result: { competitors: COMP, missing: [COMP[1]] } });
+    expect(Number(r.providerCostUsd)).toBeCloseTo(0.05, 6);
+    const rows = ((await snapsOf(run.id))[0]!.payload as { rows: { cells: { state: string }[] }[] }).rows;
+    expect(rows.every((x) => x.cells[1]!.state !== "not_top10")).toBe(true);
+  });
+
+  it("4. gap, all 6 calls throw: failed, charge 0, no snapshot, the asked set stays on the row", async () => {
+    const { run } = await mkComp("keyword_gap", { dataSource: "live", withSpend: true });
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: gapT({ all: true }) })).toEqual({ outcome: "failed" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "failed", result: { competitors: COMP } });
+    expect(Number(r.chargedUsd)).toBe(0);
+    expect(await snapsOf(run.id)).toHaveLength(0);
+  });
+
+  it("5. gap, every call answers with no rows: done no_data, charged with markup (not above the estimate), a snapshot with no rows", async () => {
+    const { run } = await mkComp("keyword_gap", { dataSource: "live", withSpend: true });
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: gapT({ cost: 0.012, empty: true }) })).toEqual({ outcome: "done" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "done", note: "no_data" });
+    expect(Number(r.chargedUsd)).toBeGreaterThan(0);
+    expect(Number(r.chargedUsd)).toBeLessThanOrEqual(0.2);
+    expect((await snapsOf(run.id))[0]!.payload).toMatchObject({ rows: [] });
+  });
+
+  it("6. suggest, only the site itself comes back: done no_data, charged, items empty", async () => {
+    const { run } = await mkComp("competitor_suggest", { dataSource: "live", withSpend: true });
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: gapT({ cost: 0.012, suggestEmpty: true }) })).toEqual({ outcome: "done" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "done", note: "no_data" });
+    expect(Number(r.chargedUsd)).toBeGreaterThan(0);
+    expect((await snapsOf(run.id))[0]!.payload).toMatchObject({ items: [] });
+  });
+
+  it("7. the site and one competitor are deleted while the check runs: the run settles with its frozen set, site_id null", async () => {
+    const { run, site, comp } = await mkComp("keyword_gap", { dataSource: "live", withSpend: true });
+    const t = gapT({ cost: 0.01 });
+    const deleting: SeoRunTransport = {
+      ...t,
+      labsIntersection: async (q) => {
+        await db.delete(seoSiteCompetitors).where(eq(seoSiteCompetitors.id, comp[0]!.id));
+        await db.delete(seoSites).where(eq(seoSites.id, site.id));
+        return t.labsIntersection(q);
+      },
+    };
+    expect(await runSeoJob(db, run.id, { now: freshNow(), transport: deleting })).toEqual({ outcome: "done" });
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "done", siteId: null, result: { competitors: COMP } });
+    expect(await snapsOf(run.id)).toHaveLength(1);
+  });
+
+  it("8. BYO: the org's key signs the calls, charge 0; a removed key fails the run as byo_key_missing without a request", async () => {
+    const { run, org } = await mkComp("keyword_gap", { dataSource: "live", byo: true });
+    const login = `byo-${Math.random().toString(36).slice(2, 8)}@example.com`;
+    await kit.run(org.owner, "geogrid.byoKey.set", { login, password: `pw-${Math.random()}-SECRET` });
+    const logins: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+      const u = new URL(String(input));
+      if (!u.hostname.endsWith("dataforseo.com")) throw new Error(`unexpected request to ${u.hostname}`);
+      logins.push(Buffer.from(String((init?.headers as Record<string, string>).authorization).replace("Basic ", ""), "base64").toString().split(":")[0]!);
+      const body = (JSON.parse(String(init!.body)) as Record<string, unknown>[])[0]!;
+      const fx = await fixtureKeywordTransport().labsIntersection({ target1: String(body.target1), target2: String(body.target2), intersections: body.intersections === true, filters: [], locationCode: 2840, languageCode: "en", limit: 100, orderBy: [] });
+      return new Response(JSON.stringify({ status_code: 20000, tasks: [{ status_code: 20000, cost: 0.02, result: [fx.result] }] }));
+    });
+    expect(await runSeoJob(db, run.id, { now: freshNow() })).toEqual({ outcome: "done" });
+    expect(logins).toHaveLength(6);
+    expect(new Set(logins)).toEqual(new Set([login]));
+    expect(Number((await reload(run.id)).chargedUsd)).toBe(0);
+    const gone = await mkComp("keyword_gap", { dataSource: "live", byo: true });
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("no request may be made");
+    });
+    expect(await runSeoJob(db, gone.run.id, { now: freshNow() })).toEqual({ outcome: "failed" });
+    expect(await reload(gone.run.id)).toMatchObject({ status: "failed", error: "byo_key_missing" });
+  });
+
+  it("9. a stale running gap run is reclaimed; a late settle from an older claim inserts no snapshot", async () => {
+    const { run } = await mkComp("keyword_gap");
+    const t0 = freshNow();
+    await db.update(seoRuns).set({ status: "running", startedAt: new Date(t0.getTime() - SEO_RUNS.staleRunningMs - 1000) }).where(eq(seoRuns.id, run.id));
+    const fx = fixtureKeywordTransport();
+    const slow: SeoRunTransport = {
+      ...fx,
+      labsIntersection: async (q) => {
+        await db.update(seoRuns).set({ startedAt: new Date(t0.getTime() + 1000) }).where(eq(seoRuns.id, run.id));
+        return fx.labsIntersection(q);
+      },
+    };
+    expect(await runSeoJob(db, run.id, { now: t0, transport: slow })).toEqual({ outcome: "not_queued" });
+    expect(await snapsOf(run.id)).toHaveLength(0);
+  });
+
+  it("10. the sweep fails a stale queued gap run with charge 0", async () => {
+    const { run, org } = await mkComp("keyword_gap", { dataSource: "live", withSpend: true });
+    const now = freshNow();
+    await db.update(seoRuns).set({ createdAt: new Date(now.getTime() - SEO_RUNS.sweepQueuedAfterMs - 60_000) }).where(eq(seoRuns.id, run.id));
+    expect((await sweepStaleSeoRuns(db, { now, orgIds: [org.orgId] })).failed).toBe(1);
+    const r = await reload(run.id);
+    expect(r).toMatchObject({ status: "failed", error: "stale" });
+    expect(Number(r.chargedUsd)).toBe(0);
+  });
+
+  it("11. what is sent to DataForSEO: the exact bodies and paths, no clickstream", async () => {
+    const sent: { path: string; body: Record<string, unknown> }[] = [];
+    const capture = (async (input: string | URL, init?: RequestInit) => {
+      sent.push({ path: new URL(String(input)).pathname, body: (JSON.parse(String(init!.body)) as Record<string, unknown>[])[0]! });
+      return new Response(JSON.stringify({ status_code: 20000, tasks: [{ status_code: 20000, cost: 0.0103, result: [{ total_count: 0, items: [] }] }] }));
+    }) as typeof fetch;
+    const t = liveKeywordTransport({ fetch: capture, credentials: async () => ({ login: "x", password: "y" }) });
+    const place = { targetDomain: "site.example", locationCode: 2840, languageCode: "en" };
+    await runGapCalls(t, place, ["rival.example"]);
+    await runSuggestCall(t, place);
+    const order = ["first_domain_serp_element.etv,desc", "first_domain_serp_element.rank_group,asc", "keyword_data.keyword_info.search_volume,desc"];
+    const top = ["first_domain_serp_element.rank_group", "<=", 10];
+    const common = { target1: "rival.example", target2: "site.example", location_code: 2840, language_code: "en", item_types: ["organic"], limit: 100, order_by: order };
+    const gap = sent.filter((x) => x.path === "/v3/dataforseo_labs/google/domain_intersection/live");
+    expect(gap).toHaveLength(2);
+    expect(gap.map((g) => g.body)).toContainEqual({ ...common, intersections: false, filters: [top] });
+    expect(gap.map((g) => g.body)).toContainEqual({ ...common, intersections: true, filters: [top, "and", ["second_domain_serp_element.rank_group", ">", 10]] });
+    const sug = sent.find((x) => x.path === "/v3/dataforseo_labs/google/competitors_domain/live")!;
+    expect(sug.body).toEqual({ target: "site.example", location_code: 2840, language_code: "en", item_types: ["organic"], exclude_top_domains: true, limit: 11, order_by: ["intersections,desc", "avg_position,asc"] });
+    expect(sent.some((x) => JSON.stringify(x.body).includes("include_clickstream_data"))).toBe(false);
   });
 });
 

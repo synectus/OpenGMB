@@ -8,6 +8,7 @@ import { parseSerpTaskGet } from "../../geogrid/drivers/dataforseo";
 import { serpFixtureItems, type DfsTaskGetResponse } from "../../geogrid/drivers/fixtures";
 import type { RankedResult } from "../../geogrid/drivers/types";
 import { fixtureDomainOverview, fixtureRankedKeywords, fixtureRelevantPages } from "../sites/fixtures";
+import { fixtureCompetitorsDomain, fixtureDomainIntersection } from "../competitors/fixtures";
 import { fixtureAdsItem, fixtureGeoRows, fixtureLabsItem, fixtureLabsItems, type AdsItem, type GeoRow } from "./fixtures";
 
 export type { AdsItem, GeoRow };
@@ -44,7 +45,14 @@ export type SeoRunTransport = KeywordTransport & {
   }): Promise<{ results: RankedResult[]; costUsd: number }>;
   /** One Labs Live call about a domain (SEO5). Never asks for clickstream data (it doubles the price). */
   labsDomain(kind: LabsDomainKind, q: LabsDomainQuery): Promise<{ result: unknown; costUsd: number }>;
+  /** SEO6: Labs competitors_domain, Live. `result` is `tasks[0].result[0]`, parsed by seo/competitors/map.ts. */
+  labsCompetitors(q: LabsCompetitorsQuery): Promise<{ result: unknown; costUsd: number }>;
+  /** SEO6: Labs domain_intersection, Live (two domains per call). */
+  labsIntersection(q: LabsIntersectionQuery): Promise<{ result: unknown; costUsd: number }>;
 };
+
+export type LabsCompetitorsQuery = { target: string; locationCode: number; languageCode: string; limit: number; orderBy: string[] };
+export type LabsIntersectionQuery = { target1: string; target2: string; intersections: boolean; filters: unknown[]; locationCode: number; languageCode: string; limit: number; orderBy: string[] };
 
 /** The three Labs domain answers (SEO5): `result` is `tasks[0].result[0]`, parsed by seo/sites/map.ts. */
 export type LabsDomainKind = "overview" | "ranked_keywords" | "relevant_pages";
@@ -143,6 +151,36 @@ export function liveKeywordTransport(opts: { fetch?: typeof fetch; credentials?:
       // No reported cost: count the configured price so platform-cap accounting is never skipped.
       return { result, costUsd: cost ?? SEO_PRICES.labs.perTaskUsd + count * SEO_PRICES.labs.perRowUsd };
     },
+    async labsCompetitors(q) {
+      const { task, cost } = await call(SEO_ENDPOINTS.labsCompetitorsDomain, {
+        target: q.target,
+        location_code: q.locationCode,
+        language_code: q.languageCode,
+        item_types: ["organic"],
+        exclude_top_domains: true,
+        limit: q.limit,
+        order_by: q.orderBy,
+      });
+      const result = task.result?.[0] ?? null;
+      const count = Array.isArray((result as { items?: unknown[] } | null)?.items) ? (result as { items: unknown[] }).items.length : 0;
+      return { result, costUsd: cost ?? SEO_PRICES.labs.perTaskUsd + count * SEO_PRICES.labs.perRowUsd };
+    },
+    async labsIntersection(q) {
+      const { task, cost } = await call(SEO_ENDPOINTS.labsDomainIntersection, {
+        target1: q.target1,
+        target2: q.target2,
+        location_code: q.locationCode,
+        language_code: q.languageCode,
+        intersections: q.intersections,
+        item_types: ["organic"],
+        filters: q.filters,
+        limit: q.limit,
+        order_by: q.orderBy,
+      });
+      const result = task.result?.[0] ?? null;
+      const count = Array.isArray((result as { items?: unknown[] } | null)?.items) ? (result as { items: unknown[] }).items.length : 0;
+      return { result, costUsd: cost ?? SEO_PRICES.labs.perTaskUsd + count * SEO_PRICES.labs.perRowUsd };
+    },
     async adsLocations(countryIso) {
       const { task } = await call(`${SEO_ENDPOINTS.adsLocations}${countryIso.toLowerCase()}`, null);
       return (task.result ?? []) as GeoRow[];
@@ -171,6 +209,12 @@ export function fixtureKeywordTransport(): SeoRunTransport {
     async labsDomain(kind, q) {
       const result = kind === "overview" ? fixtureDomainOverview() : kind === "ranked_keywords" ? fixtureRankedKeywords(q.target, q.limit) : fixtureRelevantPages(q.target, q.limit);
       return { result, costUsd: 0 };
+    },
+    async labsCompetitors(q) {
+      return { result: fixtureCompetitorsDomain(q.target, q.limit), costUsd: 0 };
+    },
+    async labsIntersection(q) {
+      return { result: fixtureDomainIntersection(q), costUsd: 0 };
     },
     async adsLocations(countryIso) {
       return fixtureGeoRows(countryIso);

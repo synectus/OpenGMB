@@ -16,12 +16,18 @@ import { workerAudit } from "../../reviews/reply-state";
 import { isAdsKeyword } from "../ported/openseo/ads-keyword";
 import { mapLabsItems } from "../ported/openseo/labs-items";
 import { adsMinuteFull, adsScope, takeSlotWithWait, type KeywordRunDeps, type SeoKeywordRow } from "../keywords/run";
+import { runGapCalls, runSuggestCall, type CompetitorSnapshot } from "../competitors/run-competitors";
 import { fillCells, type PlannerResult } from "../planner/cells";
 import { runDomainCalls, type DomainSnapshot } from "../sites/run-domain";
 import { fixtureKeywordTransport, liveKeywordTransport, type SeoRunTransport } from "../keywords/transport";
 
 export const SEO_RUNS_QUEUE = "seo.paid-run";
 export const SEO_RUNS_SWEEP_QUEUE = "seo.paid-run-sweep";
+/**
+ * SEO6 competitor suggestions and keyword gaps. A queue only the SEO6 worker creates and works: the worker that predates SEO6
+ * would run such a run as a keyword list refresh (its final `else`), so a run of these kinds is never put on SEO_RUNS_QUEUE.
+ */
+export const SEO_COMPETITOR_QUEUE = "seo.competitor-run";
 
 export type SeoRunDeps = Omit<KeywordRunDeps, "transport"> & { transport?: SeoRunTransport };
 export type SeoRunOutcome = { outcome: "done" | "failed" | "deferred" | "not_queued" };
@@ -39,7 +45,7 @@ function missingKeyTransport(): SeoRunTransport {
   const fail = async (): Promise<never> => {
     throw Object.assign(new Error("The organization's DataForSEO key was removed after this request"), { name: "byo_key_missing" });
   };
-  return { labs: fail, labsOverview: fail, serpLive: fail, adsVolume: fail, adsLocations: fail, labsDomain: fail };
+  return { labs: fail, labsOverview: fail, serpLive: fail, adsVolume: fail, adsLocations: fail, labsDomain: fail, labsCompetitors: fail, labsIntersection: fail };
 }
 
 async function enqueueLater(db: Db, runId: string, seconds: number, deps: SeoRunDeps): Promise<void> {
@@ -95,7 +101,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
   let result: Record<string, unknown> = {};
   let listRows: Map<string, SeoKeywordRow> | null = null;
   const locationCode = DFS_COUNTRY_LOCATIONS.codes[run.countryIso]!;
-  let snapshots: DomainSnapshot[] = [];
+  let snapshots: (DomainSnapshot | CompetitorSnapshot)[] = [];
 
   if (run.kind === "domain") {
     // Three Labs calls at once, no transaction open. A failed call is `missing`; the run fails only when all three fail.
@@ -109,6 +115,24 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
       if (d.noData) resultNote = "no_data";
       else if (d.missing.length > 0) resultNote = "partial";
       result = d.missing.length > 0 ? { missing: d.missing } : {};
+    }
+  } else if (run.kind === "competitor_suggest" || run.kind === "keyword_gap") {
+    // The set was frozen on the run row when the check was requested; the live competitor list is never read here.
+    const place = { targetDomain: run.targetDomain!, locationCode, languageCode: run.languageCode };
+    const set = run.kind === "keyword_gap" ? [...new Set(((run.result as { competitors?: unknown }).competitors as unknown[] | undefined)?.filter((c): c is string => typeof c === "string") ?? [])] : [];
+    if (run.kind === "keyword_gap" && set.length === 0) error = "no_competitors";
+    else {
+      const c = run.kind === "keyword_gap" ? await runGapCalls(transport, place, set) : await runSuggestCall(transport, place);
+      providerTotal += c.providerTotal;
+      for (const e of c.errors) note(e);
+      if (c.missing.length > 0) console.log(`[seo-runs] ${run.kind} run ${runId} missing=${c.missing.length} errors=${c.errors.map((e) => (e instanceof Error ? e.name : "error")).join(",")}`);
+      error = c.error;
+      if (!error) {
+        snapshots = c.snapshots;
+        if (c.noData) resultNote = "no_data";
+        else if (c.missing.length > 0) resultNote = "partial";
+        result = run.kind === "keyword_gap" ? { competitors: set, ...(c.missing.length > 0 ? { missing: c.missing } : {}) } : {};
+      }
     }
   } else if (run.kind === "serp") {
     try {
@@ -196,7 +220,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
   if (accountError && !byo) {
     const e = accountError as DfsAccountError;
     await (deps.alert ?? sendAlert)(
-      `SEO ${run.kind === "serp" ? "Google results" : run.kind === "domain" ? "domain overview" : run.kind === "planner" ? "service planner" : "keyword list"}: DataForSEO refused our account (${e.code})`,
+      `SEO ${{ serp: "Google results", domain: "domain overview", competitor_suggest: "competitor websites", keyword_gap: "keyword gap", planner: "service planner", list_metrics: "keyword list" }[run.kind]}: DataForSEO refused our account (${e.code})`,
       `Run ${runId} could not be completed: ${e.message}. Check the balance, the daily cost limit and the IP whitelist in the DataForSEO dashboard.`,
     ).catch((err) => console.error("[seo-runs] alert failed", err));
   }
@@ -216,7 +240,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
       .set({
         status: failed ? "failed" : "done",
         // A failed run keeps what it was requested for, so the history still says where it was to search.
-        result: failed ? (run.kind === "serp" ? { searched: (run.result as { searched?: unknown }).searched ?? null } : run.kind === "planner" ? run.result : {}) : result,
+        result: failed ? (run.kind === "serp" ? { searched: (run.result as { searched?: unknown }).searched ?? null } : run.kind === "keyword_gap" ? { competitors: (run.result as { competitors?: unknown }).competitors ?? [] } : run.kind === "planner" ? run.result : {}) : result,
         error,
         note: resultNote,
         providerCostUsd: providerTotal.toFixed(6),
@@ -251,7 +275,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
     }
     if (live) {
       if (run.spendId) await tx.update(platformDfsSpend).set({ costUsd: providerTotal.toFixed(4) }).where(eq(platformDfsSpend.id, run.spendId));
-      await debit(tx, { orgId: run.orgId, reason: "scan", refId: `${{ serp: "seo_serp", list_metrics: "seo_list", domain: "seo_domain", planner: "seo_planner" }[run.kind]}:${run.id}`, microUsd: usdToMicro(charged), now });
+      await debit(tx, { orgId: run.orgId, reason: "scan", refId: `${{ serp: "seo_serp", list_metrics: "seo_list", domain: "seo_domain", competitor_suggest: "seo_competitors", keyword_gap: "seo_gap", planner: "seo_planner" }[run.kind]}:${run.id}`, microUsd: usdToMicro(charged), now });
     }
     await workerAudit(tx, run.orgId)({
       action: failed ? "seo.run.failed" : "seo.run.done",

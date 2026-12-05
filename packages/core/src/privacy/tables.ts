@@ -48,6 +48,7 @@ export const INCLUDED_TABLES: readonly IncludedTable[] = [
   { table: "seo_runs", scope: { kind: "workspace" } },
   { table: "seo_saved_keywords", scope: { kind: "workspace" } },
   { table: "seo_keyword_lists", scope: { kind: "workspace" } },
+  { table: "seo_site_competitors", scope: { kind: "workspace" } },
   { table: "seo_sites", scope: { kind: "workspace" } },
   { table: "ai_visibility_settings", scope: { kind: "location" } },
   { table: "location_data_access", scope: { kind: "location" } },

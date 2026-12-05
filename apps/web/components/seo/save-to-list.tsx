@@ -9,7 +9,7 @@ import { buttonClass, ErrorText, inputClass } from "../ui";
 
 export type ListChoice = { id: string; name: string };
 
-/** Saves the ticked keywords of a research result to a list of the same client and place, or to a new one. Free: the numbers are copied from the run when there is one. */
+/** Saves the ticked keywords of a research result to a list of the same client and place, or to a new one. Free: the numbers are copied from the run, when there is one. */
 export function SaveToList({
   workspaceId,
   runId,
@@ -20,7 +20,7 @@ export function SaveToList({
   keywords,
 }: {
   workspaceId: string;
-  /** The research run the numbers are copied from; absent for keywords saved without numbers (the planner). */
+  /** The research run the numbers are copied from; absent for keywords saved without numbers (the planner) or from elsewhere. */
   runId?: string;
   countryIso: string;
   city: string | null;

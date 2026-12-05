@@ -10,7 +10,7 @@ export const SEO_PRICES = {
     perTaskUsd: 0.012,
     perRowUsd: 0.00012,
     sourceUrl: "https://dataforseo.com/pricing/dataforseo-labs/dataforseo-google-api",
-    verifiedOn: "2026-11-15",
+    verifiedOn: "2026-11-18",
   },
   googleAdsLive: {
     /** Keywords Data, Google Ads, Live: $0.09 per task, up to 1,000 keywords per task. */
@@ -43,6 +43,9 @@ export const SEO_ENDPOINTS = {
   labsDomainOverview: "/v3/dataforseo_labs/google/domain_rank_overview/live",
   labsRankedKeywords: "/v3/dataforseo_labs/google/ranked_keywords/live",
   labsRelevantPages: "/v3/dataforseo_labs/google/relevant_pages/live",
+  /** Labs competitors and gap, Live (SEO6). Priced by SEO_PRICES.labs: not on the pricing page's Exceptions list (read 2026-11-18). */
+  labsCompetitorsDomain: "/v3/dataforseo_labs/google/competitors_domain/live",
+  labsDomainIntersection: "/v3/dataforseo_labs/google/domain_intersection/live",
   /** + lowercase ISO country code; free (Task 0 feasibility). */
   adsLocations: "/v3/keywords_data/google_ads/locations/",
   docsUrl: "https://docs.dataforseo.com/v3/dataforseo_labs/google/keyword_suggestions/live/",
@@ -106,6 +109,15 @@ export const SEO_SITES = {
   partialCacheHours: 24,
   historyShown: 10,
   languageCode: "en",
+} as const;
+
+/** SEO6 competitor websites and keyword gap (our own choices). Cache windows are SEO_SITES.cacheDays / partialCacheHours. */
+export const SEO_COMPETITORS = {
+  maxPerSite: 5,
+  suggestions: 10,
+  gapRowsPerCall: 100,
+  competitorTop: 10,
+  rowsShown: 100,
 } as const;
 
 /** SEO4 service x city planner (our own choices). One Google Ads task per run; data is monthly, so 7 days matches SEO1 and SEO2. */

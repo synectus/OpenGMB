@@ -30,3 +30,6 @@ export function normalizeSiteDomain(input: string): SiteDomainResult {
   if (/^\d+$/.test(labels[labels.length - 1]!)) return { ok: false, reason: "An IP address is not a website name" };
   return { ok: true, domain: ascii };
 }
+
+/** True when `domain` is a subdomain of `site` (both normalised): the dot boundary matters, `notsite.example` is not part of `site.example`. */
+export const isSubdomainOf = (domain: string, site: string) => domain.endsWith(`.${site}`);

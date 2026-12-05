@@ -32,6 +32,8 @@ describe("ported code is attributed", () => {
       path.join(root, "packages/core/src/actions/seoLists.ts"),
       path.join(root, "packages/core/src/actions/seoSerp.ts"),
       path.join(root, "packages/core/src/actions/seoSites.ts"),
+      path.join(root, "packages/core/src/actions/seoCompetitors.ts"),
+      path.join(root, "packages/core/src/seo/competitors"),
       path.join(root, "packages/core/src/actions/seoPlanner.ts"),
       path.join(root, "packages/core/src/seo/planner"),
     ];

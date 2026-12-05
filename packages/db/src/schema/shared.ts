@@ -2051,7 +2051,24 @@ export const seoSites = pgTable(
   (t) => [uniqueIndex("seo_sites_ws_domain_unique").on(t.workspaceId, t.domain), index("seo_sites_org_idx").on(t.orgId)],
 );
 
-export const seoRunKinds = ["serp", "list_metrics", "domain", "planner"] as const;
+export const seoSiteCompetitorSources = ["suggested", "typed"] as const;
+/** SEO6: a competitor website of a saved site. Free; the paid checks freeze the set on their run row. */
+export const seoSiteCompetitors = pgTable(
+  "seo_site_competitors",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: orgId(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    siteId: uuid("site_id").notNull().references(() => seoSites.id, { onDelete: "cascade" }),
+    domain: text("domain").notNull(),
+    source: text("source", { enum: seoSiteCompetitorSources }).notNull(),
+    createdBy: text("created_by"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("seo_site_competitors_site_domain_unique").on(t.siteId, t.domain), index("seo_site_competitors_org_idx").on(t.orgId)],
+);
+
+export const seoRunKinds = ["serp", "list_metrics", "domain", "competitor_suggest", "keyword_gap", "planner"] as const;
 /** SEO2: a paid SEO call (SERP view or list refresh). Same lifecycle and money columns as seo_keyword_research_runs. */
 export const seoRuns = pgTable(
   "seo_runs",
@@ -2081,7 +2098,7 @@ export const seoRuns = pgTable(
     providerCostUsd: numeric("provider_cost_usd", { precision: 12, scale: 6 }),
     chargedUsd: numeric("charged_usd", { precision: 12, scale: 4 }),
     spendId: uuid("spend_id"),
-    /** serp: { items, own }; list_metrics: { keywords }; domain: { missing?: string[] }; planner: PlannerResult (services, cities, keywords, cells) */
+    /** serp: { items, own }; list_metrics: { keywords }; domain: { missing?: string[] }; competitor_suggest: {}; keyword_gap: { competitors: string[]; missing?: string[] } (never a `requested` key: the pre-SEO6 worker reads it); planner: PlannerResult (services, cities, keywords, cells) */
     result: jsonb("result").notNull().default({}),
     note: text("note"),
     error: text("error"),
@@ -2100,7 +2117,7 @@ export const seoRuns = pgTable(
   ],
 );
 
-export const seoDomainSnapshotKinds = ["overview", "ranked_keywords", "top_pages"] as const;
+export const seoDomainSnapshotKinds = ["overview", "ranked_keywords", "top_pages", "competitor_suggestions", "keyword_gap"] as const;
 /** SEO5: one parsed DataForSEO Labs answer of a domain run. Results only: the money lifecycle is on seo_runs. */
 export const seoDomainSnapshots = pgTable(
   "seo_domain_snapshots",
@@ -2113,7 +2130,7 @@ export const seoDomainSnapshots = pgTable(
     countryIso: text("country_iso").notNull(),
     languageCode: text("language_code").notNull(),
     kind: text("kind", { enum: seoDomainSnapshotKinds }).notNull(),
-    /** overview: DomainOverview or null; ranked_keywords: { total, items: RankedKeyword[] }; top_pages: { total, items: TopPage[] } */
+    /** overview: DomainOverview or null; ranked_keywords: { total, items: RankedKeyword[] }; top_pages: { total, items: TopPage[] }; competitor_suggestions: { total, items: CompetitorSuggestion[] }; keyword_gap: { competitors: GapCompetitor[]; rows: GapRow[] } */
     payload: jsonb("payload").notNull(),
     /** What DataForSEO reported for this one call (tasks[0].cost). */
     providerCostUsd: numeric("provider_cost_usd", { precision: 12, scale: 6 }),
