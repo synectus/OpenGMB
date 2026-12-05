@@ -42,17 +42,26 @@ export const countsOut = z.object({
   negativeMaxStars: z.number().int(),
 });
 
+/** FX10: the same group and location filters approvals.queue and reviews.list take. */
+const narrowInput = {
+  groupId: z.uuid().optional(),
+  locationIds: z.array(z.uuid()).min(1).max(500).optional(),
+};
+const narrowOf = (i: { groupId?: string; locationIds?: string[] }) => ({ groupId: i.groupId, locationIds: i.locationIds });
+const NARROW_NOTE =
+  " groupId and locationIds (as in approvals.queue and reviews.list; send one of them) narrow everything that belongs to a location: approvals, reviews to answer, open profile changes, failed publishes, replies waiting to publish and the location cards. Only your own agent proposals are not narrowed.";
+
 export const attentionCounts = defineAction({
   name: "attention.counts",
   description:
-    "How many things need a person, across the caller's workspaces or one workspaceId, in disjoint buckets: approvals (replies, posts, profile change sets pending approval; the same numbers as approvals.counts), reviews to answer (negative = rated 1 to negativeMaxStars, other = higher or unrated; the workspace reply policy applies, and a review whose reply is already pending approval, approved or failed is not counted; the rule is the shared reply stage), waitingToPublish (reviews whose approved reply is not yet on Google; reported apart, not in total), open profile changes, the caller's own pending agent proposals (not narrowed by workspaceId), and failed publishes (replies, posts, change sets failed or partially applied). total is the sum. Count queries only: cheap enough for every page.",
-  input: z.object({ workspaceId: z.uuid().optional() }),
+    "How many things need a person, across the caller's workspaces or one workspaceId, in disjoint buckets: approvals (replies, posts, profile change sets pending approval; the same numbers as approvals.counts), reviews to answer (negative = rated 1 to negativeMaxStars, other = higher or unrated; the workspace reply policy applies, and a review whose reply is already pending approval, approved or failed is not counted; the rule is the shared reply stage), waitingToPublish (reviews whose reply is approved, not yet sent to Google: approved before approving posted; reported apart, not in total), open profile changes, the caller's own pending agent proposals (not narrowed by workspaceId), and failed publishes (replies, posts, change sets failed or partially applied). total is the sum. Count queries only: cheap enough for every page." + NARROW_NOTE,
+  input: z.object({ workspaceId: z.uuid().optional(), ...narrowInput }),
   output: countsOut,
   permission: "review:read",
   kind: "read",
   async handler({ tx, actor }, input) {
     if (input.workspaceId) authorize(actor, "review:read", { workspaceId: input.workspaceId });
-    return (await countAttention(tx, actor, input.workspaceId, new Date())).counts;
+    return (await countAttention(tx, actor, input.workspaceId, new Date(), narrowOf(input))).counts;
   },
 });
 
@@ -84,9 +93,10 @@ const itemOut = z.object({
 export const attentionQueue = defineAction({
   name: "attention.queue",
   description:
-    "Everything that needs a person, as one list sorted by urgency (failed publishes, negative reviews, approvals, your agent proposals, open profile changes, other reviews to answer; newest first within each), across the caller's workspaces or one workspaceId. Same buckets and counts as attention.counts; truncated is true when limit cut the list. Also returns what the Home page needs: activeLocations in the requested scope (Home shows its owner layout up to 3, the agency layout above), org-wide setup facts, locations that lost their Google connection (relink), per-client rows with an attention count and a 6-month rating trend, cards for up to 3 active locations with reviews, open changes, last post and 30-day calls and directions, the workspaces with an auto-approve rule, and when reviews last synced (UTC). Act on items with the action named by subject (reviewReplies.*, posts.*, profile.*, profile.changes.*, mcp.proposals.*).",
+    "Everything that needs a person, as one list sorted by urgency (failed publishes, negative reviews, approvals, your agent proposals, open profile changes, other reviews to answer; newest first within each), across the caller's workspaces or one workspaceId. Same buckets and counts as attention.counts; truncated is true when limit cut the list. Also returns what the Home page needs: activeLocations in the requested scope (Home shows its owner layout up to 3, the agency layout above), org-wide setup facts, locations that lost their Google connection (relink), per-client rows with an attention count and a 6-month rating trend, cards for up to 3 active locations with reviews, open changes, last post and 30-day calls and directions, the workspaces with an auto-approve rule, and when reviews last synced (UTC). Act on items with the action named by subject (reviewReplies.*, posts.*, profile.*, profile.changes.*, mcp.proposals.*)." + NARROW_NOTE,
   input: z.object({
     workspaceId: z.uuid().optional(),
+    ...narrowInput,
     limit: z.number().int().min(1).max(200).default(50),
   }),
   output: z.object({
@@ -144,19 +154,20 @@ export const attentionQueue = defineAction({
   async handler(ctx, input) {
     const { tx, actor } = ctx;
     const ws = input.workspaceId;
+    const loc = narrowOf(input);
     if (ws) authorize(actor, "review:read", { workspaceId: ws });
     const scope = workspaceScope(actor);
     const now = new Date();
     const lim = input.limit;
     const [{ byWs, counts }, facts, approvals, negative, other, changes, failed, proposals, autoApprove, synced] =
       await Promise.all([
-        countAttention(tx, actor, ws, now),
+        countAttention(tx, actor, ws, now, loc),
         setupFacts(tx, actor, scope, ws),
-        approvalItems(tx, actor, scope, ws),
-        reviewItems(tx, actor, ws, "negative", lim),
-        reviewItems(tx, actor, ws, "other", lim),
-        changeItems(tx, actor, scope, ws, lim),
-        failedItems(tx, actor, scope, ws, lim),
+        approvalItems(tx, actor, scope, ws, loc),
+        reviewItems(tx, actor, ws, "negative", lim, loc),
+        reviewItems(tx, actor, ws, "other", lim, loc),
+        changeItems(tx, actor, scope, ws, lim, loc),
+        failedItems(tx, actor, scope, ws, lim, loc),
         proposalItems(ctx, lim),
         autoApproveRules(tx, actor, scope, ws),
         lastReviewSyncAt(tx, actor, scope, ws),
@@ -164,7 +175,7 @@ export const attentionQueue = defineAction({
     // Both are a few grouped queries; the page picks the layout, so 0C can pick it from its own scope.
     const [clients, cards] = await Promise.all([
       clientRows(tx, actor, scope, ws, byWs, now),
-      ownerCards(tx, actor, scope, ws, now),
+      ownerCards(tx, actor, scope, ws, now, loc),
     ]);
     const items = [...failed, ...negative, ...approvals, ...proposals, ...changes, ...other].sort(byUrgency).slice(0, lim);
     return {

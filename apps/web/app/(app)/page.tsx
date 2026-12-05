@@ -5,14 +5,16 @@ import { headers } from "next/headers";
 import { redirectClientHome } from "../../lib/client-home";
 import { getTranslations } from "next-intl/server";
 import { billingMode, emailConfigured, locationsNotFoundAmong, isMockGoogleMode, placesServerKey, reviewLinkSearchMode, roleHasPermission, type Role, integrationEnv } from "@opengmb/core";
-import { actorContextFor, getAuth, getDb } from "../../lib/auth";
+import { actorContextFor, currentViewAs, getAuth, getDb } from "../../lib/auth";
 import { requireUser } from "../../lib/guard";
 import { resumePath } from "../../lib/sign-up-entry";
 import { HIDDEN_SETUP_STEPS } from "../../lib/nav-private";
-import { ageText, autoApproveText, homeMode, parseHomeSearch, setupSteps, syncedText, type Counts, type Queue, type TypeFilter } from "../../lib/home";
+import { ageText, autoApproveText, hiddenSteps, homeMode, moreLocationsCount, parseHomeSearch, setupSteps, syncedText, type Counts, type Queue, type TypeFilter } from "../../lib/home";
+import type { AccountKind } from "@opengmb/core/owner-mode";
+import { resumeWelcome } from "../../lib/owner-import";
 import { liveStatus } from "../../lib/live-status";
-import type { Scope } from "../../lib/scope";
-import { currentScope } from "../../lib/scope-server";
+import { attentionScope, type Scope } from "../../lib/scope";
+import { currentScope, scopeData } from "../../lib/scope-server";
 import { getTimeFormat } from "../../lib/time-format-server";
 import { ClientMessages } from "../../components/client-messages";
 import { AutoApproveChipView } from "../../components/auto-approve-chip-view";
@@ -20,7 +22,8 @@ import { AgencyHome, Tiles } from "../../components/home/agency-home";
 import { OwnerHome } from "../../components/home/owner-home";
 import { TwoFactorNudge } from "../../components/home/two-factor-nudge";
 import { TrialWelcome } from "../../components/billing/trial";
-import { FirstDraft, type FirstDraftState } from "../../components/home/first-draft";
+import { FirstDraft } from "../../components/home/first-draft";
+import type { FirstDraftState } from "../../lib/first-draft-click";
 import { geogridHref } from "../../lib/rank-tracking";
 import { reviewHref } from "../../lib/search-targets";
 import { AllClear, ConnectGoogle, GoogleAccessLostNote, HomeSkeleton, LocationNotFoundNote, NewAccount, NoLocations, QueueError, RelinkNotes, WaitingToPublish } from "../../components/home/states";
@@ -48,6 +51,16 @@ async function Home({ searchParams }: HomeProps) {
   if (resume) redirect(resume);
   const { role, home } = await actorContextFor(userId);
   redirectClientHome(home);
+  // OM3: a brand-new account (no client yet, never said who it is for) answers the sign-up questions first, and an owner
+  // who said "my own business" but has no location at all yet resumes there. A platform admin viewing an account is never sent.
+  if (role === "owner" && !(await currentViewAs())) {
+    const data = await scopeData();
+    if (!data.error && (data.workspaces.length === 0 || data.locations.length === 0)) {
+      const ob = await onboarding_get({});
+      const kind = ob.ok ? (ob.data as { accountKind: string | null }).accountKind : "unknown";
+      if (resumeWelcome({ accountKind: kind, clients: data.workspaces.length, locations: data.locations.length })) redirect("/welcome");
+    }
+  }
   const sp = await searchParams;
   const { type } = parseHomeSearch(sp);
   const scope = await currentScope(sp.ws);
@@ -73,12 +86,14 @@ async function HomeBody({ scope, type, role }: { scope: Scope; type: TypeFilter;
   const tf = await getTimeFormat(scope.urlWs ?? undefined);
   const wsId = scope.workspaceId; // the queue and counts filter by workspace only
   const ws = scope.urlWs ?? null; // a ?ws= deep link survives the pills and tiles
-  const input = wsId ? { workspaceId: wsId, limit: QUEUE_LIMIT } : { limit: QUEUE_LIMIT };
+  // FX10: the group or location in the switcher narrows reviews to answer, open changes and failed replies, as on the pages the cards link to.
+  const narrowed = attentionScope(scope);
+  const input = { ...narrowed, limit: QUEUE_LIMIT };
   // Two independent reads: one failing never blanks the page.
   const canManageGoogle = roleHasPermission(role, "google:manage");
   const [queueRes, countsRes, onboardingRes, connectionsRes] = await Promise.all([
     attention_queue(input),
-    attention_counts(wsId ? { workspaceId: wsId } : {}),
+    attention_counts(narrowed),
     onboarding_get({}),
     canManageGoogle ? googleConnections_list() : null,
   ]);
@@ -99,8 +114,10 @@ async function HomeBody({ scope, type, role }: { scope: Scope; type: TypeFilter;
   const raw = queueRes.data as Queue;
   // The cards show only locations in scope; the setup checklist stays org-wide.
   const q: Queue = { ...raw, locations: raw.locations.filter((l) => scope.locationIds.includes(l.id)) };
-  const mode = homeMode(q, scope.activeLocations);
-  const steps = setupSteps(q.setup, t, HIDDEN_SETUP_STEPS);
+  const accountKind = onboardingRes.ok ? (onboardingRes.data as { accountKind: AccountKind | null }).accountKind : null;
+  const mode = homeMode(q, scope.activeLocations, accountKind);
+  const hidden = hiddenSteps(HIDDEN_SETUP_STEPS, accountKind);
+  const steps = setupSteps(q.setup, t, hidden);
   if (mode === "no_workspace") return <NewAccount steps={steps} />;
   if (mode === "no_google") {
     // The preview scan is paid from the trial credit, needs Places search, and works in one client.
@@ -116,6 +133,8 @@ async function HomeBody({ scope, type, role }: { scope: Scope; type: TypeFilter;
   const synced = syncedText(q.lastReviewSyncAt, ageText(q.lastReviewSyncAt, now, t), t);
   const chip = autoApproveText(q.autoApprove.map((a) => a.minStars as 4 | 5), t);
   const clients = wsId ? 1 : q.setup.workspaces;
+  // FX10: everything narrows to a group or location except the caller's own agent proposals.
+  const clientWide = (scope.kind === "group" || scope.kind === "location") && q.counts.proposals > 0;
   const meta =
     mode === "agency"
       ? t("meta.agency", { day: tf.day(tf.today(wsId), wsId), clients, active: scope.activeLocations, synced })
@@ -133,6 +152,7 @@ async function HomeBody({ scope, type, role }: { scope: Scope; type: TypeFilter;
           ) : null}
         </div>
       </div>
+      {clientWide ? <p className="text-xs text-muted-foreground">{t("meta.clientWide")}</p> : null}
       {onboardingRes.ok ? (
         <FirstDraft
           state={(onboardingRes.data as { firstDraft: FirstDraftState }).firstDraft}
@@ -145,15 +165,15 @@ async function HomeBody({ scope, type, role }: { scope: Scope; type: TypeFilter;
       {accessLost ? <GoogleAccessLostNote /> : null}
       {notFound.length > 0 ? <LocationNotFoundNote name={notFound[0]!.name} more={notFound.length - 1} /> : null}
       <RelinkNotes relink={q.relink} />
-      <WaitingToPublish n={q.counts.waitingToPublish} writesOff={writesOff} />
+      <WaitingToPublish n={q.counts.waitingToPublish} writesOff={writesOff} ws={ws} />
       {q.counts.total === 0 && mode === "agency" ? (
         <AllClear active={scope.activeLocations} synced={synced} />
       ) : mode === "agency" ? (
-        <AgencyHome q={q} ws={ws} type={type} now={now} writesOff={writesOff} />
+        <AgencyHome q={q} ws={ws} type={type} now={now} writesOff={writesOff} hidden={hidden} />
       ) : (
         <>
           {q.counts.total === 0 ? <AllClear active={scope.activeLocations} synced={synced} /> : null}
-          <OwnerHome q={q} now={now} canDismiss={roleHasPermission(role, "google:manage")} />
+          <OwnerHome q={q} ws={ws} now={now} canDismiss={roleHasPermission(role, "google:manage")} hidden={hidden} moreLocations={moreLocationsCount(scope.activeLocations, q.locations.length)} finishHref={accountKind === "own_business" && (q.setup.googleConnections === 0 || q.setup.locations === 0) ? "/welcome" : undefined} />
         </>
       )}
     </div>

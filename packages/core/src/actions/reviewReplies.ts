@@ -1,8 +1,10 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { locations, reviewReplies, reviews, workspaces, type Tx } from "@opengmb/db";
+import { locations, reviewReplies, reviewSyncs, reviews, workspaces, type Tx } from "@opengmb/db";
 import { AccessError, authorize, workspaceScope, type Actor } from "../actor";
+import { personMustApproveMessage } from "../external-effects";
 import { notifyApprovalRequested } from "../approvals";
+import { narrowTo } from "../approval-queue";
 import { CoreError } from "../errors";
 import { runGuardrails, type GuardrailResult } from "../guardrails";
 import { enqueueJob } from "../jobs";
@@ -16,6 +18,7 @@ import {
   OPEN_STATUSES,
   replyAuditFields,
   replyCapabilities,
+  replyFailureProvesNotSent,
   transitionReply,
   type ReplyRow,
 } from "../reviews/reply-state";
@@ -129,7 +132,7 @@ function toReplyOut(actor: Actor, r: ReplyRow): z.input<typeof replyOut> {
   };
 }
 
-const NOT_FOUND = () => new AccessError("NOT_FOUND", "Reply not found");
+const NOT_FOUND = () => new AccessError("NOT_FOUND", "Reply not found", { reason: "not_found_in_workspace", resource: "reply" });
 
 /**
  * A reply the actor can see: same org, review in the actor's workspaces at an ACTIVE location,
@@ -162,7 +165,7 @@ async function loadReview(
   permission: Parameters<typeof authorize>[1],
 ) {
   const review = await getReviewRow(tx, actor, id);
-  if (!review) throw new AccessError("NOT_FOUND", "Review not found");
+  if (!review) throw new AccessError("NOT_FOUND", "Review not found", { reason: "not_found_in_workspace", resource: "review" });
   authorize(actor, permission, { workspaceId: review.workspaceId });
   return review;
 }
@@ -197,6 +200,30 @@ async function requestPublish(
   });
 }
 
+/** pending_approval -> approved and the publish job, in the caller's transaction (approve, and submit with approveNow). */
+async function approveAndQueue(ctx: ActionContext, reply: ReplyRow): Promise<ReplyRow> {
+  const { tx, actor, audit } = ctx;
+  const now = new Date();
+  const row = await transitionReply(tx, {
+    reply,
+    to: "approved",
+    action: "approved",
+    set: {
+      approvedBy: actor.userId,
+      approvedAt: now,
+      autoApprovedMinStars: null,
+      // Approving posts: the worker returns early without publishRequestedAt.
+      publishRequestedBy: actor.userId,
+      publishRequestedAt: now,
+      failureReason: null,
+    },
+    audit,
+    extra: { publishRequested: true },
+  });
+  await requestPublish(ctx, row, { trigger: "approve" });
+  return row;
+}
+
 export const reviewRepliesCheck = defineAction({
   name: "reviewReplies.check",
   description:
@@ -208,7 +235,7 @@ export const reviewRepliesCheck = defineAction({
   async handler({ tx, actor }, input) {
     await loadReview(tx, actor, input.reviewId, "review:read");
     const built = await buildGuardrailContext(tx, { reviewId: input.reviewId, body: input.body });
-    if (!built) throw new AccessError("NOT_FOUND", "Review not found");
+    if (!built) throw new AccessError("NOT_FOUND", "Review not found", { reason: "not_found_in_workspace", resource: "review" });
     return runGuardrails(built.ctx);
   },
 });
@@ -291,7 +318,7 @@ export const reviewRepliesUpdateDraft = defineAction({
         .from(reviewReplies)
         .where(and(eq(reviewReplies.id, input.id), eq(reviewReplies.orgId, actor.orgId))),
     );
-    if (!row) throw new AccessError("NOT_FOUND", "Reply not found");
+    if (!row) throw new AccessError("NOT_FOUND", "Reply not found", { reason: "not_found_in_workspace", resource: "reply" });
     const result = (await read("reviewReplies.check", {
       reviewId: row.reviewId,
       body: input.body,
@@ -356,15 +383,20 @@ const submitOut = z.object({
   code: z.string().nullable(),
   reply: replyOut,
   result: guardrailOut,
-  /** True when the workspace's auto-publish rule queued a publish job. */
+  /** True when the workspace's auto-reply rule approved the reply and queued its publish job. */
   publishQueued: z.boolean(),
 });
 
 export const reviewRepliesSubmit = defineAction({
   name: "reviewReplies.submit",
   description:
-    "Submit a draft reply: runs the guardrails. Any block-severity violation sets status blocked and returns the violations (not an error). Warnings only: the reply stays a draft and the result has outcome needs_acknowledgement and code WARNINGS_REQUIRE_ACKNOWLEDGEMENT; call again with acknowledgeWarnings true to proceed. Otherwise the workspace approval rule decides: approved (auto-approve; never for 1-3 star reviews) or pending_approval; if the workspace also auto-publishes, a publish job is queued. Guardrails run again just before anything is sent to Google.",
-  input: z.object({ id: z.uuid(), acknowledgeWarnings: z.boolean().optional() }),
+    "Submit a draft reply: runs the guardrails. Any block-severity violation sets status blocked and returns the violations (not an error). Warnings only: the reply stays a draft and the result has outcome needs_acknowledgement and code WARNINGS_REQUIRE_ACKNOWLEDGEMENT; call again with acknowledgeWarnings true to proceed. Otherwise the workspace approval rule decides: approved (auto-reply: the client switched on automatic replies for this star range; never for 1-3 star reviews; approved means the reply is queued to Google in the same step) or pending_approval, where a person with approval rights approves it and approving posts it. Guardrails run again just before anything is sent to Google.",
+  input: z.object({
+    id: z.uuid(),
+    acknowledgeWarnings: z.boolean().optional(),
+    /** Submit and approve in one step, for a person who may approve: nobody is asked to approve it. Refused to API tokens. */
+    approveNow: z.boolean().optional(),
+  }),
   output: submitOut,
   permission: "review:draft",
   kind: "write",
@@ -378,8 +410,14 @@ export const reviewRepliesSubmit = defineAction({
         `Only a draft can be submitted (this reply is ${reply.status})`,
       );
     }
+    if (input.approveNow) {
+      if (actor.surface === "mcp") {
+        throw new AccessError("FORBIDDEN", personMustApproveMessage("approval", "reviewReplies.submit with approveNow"), { reason: "person_must_approve", permission: "review:approve", resource: "review_reply" });
+      }
+      authorize(actor, "review:approve", { workspaceId: reply.workspaceId });
+    }
     const built = await buildGuardrailContext(tx, { reviewId: reply.reviewId, body: reply.body });
-    if (!built) throw new AccessError("NOT_FOUND", "Review not found");
+    if (!built) throw new AccessError("NOT_FOUND", "Review not found", { reason: "not_found_in_workspace", resource: "review" });
     const result = runGuardrails(built.ctx);
     const now = new Date();
 
@@ -451,6 +489,17 @@ export const reviewRepliesSubmit = defineAction({
       },
     });
     if (publishNow) await requestPublish(ctx, row, { trigger: "auto_publish" });
+    if (to === "pending_approval" && input.approveNow) {
+      // One click by a person who may approve: no approval request goes out, the approval is theirs.
+      const approvedRow = await approveAndQueue(ctx, row);
+      return {
+        outcome: "approved",
+        code: null,
+        reply: toReplyOut(actor, approvedRow),
+        result,
+        publishQueued: true,
+      };
+    }
     if (to === "pending_approval") {
       await notifyApprovalRequested(tx, audit, {
         orgId: actor.orgId,
@@ -473,29 +522,23 @@ export const reviewRepliesSubmit = defineAction({
 export const reviewRepliesApprove = defineAction({
   name: "reviewReplies.approve",
   description:
-    "Approve a reply that is pending approval (pending_approval -> approved). Approving does not publish: call reviewReplies.publish. Client approvers can approve replies in their own workspaces only.",
+    "Approve a reply that is pending approval (pending_approval -> approved). Approving posts it: the publish request is audited and a worker job is queued to send the reply to Google in the same step, so there is no separate publish call. The worker runs the guardrails again first; poll reviewReplies.list until the status is published, failed (failureReason), blocked or conflict. A failed reply is retried with reviewReplies.publish. Client approvers can approve replies in their own workspaces only.",
   input: z.object({ id: z.uuid() }),
   output: z.object({ reply: replyOut }),
   permission: "review:approve",
   kind: "write",
   approval: "own_flow",
-  async handler({ tx, actor, audit }, input) {
+  async handler(ctx, input) {
+    const { tx, actor } = ctx;
     const { reply } = await loadReply(tx, actor, input.id, "review:approve");
-    const row = await transitionReply(tx, {
-      reply,
-      to: "approved",
-      action: "approved",
-      set: { approvedBy: actor.userId, approvedAt: new Date(), autoApprovedMinStars: null },
-      audit,
-    });
-    return { reply: toReplyOut(actor, row) };
+    return { reply: toReplyOut(actor, await approveAndQueue(ctx, reply)) };
   },
 });
 
 export const reviewRepliesReject = defineAction({
   name: "reviewReplies.reject",
   description:
-    "Reject a reply that is pending approval: it goes back to draft with the reason shown to the author (pending_approval -> draft). The author edits and resubmits.",
+    "Reject a reply that is pending approval: it goes back to draft with the reason shown to the author (pending_approval -> draft). The author edits and resubmits. Also sends back a legacy reply that was approved before approving posted and was never queued (approved, publishPending false): it returns to draft the same way. Also sends back a failed reply (for example google_http_404, the review no longer exists on Google): it returns to draft, leaves the failed list and nothing is sent to Google. Allowed only when the failure proves it never reached Google (404, 400, 403, review_missing, guardrail_blocked, location or connection problems); for publish_lost, unexpected_error and other codes a complete (not truncated) review sync requested after the failure must show no reply on the review, else CONFLICT. A reply whose publish is queued or running cannot be rejected.",
   input: z.object({ id: z.uuid(), reason: z.string().min(1).max(2_000) }),
   output: z.object({ reply: replyOut }),
   permission: "review:approve",
@@ -503,6 +546,39 @@ export const reviewRepliesReject = defineAction({
   approval: "own_flow",
   async handler({ tx, actor, audit }, input) {
     const { reply } = await loadReply(tx, actor, input.id, "review:approve");
+    const legacyApproved = reply.status === "approved" && reply.publishRequestedAt === null;
+    if (reply.status === "approved" && !legacyApproved) {
+      throw new CoreError("CONFLICT", "This reply is already being posted and cannot be sent back");
+    }
+    let sentBackBecause: string | null = null;
+    if (reply.status === "failed") {
+      if (replyFailureProvesNotSent(reply.failureReason)) sentBackBecause = "failure_code";
+      else {
+        // It may have reached Google: only when the review, synced after the attempt, shows no reply.
+        // The review row is only touched when something changed, so the proof is a COMPLETED review sync of the location that was
+        // REQUESTED after this reply failed (createdAt: finishedAt is stamped after the fetch, so a fetch that ran before or during
+        // the publish can finish later) and was not truncated (it saw every review).
+        const [rv] = await tx.select({ replyComment: reviews.replyComment, locationId: reviews.locationId }).from(reviews).where(eq(reviews.id, reply.reviewId));
+        const [proof] = rv
+          ? await tx
+              .select({ id: reviewSyncs.id })
+              .from(reviewSyncs)
+              .where(
+                and(
+                  eq(reviewSyncs.locationId, rv.locationId),
+                  eq(reviewSyncs.status, "done"),
+                  gte(reviewSyncs.createdAt, reply.updatedAt),
+                  sql`coalesce(${reviewSyncs.counts}->>'truncated', 'false') <> 'true'`,
+                ),
+              )
+              .limit(1)
+          : [];
+        if (!rv || rv.replyComment !== null || !proof) {
+          throw new CoreError("CONFLICT", "We cannot confirm this reply is not on Google yet. Sync reviews and look at the review on Google, or try posting it again.");
+        }
+        sentBackBecause = "synced_review_has_no_reply";
+      }
+    }
     const row = await transitionReply(tx, {
       reply,
       to: "draft",
@@ -512,9 +588,17 @@ export const reviewRepliesReject = defineAction({
         rejectedAt: new Date(),
         rejectReason: input.reason,
         warningsAcknowledged: false,
+        ...(legacyApproved ? { approvedBy: null, approvedAt: null, autoApprovedMinStars: null } : {}),
+        ...(reply.status === "failed"
+          ? { approvedBy: null, approvedAt: null, autoApprovedMinStars: null, publishRequestedBy: null, publishRequestedAt: null, failureReason: null }
+          : {}),
       },
       audit,
-      extra: { reasonLength: input.reason.length },
+      extra: {
+        reasonLength: input.reason.length,
+        ...(legacyApproved ? { legacyApproved: true } : {}),
+        ...(reply.status === "failed" ? { wasFailed: true, failureReason: reply.failureReason, sentBackBecause } : {}),
+      },
     });
     return { reply: toReplyOut(actor, row) };
   },
@@ -523,20 +607,23 @@ export const reviewRepliesReject = defineAction({
 export const reviewRepliesPublish = defineAction({
   name: "reviewReplies.publish",
   description:
-    "Queue publishing of an approved (or failed) reply to Google. Asynchronous and does not call Google: it records the request, audits it and queues a worker job in the same transaction, returning { queued: true }. The worker runs the guardrails again and then sends the reply; poll reviewReplies.list until the status is published, failed (failureReason), blocked or conflict (someone changed the reply on Google after the draft; nothing was written, open a new revision). acknowledgeWarnings true accepts warn-severity violations that appear at publish time. A failed reply is retried by calling this again.",
+    "Retry posting a failed reply, or post a legacy reply that was approved before approving posted (new approvals post by themselves: reviewReplies.approve queues the publish). Needs approval rights, so whoever may approve may retry. Asynchronous and does not call Google: it records the request, audits it and queues a worker job in the same transaction, returning { queued: true }. The worker runs the guardrails again and then sends the reply; poll reviewReplies.list until the status is published, failed (failureReason), blocked or conflict (someone changed the reply on Google after the draft; nothing was written, open a new revision). acknowledgeWarnings true accepts warn-severity violations that appear at publish time. A failed reply is retried by calling this again.",
   input: z.object({ id: z.uuid(), acknowledgeWarnings: z.boolean().optional() }),
   output: z.object({ queued: z.boolean(), reply: replyOut }),
-  permission: "review:publish",
+  permission: "review:approve",
   kind: "write",
   approval: "own_flow",
   async handler(ctx, input) {
     const { tx, actor } = ctx;
-    const { reply } = await loadReply(tx, actor, input.id, "review:publish");
+    const { reply } = await loadReply(tx, actor, input.id, "review:approve");
     if (reply.status !== "approved" && reply.status !== "failed") {
       throw new CoreError(
         "CONFLICT",
         `Only an approved or failed reply can be published (this one is ${reply.status})`,
       );
+    }
+    if (reply.status === "approved" && reply.publishRequestedAt !== null) {
+      throw new CoreError("CONFLICT", "This reply is already being posted");
     }
     const set = {
       publishRequestedBy: actor.userId,
@@ -605,7 +692,7 @@ export const reviewRepliesDeletePublished = defineAction({
 export const reviewRepliesList = defineAction({
   name: "reviewReplies.list",
   description:
-    "All reply revisions of one review, newest revision first, with each revision's status, guardrail result and what the caller may do next (can.edit/submit/approve/reject/publish). The review block says whether the caller can start a draft (canDraft: no open revision), delete the Google reply, and whether a Google reply exists. Check this after a person publishes a reply.",
+    "All reply revisions of one review, newest revision first, with each revision's status, guardrail result and what the caller may do next (can.edit/submit/approve/reject/publish). The review block says whether the caller can start a draft (canDraft: no open revision), approve replies (canApprove: approving posts, so submit then approve posts a draft in two calls), delete the Google reply, and whether a Google reply exists. Check this after a person publishes a reply.",
   input: z.object({ reviewId: z.uuid() }),
   output: z.object({
     revisions: z.array(replyOut),
@@ -613,6 +700,8 @@ export const reviewRepliesList = defineAction({
       hasGoogleReply: z.boolean(),
       openRevisionId: z.string().nullable(),
       canDraft: z.boolean(),
+      /** The caller may approve replies, so a draft they write can be posted in one step (submit, then approve). */
+      canApprove: z.boolean(),
       canDeletePublished: z.boolean(),
     }),
   }),
@@ -632,6 +721,7 @@ export const reviewRepliesList = defineAction({
         hasGoogleReply: review.replyComment !== null,
         openRevisionId: open?.id ?? null,
         canDraft: roleHasPermission(actor.role, "review:draft") && !open,
+        canApprove: roleHasPermission(actor.role, "review:approve"),
         canDeletePublished:
           roleHasPermission(actor.role, "review:publish") && review.replyComment !== null,
       },
@@ -658,10 +748,14 @@ const ms = sql`date_trunc('milliseconds', ${reviewReplies.updatedAt})`;
 export const reviewRepliesListQueue = defineAction({
   name: "reviewReplies.listQueue",
   description:
-    "Approval and attention queue: replies in one status (pending_approval, blocked, failed, approved or conflict) across the workspaces the caller can see (or one workspaceId), at active locations, oldest update first. Each item carries the reply (with guardrail result and can.* flags) and the review it answers. limit 1-100 (default 25); pass nextCursor as cursor for the next page.",
+    "Approval and attention queue: replies in one status (pending_approval, blocked, failed, approved or conflict) across the workspaces the caller can see (or one workspaceId), at active locations, oldest update first. Each item carries the reply (with guardrail result and can.* flags) and the review it answers. limit 1-100 (default 25); pass nextCursor as cursor for the next page. locationIds or groupId (one of them) narrow it to those locations or that group's active locations, as in approvals.queue.",
   input: z.object({
     workspaceId: z.uuid().optional(),
     status: z.enum(["pending_approval", "blocked", "failed", "approved", "conflict"]),
+    /** Narrow to these locations (a location scope), as in approvals.queue. Send groupId or locationIds, not both. */
+    locationIds: z.array(z.uuid()).max(500).optional(),
+    /** Narrow to the active locations of this group (a group scope). */
+    groupId: z.uuid().optional(),
     cursor: z.string().max(500).optional(),
     limit: z.number().int().min(1).max(100).default(25),
   }),
@@ -672,6 +766,7 @@ export const reviewRepliesListQueue = defineAction({
     if (input.workspaceId) authorize(actor, "review:approve", { workspaceId: input.workspaceId });
     const scope = workspaceScope(actor);
     const after = input.cursor ? decodeCursor(input.cursor) : null;
+    const narrow = narrowTo(actor, input);
     const rows = await tx
       .select({
         reply: reviewReplies,
@@ -691,6 +786,7 @@ export const reviewRepliesListQueue = defineAction({
           eq(reviewReplies.status, input.status),
           scope === "all" ? undefined : inArray(reviewReplies.workspaceId, scope),
           input.workspaceId ? eq(reviewReplies.workspaceId, input.workspaceId) : undefined,
+          narrow ? inArray(locations.id, narrow) : undefined,
           after
             ? sql`(${ms}, ${reviewReplies.id}) > (${after.t}::timestamptz, ${after.id}::uuid)`
             : undefined,

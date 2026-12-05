@@ -4,7 +4,8 @@ import { CheckCircle2, Link2 } from "lucide-react";
 import { ConnectGoogleButton } from "../connect-google-button";
 import { ConnectSampleGoogleButton } from "../connect-sample-google-button";
 import { CreateWorkspaceForm } from "../create-workspace-form";
-import { setupLine, waitingText, type Queue, type Step } from "../../lib/home";
+import { ProblemNotice } from "../problem-notice";
+import { setupLine, waitingText, withWs, type Queue, type Step } from "../../lib/home";
 import { FirstScanCard } from "./first-scan";
 import { SetupProgress } from "./setup";
 import { TryAgain } from "./try-again";
@@ -105,9 +106,8 @@ export function RelinkNotes({ relink }: { relink: Queue["relink"] }) {
   return (
     <ul className="flex flex-col gap-1">
       {relink.map((r) => (
-        <li key={r.workspaceId} className="rounded-control border border-warn-border bg-warn-bg px-3 py-2 text-sm text-warn">
-          <code className="font-mono">connection_removed</code>: {t("state.relink", { n: r.locations, name: r.workspaceName })}{" "}
-          <Link href="/settings/google" className="font-semibold underline">{t("state.googleConnection")}</Link>
+        <li key={r.workspaceId}>
+          <ProblemNotice tone="warn" text={t("state.relink", { n: r.locations, name: r.workspaceName })} fix="reconnect_google" />
         </li>
       ))}
     </ul>
@@ -117,23 +117,13 @@ export function RelinkNotes({ relink }: { relink: Queue["relink"] }) {
 /** OPS3: shown to people who can manage the Google connection when Google no longer lets us in. */
 export function GoogleAccessLostNote() {
   const t = useTranslations("home");
-  return (
-    <p role="alert" className="rounded-control border border-bad-border bg-bad-bg px-3 py-2 text-sm text-bad">
-      {t("state.accessLost")}{" "}
-      <Link href="/settings/google" className="font-semibold underline">{t("state.googleConnection")}</Link>
-    </p>
-  );
+  return <ProblemNotice text={t("state.accessLost")} fix="reconnect_google" />;
 }
 
 /** Google answers "not found" for a location. Gone by itself when a later sync succeeds. The status page shows the reason per location. */
 export function LocationNotFoundNote({ name, more }: { name: string; more: number }) {
   const t = useTranslations("home");
-  return (
-    <p role="alert" className="rounded-control border border-bad-border bg-bad-bg px-3 py-2 text-sm text-bad">
-      {t("state.locationNotFound", { name: more > 0 ? `${name} ${t("state.andMore", { n: more })}` : name })}{" "}
-      <Link href="/settings/status" className="font-semibold underline">{t("state.systemStatus")}</Link>
-    </p>
-  );
+  return <ProblemNotice text={t("state.locationNotFound", { name: more > 0 ? `${name} ${t("state.andMore", { n: more })}` : name })} fix="relink_location" />;
 }
 
 export function HomeSkeleton() {
@@ -170,13 +160,13 @@ export function QueueError({ code, message }: { code: string; message: string })
 }
 
 /** Approved replies not on Google yet: apart from the "needs you" total, never hidden by an all-clear. */
-export function WaitingToPublish({ n, writesOff }: { n: number; writesOff: boolean }) {
+export function WaitingToPublish({ n, writesOff, ws = null }: { n: number; writesOff: boolean; ws?: string | null }) {
   const t = useTranslations("home");
   if (n === 0) return null;
   return (
     <p role="status" className="rounded-control border border-border bg-muted px-3 py-2 text-sm text-foreground">
       {waitingText(n, writesOff, t)}{" "}
-      <Link href="/reviews?view=queue&qstatus=approved" className="font-semibold underline">{t("state.approvedReplies")}</Link>
+      <Link href={withWs("/approvals/not-posted", ws)} className="font-semibold underline">{t("state.approvedReplies")}</Link>
     </p>
   );
 }

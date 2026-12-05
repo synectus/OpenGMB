@@ -11,6 +11,7 @@ export default namespace({
       agency: "{day} · {clients, plural, one {# client} other {# clients}} · {active} active locations · {synced}",
       nothing: "Nothing needs you right now.",
       count: "{n, plural, one {# thing needs} other {# things need}} you today.",
+      clientWide: "Your agent suggestions are not tied to a location, so they are counted for everything you can see.",
     },
     synced: "reviews synced {age} ago",
     syncedNever: "reviews not synced yet",
@@ -81,6 +82,7 @@ export default namespace({
     setup: {
       progress: "Setup progress",
       gettingStarted: "Getting started",
+      finish: "Finish setup",
       done: "(done)",
       notDone: "(not done yet)",
       badgeDone: "Done",
@@ -151,6 +153,7 @@ export default namespace({
     owner: {
       doNext: "Do these next",
       yourLocations: "Your locations",
+      moreLocations: "+{n, plural, one {# more location} other {# more locations}}",
       noAddress: "No address on file",
       suspension: "Suspension case open",
       stars: "{rating} out of 5 stars",
@@ -223,11 +226,9 @@ export default namespace({
       seePerformance: "See performance",
       relink:
         "{n, plural, one {# location} other {# locations}} in {name} lost the Google connection. Their reviews and changes stop syncing until Google is connected again.",
-      googleConnection: "Google connection",
       accessLost: "Google access was removed. Reviews, posts and stats have stopped updating until you reconnect.",
       locationNotFound: "Google returned 'not found' for {name}. Reviews and stats for it have stopped updating. Check that the profile still exists on Google, is verified and not suspended, and that the connected Google account can still manage it.",
       andMore: "and {n} more",
-      systemStatus: "System status",
       waiting: "{n, plural, one {1 approved reply is} other {# approved replies are}} waiting to publish.",
       waitingOff: "Google writes are off on this server, so nothing is sent to Google.",
       approvedReplies: "Approved replies",
@@ -242,6 +243,7 @@ export default namespace({
       agency: "{day} · {clients, plural, one {# ग्राहक} other {# ग्राहक}} · {active} सक्रिय स्थान · {synced}",
       nothing: "अभी आपके लिए कुछ बाकी नहीं है।",
       count: "आज {n, plural, one {# चीज़ को} other {# चीज़ों को}} आपकी ज़रूरत है।",
+      clientWide: "आपके एजेंट के सुझाव किसी स्थान से जुड़े नहीं होते, इसलिए वे पूरे क्लाइंट के लिए गिने जाते हैं।",
     },
     synced: "समीक्षाएँ {age} पहले सिंक हुईं",
     syncedNever: "समीक्षाएँ अभी सिंक नहीं हुईं",
@@ -312,6 +314,7 @@ export default namespace({
     setup: {
       progress: "सेटअप की प्रगति",
       gettingStarted: "शुरुआत करें",
+      finish: "सेटअप पूरा करें",
       done: "(पूरा)",
       notDone: "(अभी पूरा नहीं)",
       badgeDone: "पूरा",
@@ -382,6 +385,7 @@ export default namespace({
     owner: {
       doNext: "अब ये करें",
       yourLocations: "आपके स्थान",
+      moreLocations: "+{n} और स्थान",
       noAddress: "कोई पता दर्ज नहीं",
       suspension: "सस्पेंशन केस खुला है",
       stars: "5 में से {rating} स्टार",
@@ -454,11 +458,9 @@ export default namespace({
       seePerformance: "प्रदर्शन देखें",
       relink:
         "{name} में {n, plural, one {# स्थान} other {# स्थान}} का Google कनेक्शन हट गया। Google फिर से जुड़ने तक उनकी समीक्षाएँ और बदलाव सिंक नहीं होंगे।",
-      googleConnection: "Google कनेक्शन",
       accessLost: "Google की पहुँच हटा दी गई। दोबारा जोड़ने तक समीक्षाएँ, पोस्ट और आँकड़े अपडेट होना बंद हैं।",
       locationNotFound: "Google ने {name} के लिए 'नहीं मिला' लौटाया। इसकी समीक्षाएँ और आँकड़े अपडेट होना बंद हैं। जाँचें कि प्रोफ़ाइल Google पर अब भी मौजूद है, सत्यापित है और निलंबित नहीं है, और जुड़ा हुआ Google खाता इसे अब भी प्रबंधित कर सकता है।",
       andMore: "और {n} अन्य",
-      systemStatus: "सिस्टम स्थिति",
       waiting: "{n, plural, one {1 मंज़ूर जवाब} other {# मंज़ूर जवाब}} प्रकाशन की प्रतीक्षा में हैं।",
       waitingOff: "इस सर्वर पर Google पर लिखना बंद है, इसलिए Google को कुछ नहीं भेजा जा रहा।",
       approvedReplies: "मंज़ूर किए गए जवाब",
@@ -473,6 +475,7 @@ export default namespace({
       agency: "{day} · {clients, plural, one {# cliente} other {# clientes}} · {active} ubicaciones activas · {synced}",
       nothing: "Nada requiere tu atención ahora mismo.",
       count: "{n, plural, one {# cosa requiere} other {# cosas requieren}} tu atención hoy.",
+      clientWide: "Las sugerencias de tu agente no están ligadas a una ubicación, así que se cuentan para todo lo que puedes ver.",
     },
     synced: "reseñas sincronizadas hace {age}",
     syncedNever: "reseñas aún sin sincronizar",
@@ -543,6 +546,7 @@ export default namespace({
     setup: {
       progress: "Progreso de la configuración",
       gettingStarted: "Primeros pasos",
+      finish: "Terminar la configuración",
       done: "(hecho)",
       notDone: "(aún no hecho)",
       badgeDone: "Hecho",
@@ -613,6 +617,7 @@ export default namespace({
     owner: {
       doNext: "Haz esto a continuación",
       yourLocations: "Tus ubicaciones",
+      moreLocations: "+{n, plural, one {# ubicación más} other {# ubicaciones más}}",
       noAddress: "Sin dirección registrada",
       suspension: "Caso de suspensión abierto",
       stars: "{rating} de 5 estrellas",
@@ -685,11 +690,9 @@ export default namespace({
       seePerformance: "Ver rendimiento",
       relink:
         "{n, plural, one {# ubicación} other {# ubicaciones}} en {name} perdió la conexión con Google. Sus reseñas y cambios dejan de sincronizarse hasta que se vuelva a conectar Google.",
-      googleConnection: "Conexión con Google",
       accessLost: "Se quitó el acceso a Google. Las reseñas, las publicaciones y las estadísticas han dejado de actualizarse hasta que vuelvas a conectar.",
       locationNotFound: "Google devolvió «no encontrado» para {name}. Las reseñas y las estadísticas de este negocio han dejado de actualizarse. Comprueba que el perfil sigue existiendo en Google, está verificado y no está suspendido, y que la cuenta de Google conectada todavía puede gestionarlo.",
       andMore: "y {n} más",
-      systemStatus: "Estado del sistema",
       waiting: "{n, plural, one {1 respuesta aprobada está} other {# respuestas aprobadas están}} esperando publicarse.",
       waitingOff: "Las escrituras en Google están desactivadas en este servidor, así que no se envía nada a Google.",
       approvedReplies: "Respuestas aprobadas",

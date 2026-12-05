@@ -3,6 +3,7 @@
 // the list actions live in lib/scope-server.ts.
 
 import type { DateFormat } from "@opengmb/core/time";
+import { narrowArgs } from "./scope-pages";
 
 export const SCOPE_COOKIE = "syngmb_scope";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -259,6 +260,16 @@ export function scopeFilter(s: Scope): { workspaceId?: string; groupId?: string;
   if (s.kind === "location") return { locationIds: [s.locationId!] };
   return {};
 }
+
+/**
+ * FX10: what attention.counts and attention.queue take for this scope: the client, plus the group or location when one is
+ * picked. Everything that belongs to a location narrows to it (approvals, reviews to answer, replies waiting to publish,
+ * open profile changes, failed publishes, location cards); only the caller's own agent proposals do not.
+ */
+export const attentionScope = (s: Scope): { workspaceId?: string; groupId?: string; locationIds?: string[] } => ({
+  ...(s.workspaceId ? { workspaceId: s.workspaceId } : {}),
+  ...narrowArgs(s),
+});
 
 /** Workspaces the auto-approve chip speaks for. */
 export const autoApproveIds = (s: Scope, workspaces: { id: string }[]) =>

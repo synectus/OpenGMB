@@ -140,12 +140,12 @@ export const replyWhere = (actor: Actor, scope: Scope, ws?: string, locationIds?
     locationIds ? inArray(reviews.locationId, locationIds) : undefined,
   );
 /** A post waits for its current occurrence's targets; narrowing keeps it when one of them is in `ids`. */
-const postHasTargetIn = (ids: LocationNarrow) =>
+export const postHasTargetIn = (ids: LocationNarrow) =>
   isEmpty(ids)
     ? sql`false`
     : sql`exists (select 1 from ${postTargets} where ${postTargets.postId} = ${posts.id} and ${postTargets.occurrence} = ${posts.occurrence} and ${inArray(postTargets.locationId, ids)})`;
 /** Same for a change set: one of its changing targets is at an active location in `ids`. */
-const changeSetHasTargetIn = (ids: LocationNarrow) =>
+export const changeSetHasTargetIn = (ids: LocationNarrow) =>
   isEmpty(ids)
     ? sql`false`
     : sql`exists (select 1 from ${profileChangeTargets} inner join ${locations} on ${locations.id} = ${profileChangeTargets.locationId} where ${profileChangeTargets.changeSetId} = ${profileChangeSets.id} and ${profileChangeTargets.status} <> 'no_change' and ${locations.status} = 'active' and ${inArray(profileChangeTargets.locationId, ids)})`;

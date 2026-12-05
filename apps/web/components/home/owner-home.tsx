@@ -18,13 +18,13 @@ function Kpi({ label, k }: { label: string; k: { total: number; deltaPct: number
   );
 }
 
-export function OwnerHome({ q, now, canDismiss }: { q: Queue; now: number; canDismiss: boolean }) {
+export function OwnerHome({ q, now, canDismiss, hidden = [], finishHref, moreLocations = 0, ws = null }: { q: Queue; now: number; canDismiss: boolean; hidden?: readonly string[]; finishHref?: string; moreLocations?: number; ws?: string | null }) {
   const t = useTranslations("home");
-  const steps = setupSteps(q.setup, t);
-  const actions = nextActions(q.counts, q.locations, now, t);
+  const steps = setupSteps(q.setup, t, hidden);
+  const actions = nextActions(q.counts, q.locations, now, t, ws);
   return (
     <div className="flex flex-col gap-6">
-      {setupOpen(q.setup, steps) ? <SetupChecklist steps={steps} canDismiss={canDismiss} /> : null}
+      {setupOpen(q.setup, steps) ? <SetupChecklist steps={steps} canDismiss={canDismiss} finishHref={finishHref} /> : null}
       {actions.length > 0 ? (
         <section aria-labelledby="next-h" className="flex flex-col gap-3">
           <h2 id="next-h" className="font-display text-lg font-bold text-foreground">{t("owner.doNext")}</h2>
@@ -95,6 +95,9 @@ export function OwnerHome({ q, now, canDismiss }: { q: Queue; now: number; canDi
             </article>
           ))}
         </div>
+        {moreLocations > 0 ? (
+          <Link href="/locations" className="self-start text-sm font-semibold text-brand-text underline underline-offset-2">{t("owner.moreLocations", { n: moreLocations })}</Link>
+        ) : null}
       </section>
     </div>
   );

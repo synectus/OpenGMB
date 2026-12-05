@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   afterScopeChangeHref,
+  attentionScope,
   autoApproveIds,
   displayedScope,
   formatScope,
@@ -218,6 +219,12 @@ describe("adapters", () => {
     expect(scopeFilter(resolveScope(data, { cookie: `w:${W1}` }))).toEqual({ workspaceId: W1 });
     expect(scopeFilter(resolveScope(data, { cookie: `g:${G1}` }))).toEqual({ groupId: G1 });
     expect(scopeFilter(resolveScope(data, { cookie: `l:${L1}` }))).toEqual({ locationIds: [L1] });
+  });
+  it("attentionScope (FX10): the client plus the group or location, so Home and the badges narrow like the pages they link to", () => {
+    expect(attentionScope(resolveScope(data, {}))).toEqual({});
+    expect(attentionScope(resolveScope(data, { cookie: `w:${W1}` }))).toEqual({ workspaceId: W1 });
+    expect(attentionScope(resolveScope(data, { cookie: `g:${G1}` }))).toEqual({ workspaceId: W1, groupId: G1 });
+    expect(attentionScope(resolveScope(data, { cookie: `l:${L1}` }))).toEqual({ workspaceId: W1, locationIds: [L1] });
   });
   it("autoApproveIds: the scope's workspace, else every workspace", () => {
     expect(autoApproveIds(resolveScope(data, { cookie: `g:${G1}` }), data.workspaces)).toEqual([W1]);

@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import {
-  SEE_ALL, TYPE_PILLS, ageText, autoApproveText, homeHref, inType, itemChip, itemLink, itemTitle, itemWhere, pillCount, setupOpen, setupSteps, tiles,
+  SEE_ALL, TYPE_PILLS, ageText, autoApproveText, homeHref, inType, itemChip, itemLink, itemTitle, itemWhere, pillCount, setupOpen, setupSteps, tiles, withWs,
   type ChipTone, type Counts, type Queue, type TypeFilter,
 } from "../../lib/home";
 import { Sparkline } from "../locations/sparkline";
 import { buttonClass, secondaryButtonClass } from "../ui";
 import { SetupStrip } from "./setup";
+import { failureProblem } from "../../lib/failure-labels";
+import { useProblemText } from "../use-problem-text";
 
 const CHIP: Record<ChipTone, string> = {
   agent: "border-agent-border bg-agent-bg text-agent",
@@ -37,13 +39,14 @@ export function Tiles({ counts, ws, writesOff }: { counts: Counts; ws: string | 
 }
 
 export function AgencyHome({
-  q, ws, type, now, writesOff,
-}: { q: Queue; ws: string | null; type: TypeFilter; now: number; writesOff: boolean }) {
+  q, ws, type, now, writesOff, hidden = [],
+}: { q: Queue; ws: string | null; type: TypeFilter; now: number; writesOff: boolean; hidden?: readonly string[] }) {
   const t = useTranslations("home");
+  const problemOf = useProblemText();
   const shown = inType(q.items, type);
   const total = pillCount(q.counts, type);
   const seeAll = SEE_ALL[type];
-  const steps = setupSteps(q.setup, t);
+  const steps = setupSteps(q.setup, t, hidden);
   const chip = autoApproveText(q.autoApprove.map((a) => a.minStars as 4 | 5), t);
   return (
     <div className="flex flex-col gap-5">
@@ -73,7 +76,7 @@ export function AgencyHome({
             <ul className="flex flex-col divide-y divide-border rounded-panel border border-border bg-card">
               {shown.map((i) => {
                 const link = itemLink(i, ws, t);
-                const c = itemChip(i, now, t);
+                const c = itemChip(i, now, t, (code, ctx) => problemOf(failureProblem(code, ctx)));
                 return (
                   <li key={`${i.subject}:${i.id}`} className="flex flex-wrap items-center gap-3 px-4 py-3">
                     <div className="flex min-w-0 flex-1 flex-col">
@@ -99,7 +102,7 @@ export function AgencyHome({
           <p className="flex flex-wrap justify-between gap-2 text-sm text-muted-foreground">
             <span>{t("queue.showing", { shown: shown.length, total })}</span>
             {shown.length < total && seeAll ? (
-              <Link href={seeAll.href} className="font-semibold text-brand-text underline underline-offset-2">{t(`seeAll.${type}`)}</Link>
+              <Link href={withWs(seeAll.href, ws)} className="font-semibold text-brand-text underline underline-offset-2">{t(`seeAll.${type}`)}</Link>
             ) : null}
           </p>
         </section>

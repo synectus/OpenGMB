@@ -5,7 +5,7 @@ import { HOME_OWNER_MAX_LOCATIONS } from "@opengmb/core";
 import { COMFORTABLE_MAX_LOCATIONS } from "./preferences";
 import {
   homeHref, homeMode, inType, itemChip, itemLink, itemTitle, nextActions, parseHomeSearch, pillCount,
-  setupLine, setupOpen, setupSteps, tiles, type AttentionItem, type Counts, type Queue, type T,
+  reviewsNeedingYou, setupLine, setupOpen, setupSteps, tiles, withWs, type AttentionItem, type Counts, type Queue, type T,
 } from "./home";
 
 /** Home's English translator, so these tests read the same words people read. */
@@ -113,7 +113,12 @@ describe("home", () => {
     expect(itemChip(item({}), NOW, t)).toEqual({ text: "No draft yet", tone: "neutral" });
     expect(itemChip(item({ kind: "approval", subject: "reply", provenance: { createdSurface: "mcp", createdByName: "Priya" } }), NOW, t).text).toBe("Drafted by Claude via MCP");
     expect(itemChip(item({ kind: "failed", subject: "reply", code: "google_writes_disabled" }), NOW, t).text).toBe(
-      "google_writes_disabled: Google writes are turned off on this server",
+      "Posting to Google is paused on our side. Nothing was sent.",
+    );
+    expect(itemChip(item({ kind: "failed", subject: "reply", code: "weird_code_x" }), NOW, t).text).toBe("Something went wrong.");
+    expect(itemChip(item({ kind: "failed", subject: "reply", code: "google_http_404" }), NOW, t, (c, ctx) => `[${ctx}] ${c}`).text).toBe("[reply] google_http_404");
+    expect(itemChip(item({ kind: "failed", subject: "reply", code: "google_http_404" }), NOW, t).text).toBe(
+      "This review no longer exists on Google, or its location moved to another Google account, so the reply cannot be posted.",
     );
     expect(itemChip(item({ kind: "proposal", subject: "proposal", expiresAt: "2026-10-19T09:11:00.000Z" }), NOW, t).text).toBe(
       "Claude via MCP · expires in 11 min",
@@ -129,5 +134,53 @@ describe("home", () => {
     expect(a[0]!.text).toBe("1 rated 1 to 3★. Replies go to approval before they are posted.");
     expect(nextActions(zero, cards, NOW, t).map((x) => x.title)).toEqual(["No post in 13 days"]);
     expect(nextActions(zero, [{ lastPostAt: null }], NOW, t)[0]!.title).toBe("No posts yet");
+  });
+});
+
+describe("OM3 owner layout past the card limit", () => {
+  it("says how many locations the cards leave out, never negative", async () => {
+    const { moreLocationsCount } = await import("./home");
+    expect(moreLocationsCount(5, 3)).toBe(2);
+    expect(moreLocationsCount(3, 3)).toBe(0);
+    expect(moreLocationsCount(0, 3)).toBe(0);
+  });
+});
+
+describe("Home under a scope (FX10)", () => {
+  const c: Counts = { ...zero, reviews: { negative: 1, other: 4, total: 5 }, changes: 2 };
+  it("the review and alert cards carry the URL scope to their page, so the page shows the card's number", () => {
+    const a = nextActions(c, [{ lastPostAt: new Date(NOW).toISOString() }], NOW, t, "l:11111111-1111-4111-8111-111111111111");
+    expect(a.map((x) => x.href)).toEqual([
+      "/reviews?replied=no&ws=l%3A11111111-1111-4111-8111-111111111111",
+      "/locations/alerts?ws=l%3A11111111-1111-4111-8111-111111111111",
+    ]);
+    expect(a[0]!.title).toBe("5 reviews need a reply"); // the number is the count itself
+    expect(nextActions(c, [{ lastPostAt: new Date(NOW).toISOString() }], NOW, t).map((x) => x.href)).toEqual(["/reviews?replied=no", "/locations/alerts"]);
+    expect(withWs("/x", null)).toBe("/x");
+  });
+  it("the review card and the Reviews badge show what /reviews?replied=no lists: to answer plus failed replies", () => {
+    const withFailed: Counts = { ...c, failed: { ...c.failed, reply: 2, total: 2 } };
+    expect(reviewsNeedingYou(withFailed)).toBe(7);
+    expect(nextActions(withFailed, [{ lastPostAt: new Date(NOW).toISOString() }], NOW, t)[0]!.title).toBe("7 reviews need a reply");
+    expect(reviewsNeedingYou(zero)).toBe(0);
+  });
+  it("the agency Reviews pill, its list and its total are what /reviews?replied=no lists (to answer plus failed replies)", () => {
+    const withFailed: Counts = { ...c, failed: { ...c.failed, reply: 2, total: 2 } };
+    expect(pillCount(withFailed, "reviews")).toBe(reviewsNeedingYou(withFailed));
+    expect(pillCount(withFailed, "reviews")).toBe(7);
+    const items = [item({ id: "a", kind: "review" }), item({ id: "b", kind: "failed", subject: "reply" }), item({ id: "c", kind: "failed", subject: "post" }), item({ id: "d", kind: "change", subject: "change" })];
+    expect(inType(items, "reviews").map((i) => i.id)).toEqual(["a", "b"]); // a failed post is not a review
+    expect(inType(items, "failed").map((i) => i.id)).toEqual(["b", "c"]);
+  });
+  it("item links carry the URL scope to every page that reads scope, so the item is on the page they open", () => {
+    const ws = "l:11111111-1111-4111-8111-111111111111";
+    const q = "ws=l%3A11111111-1111-4111-8111-111111111111";
+    expect(itemLink(item({ subject: "review", id: "r1" }), ws, t).href).toBe(`/reviews?review=r1&${q}`);
+    expect(itemLink(item({ kind: "change", subject: "change", id: "c1" }), ws, t).href).toBe(`/locations/alerts?change=c1&${q}`);
+    expect(itemLink(item({ kind: "failed", subject: "reply", reviewId: "r9" }), ws, t).href).toBe(`/reviews?review=r9&${q}`);
+    expect(itemLink(item({ kind: "failed", subject: "post", id: "p1" }), ws, t).href).toBe(`/posts?view=list&post=p1&${q}`);
+    expect(itemLink(item({ kind: "approval", subject: "post", id: "p1" }), ws, t).href).toContain("ws=");
+    expect(itemLink(item({ kind: "failed", subject: "changeset" }), ws, t).href).toBe(`/locations/bulk-edit?${q}`);
+    expect(itemLink(item({ subject: "review", id: "r1" }), null, t).href).toBe("/reviews?review=r1"); // canary: no scope, no param
   });
 });

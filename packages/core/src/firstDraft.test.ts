@@ -9,11 +9,12 @@ import {
   reviews,
   workspaceReplySettings,
 } from "@opengmb/db";
-import { setAiTestOverrides, type AiModel } from "./ai/model";
+import { AiProviderError, setAiTestOverrides, type AiModel } from "./ai/model";
+import { FIRST_DRAFT } from "./config/first-draft";
 import { MockGoogleClient } from "./google/mock-client";
 import { processReviewSync, REVIEW_SYNC_QUEUE } from "./reviews/sync";
 import { REPLY_PUBLISH_QUEUE } from "./reviews/reply-jobs";
-import { codeOf, makeKit, uniq, type Org } from "./testkit";
+import { codeOf, makeKit, uniq, type Org, finalTagged } from "./testkit";
 
 // ON2: the one free first reply draft, started only by a click. Hosted-only cases (balance, read-only) are in firstDraft.private.test.ts.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
@@ -44,7 +45,7 @@ const fake: AiModel = async () => {
   modelCalls++;
   return { text: answer, inputTokens: 100, outputTokens: 50 };
 };
-const useModel = (cap = "1000") => setAiTestOverrides({ model: fake, env: { AI_MONTHLY_BUDGET_USD: cap } });
+const useModel = (cap = "1000") => setAiTestOverrides({ model: finalTagged(fake), env: { AI_MONTHLY_BUDGET_USD: cap } });
 
 beforeEach(() => {
   modelCalls = 0;
@@ -55,8 +56,8 @@ beforeEach(() => {
   });
 });
 
-type First = { reviewId: string; replyId: string | null; outcome: "drafted" | "blocked" };
-type State = { firstDraft: { used: boolean; reviewId: string | null; replyStatus: string | null; aiReady: boolean } };
+type First = { reviewId: string; replyId: string | null; outcome: "drafted" | "blocked"; blockedRuleIds: string[] };
+type State = { firstDraft: { used: boolean; reviewId: string | null; replyStatus: string | null; aiReady: boolean; everDrafted: boolean } };
 /** The web click goes through the one-time AI notice first; so does anyone calling over MCP. */
 const click = async (o: Org, actor = o.owner) => {
   await run(actor, "aiNotice.acknowledge", {});
@@ -104,6 +105,24 @@ async function mkCase() {
   const oldest = await mkReview(o, l, { ageDays: 1500 });
   return { o, l, replied, middle, oldest };
 }
+
+describe("onboarding.get everDrafted (FX10)", () => {
+  it("is false for a new organization, and true once it has any reply row or an AI draft, with the free draft still unused", async () => {
+    const c = await mkCase();
+    expect(await state(c.o)).toMatchObject({ used: false, everDrafted: false }); // canary: reads false when nothing exists
+    // A reply in any state counts (here a plain draft written by a person, no AI).
+    await run(c.o.owner, "reviewReplies.createDraft", { reviewId: c.middle, body: "Thank you." });
+    expect(await state(c.o)).toMatchObject({ used: false, everDrafted: true });
+    // An AI draft alone counts: another organization with only a usage row.
+    const o2 = await kit.makeOrg();
+    expect((await state(o2)).everDrafted).toBe(false);
+    await db.insert(aiUsage).values({ orgId: o2.orgId, workspaceId: o2.a, action: "ai.draftReply", purpose: "reply", model: "m", inputTokens: 1, outputTokens: 1, costMicroUsd: 1 });
+    expect(await state(o2)).toMatchObject({ used: false, everDrafted: true });
+    // Another organization's rows never count.
+    const o3 = await kit.makeOrg();
+    expect((await state(o3)).everDrafted).toBe(false);
+  });
+});
 
 describe("onboarding.firstDraft", () => {
   it("1. the import's first sync makes no AI call and claims nothing; the click makes exactly one (canary)", async () => {
@@ -188,13 +207,73 @@ describe("onboarding.firstDraft", () => {
 
   it("9. a guardrail blocks the text: outcome blocked, no reply, the free draft is used up", async () => {
     const c = await mkCase();
-    answer = ""; // an empty draft is blocked (U.empty)
+    answer = "Visit https://clinic.example.test for more."; // a link is blocked (U7.url)
     const r = await click(c.o);
     expect(r).toMatchObject({ outcome: "blocked", replyId: null, reviewId: c.middle });
     expect(await repliesOf([c.middle])).toHaveLength(0);
     expect(await usageRows(c.o)).toHaveLength(1);
     expect(await column(c.o)).toBe(c.middle);
     expect(await state(c.o)).toMatchObject({ used: true, reviewId: c.middle, replyStatus: null });
+  });
+
+  it("9b. FX5: the AI wrote notes once: it is asked again, the second answer is saved, and one free draft is used", async () => {
+    const c = await mkCase();
+    const answers = ["Wait, rules: no links (none used). Let me check.", TEXT];
+    setAiTestOverrides({
+      model: finalTagged(async () => ({ text: answers[Math.min(modelCalls++, 1)]!, inputTokens: 100, outputTokens: 50 })),
+      env: { AI_MONTHLY_BUDGET_USD: "1000" },
+    });
+    const r = await click(c.o);
+    expect(r).toMatchObject({ outcome: "drafted", reviewId: c.middle });
+    expect(modelCalls).toBe(2);
+    expect(await usageRows(c.o)).toHaveLength(2); // both calls are metered, the platform pays both
+    expect(await column(c.o)).toBe(c.middle);
+  });
+
+  it("9c. FX5: the AI wrote notes twice: nothing saved, the claim is released so the owner can try again, both calls metered", async () => {
+    const c = await mkCase();
+    answer = "Wait, rules: no links (none used). Let me check.";
+    const r = await click(c.o);
+    expect(r).toMatchObject({ outcome: "blocked", replyId: null, reviewId: c.middle, blockedRuleIds: ["AI.notes"] });
+    expect(modelCalls).toBe(2);
+    expect(await usageRows(c.o)).toHaveLength(2);
+    expect(await column(c.o)).toBeNull();
+    expect(await state(c.o)).toMatchObject({ used: false });
+    answer = TEXT;
+    expect(await clickRaw(c.o)).toMatchObject({ outcome: "drafted" });
+  });
+
+  it("9d. FX5: the second call cannot run (provider down): the first call's usage row is kept, the claim is released", async () => {
+    const c = await mkCase();
+    setAiTestOverrides({
+      model: finalTagged(async () => {
+        if (++modelCalls === 2) throw new AiProviderError("down", 529);
+        return { text: "Wait, rules: none (none used).", inputTokens: 100, outputTokens: 50 };
+      }),
+      env: { AI_MONTHLY_BUDGET_USD: "1000" },
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await click(c.o);
+    log.mockRestore();
+    expect(r).toMatchObject({ outcome: "blocked", blockedRuleIds: ["AI.stopped"] });
+    expect(await usageRows(c.o)).toHaveLength(1);
+    expect(await column(c.o)).toBeNull();
+  });
+
+  it("9e. FX5: the claim is given back at most 3 times a day, then the draft stays used (write it yourself)", async () => {
+    const c = await mkCase();
+    answer = "Wait, rules: none (none used).";
+    for (let i = 0; i < FIRST_DRAFT.maxReleasesPerDay; i++) {
+      expect(await click(c.o)).toMatchObject({ outcome: "blocked", blockedRuleIds: ["AI.notes"] });
+      expect(await column(c.o)).toBeNull();
+    }
+    expect(modelCalls).toBe(FIRST_DRAFT.maxReleasesPerDay * 2);
+    const last = await click(c.o);
+    expect(last).toMatchObject({ outcome: "blocked", blockedRuleIds: ["AI.notes"] });
+    expect(modelCalls).toBe(FIRST_DRAFT.maxReleasesPerDay * 2 + 1); // no retry once the bound is reached
+    expect(await column(c.o)).toBe(c.middle);
+    expect(await state(c.o)).toMatchObject({ used: true, replyStatus: null });
+    await expect(click(c.o)).rejects.toThrow(/already used/);
   });
 
   it("10. no review needs a reply: NOT_FOUND, claim stays null", async () => {
@@ -238,7 +317,7 @@ describe("onboarding.firstDraft", () => {
 
   it("5b. before the click the state offers the newest review that needs a reply, with the AI ready", async () => {
     const c = await mkCase();
-    expect(await state(c.o)).toEqual({ used: false, reviewId: c.middle, replyStatus: null, aiReady: true });
+    expect(await state(c.o)).toEqual({ used: false, reviewId: c.middle, replyStatus: null, aiReady: true, everDrafted: false });
     expect(modelCalls).toBe(0);
     expect(await usageRows(c.o)).toHaveLength(0);
   });

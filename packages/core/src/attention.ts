@@ -25,12 +25,15 @@ import { workspaceScope, type Actor } from "./actor";
 import {
   approvalTotals,
   changeSetWhere,
+  changeSetHasTargetIn,
+  narrowTo,
   pendingChangeSets,
   pendingPostEdits,
   pendingPosts,
   pendingReplies,
   postEditWhere,
   postWhere,
+  postHasTargetIn,
   replyWhere,
   type Scope,
 } from "./approval-queue";
@@ -42,15 +45,13 @@ import { addMonths, last30DaysRange, monthOf, monthStart, monthsBetween, ymd } f
 import { byLocation } from "./performance/queries";
 import { lastPostDates } from "./posts/scope";
 import { listProposals } from "./proposals";
+import { autoApproveLockedAmong } from "./reviews/workspace-settings";
 import type { ActionContext } from "./registry";
 import { scopeConditions } from "./reviews/queries";
 import { OPEN_REPLY_STATUSES, TO_ANSWER_STAGES, noVisibleReply, replyStageSql, stageIn, stageSqlWithOpen, toAnswerSql } from "./reviews/reply-stage";
 
-/**
- * Home's owner layout (location cards) covers up to this many active locations; the web picks the
- * layout with the same number (COMFORTABLE_MAX_LOCATIONS; apps/web/lib/home.test.ts pins them equal).
- */
-export const HOME_OWNER_MAX_LOCATIONS = 3;
+import { HOME_OWNER_MAX_LOCATIONS } from "./owner-mode";
+export { HOME_OWNER_MAX_LOCATIONS };
 
 /** Most urgent first. The index is the tier; within a tier, newest first. */
 export const ATTENTION_KINDS = ["failed", "negative_review", "approval", "proposal", "change", "review"] as const;
@@ -73,32 +74,50 @@ export const otherRating = sql`(${reviews.starRating} is null or ${reviews.starR
 /**
  * A review a person should answer now: the shared reply stage (reviews/reply-stage.ts) is
  * needs_reply, draft or blocked. Pending approval is the Approvals bucket, failed is the Failed
- * bucket, approved-not-published is `waitingToPublish` (counted apart, not in the total).
+ * bucket, approved-and-never-queued (approved before approving posted) is `waitingToPublish` (counted apart, not in the total).
  */
 export const awaitsReply = toAnswerSql;
 export const FAILED_SET_STATUSES = ["failed", "partially_applied"] as const;
 
 export const wsFilter = (col: Column, scope: Scope, ws?: string) =>
   and(scope === "all" ? undefined : inArray(col, scope), ws ? eq(col, ws) : undefined);
-export const reviewScope = (actor: Actor, ws?: string) =>
-  and(...scopeConditions(actor), ws ? eq(reviews.workspaceId, ws) : undefined);
-export const openChangeWhere = (actor: Actor, scope: Scope, ws?: string) =>
-  and(eq(profileChanges.orgId, actor.orgId), eq(profileChanges.status, "open"), wsFilter(locations.workspaceId, scope, ws));
-export const failedReplyWhere = (actor: Actor, scope: Scope, ws?: string) =>
+/**
+ * FX10: a group or location scope, resolved by the same `narrowTo` the approval queue uses (a group is its active members,
+ * a location list is as given). Everything that belongs to a location narrows by it: approvals, reviews to answer, open
+ * profile changes, and failed replies, posts and change sets. Only the caller's agent proposals do not (they are a
+ * person's, not a location's).
+ */
+export type AttentionNarrow = { locationIds?: string[]; groupId?: string };
+/** The narrowing as a condition on `locations.id` (every query that uses it joins `locations`). */
+export const locNarrow = (actor: Actor, loc?: AttentionNarrow) => {
+  const n = loc && narrowTo(actor, loc);
+  return n ? inArray(locations.id, n) : undefined;
+};
+export const reviewScope = (actor: Actor, ws?: string, loc?: AttentionNarrow) =>
+  and(...scopeConditions(actor), ws ? eq(reviews.workspaceId, ws) : undefined, locNarrow(actor, loc));
+export const openChangeWhere = (actor: Actor, scope: Scope, ws?: string, loc?: AttentionNarrow) =>
+  and(eq(profileChanges.orgId, actor.orgId), eq(profileChanges.status, "open"), wsFilter(locations.workspaceId, scope, ws), locNarrow(actor, loc));
+export const failedReplyWhere = (actor: Actor, scope: Scope, ws?: string, loc?: AttentionNarrow) =>
   and(
     eq(reviewReplies.orgId, actor.orgId),
     eq(reviewReplies.status, "failed"),
     eq(locations.status, "active"),
     wsFilter(reviewReplies.workspaceId, scope, ws),
+    locNarrow(actor, loc),
   );
-export const failedPostWhere = (actor: Actor, scope: Scope, ws?: string) =>
-  and(eq(posts.orgId, actor.orgId), eq(posts.status, "failed"), wsFilter(posts.workspaceId, scope, ws));
-export const failedSetWhere = (actor: Actor, scope: Scope, ws?: string) =>
-  and(
+export const failedPostWhere = (actor: Actor, scope: Scope, ws?: string, loc?: AttentionNarrow) => {
+  const n = loc && narrowTo(actor, loc);
+  return and(eq(posts.orgId, actor.orgId), eq(posts.status, "failed"), wsFilter(posts.workspaceId, scope, ws), n ? postHasTargetIn(n) : undefined);
+};
+export const failedSetWhere = (actor: Actor, scope: Scope, ws?: string, loc?: AttentionNarrow) => {
+  const n = loc && narrowTo(actor, loc);
+  return and(
     eq(profileChangeSets.orgId, actor.orgId),
     inArray(profileChangeSets.status, [...FAILED_SET_STATUSES]),
     wsFilter(profileChangeSets.workspaceId, scope, ws),
+    n ? changeSetHasTargetIn(n) : undefined,
   );
+};
 
 export type WorkspaceCounts = {
   reply: number;
@@ -123,25 +142,26 @@ const openReply = alias(reviewReplies, "open_reply");
 const toAnswer = stageIn(stageSqlWithOpen(sql`${openReply.status}::text`), TO_ANSWER_STAGES);
 
 /** Every bucket except proposals (a person's, not a workspace's), grouped by workspace. One query per bucket. */
-export async function countsByWorkspace(tx: Tx, actor: Actor, scope: Scope, ws?: string) {
+export async function countsByWorkspace(tx: Tx, actor: Actor, scope: Scope, ws?: string, loc?: AttentionNarrow) {
+  const narrow = loc && narrowTo(actor, loc);
   const [rp, pp, cp, ep, rv, wp, ch, fr, fp, fc] = await Promise.all([
     tx
       .select({ ws: reviewReplies.workspaceId, n })
       .from(reviewReplies)
       .innerJoin(reviews, eq(reviews.id, reviewReplies.reviewId))
       .innerJoin(locations, eq(locations.id, reviews.locationId))
-      .where(replyWhere(actor, scope, ws))
+      .where(replyWhere(actor, scope, ws, narrow))
       .groupBy(reviewReplies.workspaceId),
-    tx.select({ ws: posts.workspaceId, n }).from(posts).where(postWhere(actor, scope, ws)).groupBy(posts.workspaceId),
+    tx.select({ ws: posts.workspaceId, n }).from(posts).where(postWhere(actor, scope, ws, narrow)).groupBy(posts.workspaceId),
     tx
       .select({ ws: profileChangeSets.workspaceId, n })
       .from(profileChangeSets)
-      .where(changeSetWhere(actor, scope, ws))
+      .where(changeSetWhere(actor, scope, ws, narrow))
       .groupBy(profileChangeSets.workspaceId),
     tx
       .select({ ws: postEdits.workspaceId, n })
       .from(postEdits)
-      .where(postEditWhere(actor, scope, ws))
+      .where(postEditWhere(actor, scope, ws, narrow))
       .groupBy(postEdits.workspaceId),
     // H4: the reply stage of a review is worked out only for reviews with no visible reply (a partial
     // index finds them): every stage that counts here (needs_reply, draft, blocked) implies one, so the
@@ -156,33 +176,33 @@ export async function countsByWorkspace(tx: Tx, actor: Actor, scope: Scope, ws?:
       .from(reviews)
       .innerJoin(locations, eq(locations.id, reviews.locationId))
       .leftJoin(openReply, and(eq(openReply.reviewId, reviews.id), inArray(openReply.status, [...OPEN_REPLY_STATUSES])))
-      .where(and(reviewScope(actor, ws), noVisibleReply))
+      .where(and(reviewScope(actor, ws, loc), noVisibleReply))
       .groupBy(reviews.workspaceId),
     tx
       .select({ ws: reviews.workspaceId, n: sql<number>`count(distinct ${reviews.id})::int` })
       .from(reviewReplies)
       .innerJoin(reviews, eq(reviews.id, reviewReplies.reviewId))
       .innerJoin(locations, eq(locations.id, reviews.locationId))
-      .where(and(reviewScope(actor, ws), eq(reviewReplies.status, "approved")))
+      .where(and(reviewScope(actor, ws, loc), eq(reviewReplies.status, "approved"), isNull(reviewReplies.publishRequestedAt)))
       .groupBy(reviews.workspaceId),
     tx
       .select({ ws: locations.workspaceId, n })
       .from(profileChanges)
       .innerJoin(locations, eq(locations.id, profileChanges.locationId))
-      .where(openChangeWhere(actor, scope, ws))
+      .where(openChangeWhere(actor, scope, ws, loc))
       .groupBy(locations.workspaceId),
     tx
       .select({ ws: reviewReplies.workspaceId, n })
       .from(reviewReplies)
       .innerJoin(reviews, eq(reviews.id, reviewReplies.reviewId))
       .innerJoin(locations, eq(locations.id, reviews.locationId))
-      .where(failedReplyWhere(actor, scope, ws))
+      .where(failedReplyWhere(actor, scope, ws, loc))
       .groupBy(reviewReplies.workspaceId),
-    tx.select({ ws: posts.workspaceId, n }).from(posts).where(failedPostWhere(actor, scope, ws)).groupBy(posts.workspaceId),
+    tx.select({ ws: posts.workspaceId, n }).from(posts).where(failedPostWhere(actor, scope, ws, loc)).groupBy(posts.workspaceId),
     tx
       .select({ ws: profileChangeSets.workspaceId, n })
       .from(profileChangeSets)
-      .where(failedSetWhere(actor, scope, ws))
+      .where(failedSetWhere(actor, scope, ws, loc))
       .groupBy(profileChangeSets.workspaceId),
   ]);
   const out = new Map<string, WorkspaceCounts>();
@@ -251,8 +271,8 @@ export function totalCounts(byWs: Iterable<WorkspaceCounts>, proposals: number) 
   };
 }
 
-export async function countAttention(tx: Tx, actor: Actor, ws: string | undefined, now: Date) {
-  const byWs = await countsByWorkspace(tx, actor, workspaceScope(actor), ws);
+export async function countAttention(tx: Tx, actor: Actor, ws: string | undefined, now: Date, loc?: AttentionNarrow) {
+  const byWs = await countsByWorkspace(tx, actor, workspaceScope(actor), ws, loc);
   return { byWs, counts: totalCounts(byWs.values(), await countOwnPendingProposals(tx, actor, now)) };
 }
 
@@ -288,12 +308,13 @@ const BLANK = {
   provenance: { createdSurface: null, createdByName: null }, expiresAt: null,
 } satisfies Partial<AttentionItem>;
 
-export async function approvalItems(tx: Tx, actor: Actor, scope: Scope, ws?: string): Promise<AttentionItem[]> {
+export async function approvalItems(tx: Tx, actor: Actor, scope: Scope, ws?: string, loc?: AttentionNarrow): Promise<AttentionItem[]> {
+  const narrow = loc && narrowTo(actor, loc);
   const [r, p, c, e] = await Promise.all([
-    pendingReplies(tx, actor, scope, ws),
-    pendingPosts(tx, actor, scope, ws),
-    pendingChangeSets(tx, actor, scope, ws),
-    pendingPostEdits(tx, actor, scope, ws),
+    pendingReplies(tx, actor, scope, ws, narrow),
+    pendingPosts(tx, actor, scope, ws, narrow),
+    pendingChangeSets(tx, actor, scope, ws, narrow),
+    pendingPostEdits(tx, actor, scope, ws, narrow),
   ]);
   return [...r, ...p, ...c, ...e].map((i) => ({
     ...BLANK,
@@ -312,7 +333,7 @@ export async function approvalItems(tx: Tx, actor: Actor, scope: Scope, ws?: str
 }
 
 export async function reviewItems(
-  tx: Tx, actor: Actor, ws: string | undefined, which: "negative" | "other", limit: number,
+  tx: Tx, actor: Actor, ws: string | undefined, which: "negative" | "other", limit: number, loc?: AttentionNarrow,
 ): Promise<AttentionItem[]> {
   const rows = await tx
     .select({
@@ -323,7 +344,7 @@ export async function reviewItems(
     .from(reviews)
     .innerJoin(locations, eq(locations.id, reviews.locationId))
     .innerJoin(workspaces, eq(workspaces.id, reviews.workspaceId))
-    .where(and(reviewScope(actor, ws), awaitsReply, which === "negative" ? negativeRating : otherRating))
+    .where(and(reviewScope(actor, ws, loc), awaitsReply, which === "negative" ? negativeRating : otherRating))
     .orderBy(desc(reviews.createTime), desc(reviews.id))
     .limit(limit);
   return rows.map((r) => ({
@@ -344,7 +365,7 @@ export async function reviewItems(
   }));
 }
 
-export async function changeItems(tx: Tx, actor: Actor, scope: Scope, ws: string | undefined, limit: number) {
+export async function changeItems(tx: Tx, actor: Actor, scope: Scope, ws: string | undefined, limit: number, loc?: AttentionNarrow) {
   const rows = await tx
     .select({
       id: profileChanges.id, locationId: profileChanges.locationId, locationName: locations.name,
@@ -354,7 +375,7 @@ export async function changeItems(tx: Tx, actor: Actor, scope: Scope, ws: string
     .from(profileChanges)
     .innerJoin(locations, eq(locations.id, profileChanges.locationId))
     .innerJoin(workspaces, eq(workspaces.id, locations.workspaceId))
-    .where(openChangeWhere(actor, scope, ws))
+    .where(openChangeWhere(actor, scope, ws, loc))
     .orderBy(desc(profileChanges.detectedAt), desc(profileChanges.id))
     .limit(limit);
   return rows.map((r): AttentionItem => ({
@@ -375,7 +396,7 @@ export async function changeItems(tx: Tx, actor: Actor, scope: Scope, ws: string
   }));
 }
 
-export async function failedItems(tx: Tx, actor: Actor, scope: Scope, ws: string | undefined, limit: number) {
+export async function failedItems(tx: Tx, actor: Actor, scope: Scope, ws: string | undefined, limit: number, loc?: AttentionNarrow) {
   const [r, p, c] = await Promise.all([
     tx
       .select({
@@ -388,7 +409,7 @@ export async function failedItems(tx: Tx, actor: Actor, scope: Scope, ws: string
       .innerJoin(locations, eq(locations.id, reviews.locationId))
       .innerJoin(workspaces, eq(workspaces.id, reviewReplies.workspaceId))
       .leftJoin(users, eq(users.id, reviewReplies.createdBy))
-      .where(failedReplyWhere(actor, scope, ws))
+      .where(failedReplyWhere(actor, scope, ws, loc))
       .orderBy(desc(reviewReplies.updatedAt))
       .limit(limit),
     tx
@@ -400,7 +421,7 @@ export async function failedItems(tx: Tx, actor: Actor, scope: Scope, ws: string
       .from(posts)
       .innerJoin(workspaces, eq(workspaces.id, posts.workspaceId))
       .leftJoin(users, eq(users.id, posts.createdBy))
-      .where(failedPostWhere(actor, scope, ws))
+      .where(failedPostWhere(actor, scope, ws, loc))
       .orderBy(desc(posts.updatedAt))
       .limit(limit),
     tx
@@ -413,7 +434,7 @@ export async function failedItems(tx: Tx, actor: Actor, scope: Scope, ws: string
       .from(profileChangeSets)
       .innerJoin(workspaces, eq(workspaces.id, profileChangeSets.workspaceId))
       .leftJoin(users, eq(users.id, profileChangeSets.createdBy))
-      .where(failedSetWhere(actor, scope, ws))
+      .where(failedSetWhere(actor, scope, ws, loc))
       .orderBy(desc(profileChangeSets.updatedAt))
       .limit(limit),
   ]);
@@ -573,12 +594,12 @@ export async function clientRows(
     .sort((a, b) => b.attention - a.attention || a.name.localeCompare(b.name));
 }
 
-export async function ownerCards(tx: Tx, actor: Actor, scope: Scope, ws: string | undefined, now: Date) {
+export async function ownerCards(tx: Tx, actor: Actor, scope: Scope, ws: string | undefined, now: Date, loc?: AttentionNarrow) {
   const locs = await tx
     .select({ id: locations.id, title: locations.title, name: locations.name, addressSummary: locations.addressSummary, workspaceName: workspaces.name })
     .from(locations)
     .innerJoin(workspaces, eq(workspaces.id, locations.workspaceId))
-    .where(and(eq(locations.orgId, actor.orgId), eq(locations.status, "active"), wsFilter(locations.workspaceId, scope, ws)))
+    .where(and(eq(locations.orgId, actor.orgId), eq(locations.status, "active"), wsFilter(locations.workspaceId, scope, ws), locNarrow(actor, loc)))
     .orderBy(asc(locations.title), asc(locations.id))
     .limit(HOME_OWNER_MAX_LOCATIONS);
   const ids = locs.map((l) => l.id);
@@ -608,7 +629,7 @@ export async function ownerCards(tx: Tx, actor: Actor, scope: Scope, ws: string 
 
 export async function autoApproveRules(tx: Tx, actor: Actor, scope: Scope, ws?: string) {
   const rows = await tx
-    .select({ workspaceName: workspaces.name, minStars: workspaceReplySettings.autoApproveMinStars })
+    .select({ workspaceId: workspaces.id, workspaceName: workspaces.name, minStars: workspaceReplySettings.autoApproveMinStars })
     .from(workspaceReplySettings)
     .innerJoin(workspaces, eq(workspaces.id, workspaceReplySettings.workspaceId))
     .where(
@@ -619,7 +640,9 @@ export async function autoApproveRules(tx: Tx, actor: Actor, scope: Scope, ws?: 
       ),
     )
     .orderBy(workspaces.name);
-  return rows.map((r) => ({ workspaceName: r.workspaceName, minStars: r.minStars! }));
+  // OM3: a locked workspace (healthcare or HIPAA) never shows "auto-approve on", whatever is stored.
+  const locked = await autoApproveLockedAmong(tx, rows.map((r) => r.workspaceId));
+  return rows.filter((r) => !locked.has(r.workspaceId)).map((r) => ({ workspaceName: r.workspaceName, minStars: r.minStars! }));
 }
 
 export async function lastReviewSyncAt(tx: Tx, actor: Actor, scope: Scope, ws?: string) {
