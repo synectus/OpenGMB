@@ -1,6 +1,6 @@
 import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { locations, seoDomainSnapshots, seoRuns, seoSites, type Db, type Tx } from "@opengmb/db";
+import { gridConfigs, locations, seoDomainSnapshots, seoRuns, seoSites, type Db, type Tx } from "@opengmb/db";
 import { AccessError, authorize, type Actor } from "../actor";
 import { DFS_COUNTRY_LOCATIONS } from "../config/dfs-locations";
 import { SEO_PRICES, SEO_SITES } from "../config/seo";
@@ -15,6 +15,9 @@ import { domainCacheKey, domainEstimateUsd } from "../seo/runs/estimate";
 import { SEO_RUNS_QUEUE } from "../seo/runs/run";
 import { loadWorkspace, priceInfo, priceLine, priceOf, priceOut, reserveSpend } from "../seo/runs/shared";
 import { normalizeSiteDomain } from "../seo/sites/domain";
+import { detachSiteRankTracker } from "../seo/rank/checks";
+import { loadRankView, rankOut } from "../seo/rank/read";
+import { geogridDrivers } from "./geogrid";
 import type { DomainOverview, RankedKeyword, TopPage } from "../seo/sites/map";
 
 const COUNTRIES = Object.keys(DFS_COUNTRY_LOCATIONS.codes) as [string, ...string[]];
@@ -90,8 +93,8 @@ type RunRow = typeof seoRuns.$inferSelect;
 export const seoSitesGet = defineAction({
   name: "seo.sites.get",
   description:
-    "Read the websites (sites) saved for a client. Give exactly one of workspaceId or siteId. workspaceId: the workspace's sites with domain, country, last check date and estimated monthly organic visits; add domain (a web address or domain) to look up only that site. siteId: one site with its latest result (the newest finished check, even while a newer one runs): estimated monthly organic visits from Google (an estimate from DataForSEO, updated weekly), the number of keywords it ranks for and how many are in the top 3, 4 to 10, 11 to 20 and 21 to 100, the top 100 ranked keywords by estimated traffic and the top 50 pages; pending (a check that is queued or running now, else null); failed (the newest check failed, else null); the last 10 checks; and quote, the price of a check: chargedUsd in whole cents, 0 when a stored result under 7 days old (24 hours when it is partial) is reused or the organization's own DataForSEO key pays. quote and every chargedUsd are null without geogrid:cost (owner, admin, manager). Add view \"competitors\" (with siteId) to read instead the site's competitor websites (not the Business Profile competitors of geogrid.competitors): the list, the latest suggestions (domain, shared keywords, average position, estimated visits, added), and the latest keyword gap (keywords where at least one competitor is in Google's top 10 and the site is not, with monthly searches, difficulty, each competitor's position, not in the top 10 or not known, and the site's own position when it is 11 to 100), each with pending, failed and its quote (null without geogrid:cost); the other fields are then empty. Reads stored data only. Needs geogrid:read.",
-  input: z.object({ workspaceId: z.uuid().optional(), siteId: z.uuid().optional(), domain: z.string().trim().min(1).max(300).optional(), view: z.enum(["overview", "competitors"]).optional() }),
+    "Read the websites (sites) saved for a client. Give exactly one of workspaceId or siteId. workspaceId: the workspace's sites with domain, country, last check date and estimated monthly organic visits; add domain (a web address or domain) to look up only that site. siteId: one site with its latest result (the newest finished check, even while a newer one runs): estimated monthly organic visits from Google (an estimate from DataForSEO, updated weekly), the number of keywords it ranks for and how many are in the top 3, 4 to 10, 11 to 20 and 21 to 100, the top 100 ranked keywords by estimated traffic and the top 50 pages; pending (a check that is queued or running now, else null); failed (the newest check failed, else null); the last 10 checks; and quote, the price of a check: chargedUsd in whole cents, 0 when a stored result under 7 days old (24 hours when it is partial) is reused or the organization's own DataForSEO key pays. quote and every chargedUsd are null without geogrid:cost (owner, admin, manager). Add view \"competitors\" (with siteId) to read instead the site's competitor websites (not the Business Profile competitors of geogrid.competitors): the list, the latest suggestions (domain, shared keywords, average position, estimated visits, added), and the latest keyword gap (keywords where at least one competitor is in Google's top 10 and the site is not, with monthly searches, difficulty, each competitor's position, not in the top 10 or not known, and the site's own position when it is 11 to 100), each with pending, failed and its quote (null without geogrid:cost); the other fields are then empty. Reads stored data only. With siteId and view \"rank\" it also returns rank, the site's Google rank tracker (set up with seo.rank.save): the tracker (keywords, city, schedule, active, next check), quote (price of one check and projected monthly charge, null without geogrid:cost), checks (the last 90 days with share of voice, an estimate of visibility from positions and search volume, not real traffic), keywords (latest and previous organic position, change and a history of one reading a day for the last days, default 30, max 90) and pending (a check is running); rank is null otherwise. Needs geogrid:read.",
+  input: z.object({ workspaceId: z.uuid().optional(), siteId: z.uuid().optional(), domain: z.string().trim().min(1).max(300).optional(), view: z.enum(["overview", "competitors", "rank"]).optional(), days: z.number().int().min(1).max(90).optional() }),
   output: z.object({
     sites: z.array(listItemOut),
     site: siteOut.nullable(),
@@ -100,6 +103,7 @@ export const seoSitesGet = defineAction({
     failed: failedOut.nullable(),
     history: z.array(historyOut),
     quote: priceOut.nullable(),
+    rank: rankOut.nullable(),
     /** Only with view "competitors" (and siteId); null otherwise. */
     competitors: competitorsOut.nullable(),
   }),
@@ -127,7 +131,7 @@ export const seoSitesGet = defineAction({
       const filters = [eq(seoSites.orgId, actor.orgId), eq(seoSites.workspaceId, input.workspaceId)];
       if (input.domain) {
         const d = normalizeSiteDomain(input.domain);
-        if (!d.ok) return { sites: [], site: null, latest: null, pending: null, failed: null, history: [], quote: null, competitors: null };
+        if (!d.ok) return { sites: [], site: null, latest: null, pending: null, failed: null, history: [], quote: null, rank: null, competitors: null };
         filters.push(eq(seoSites.domain, d.domain));
       }
       const base = tx.select().from(seoSites).where(and(...filters)).orderBy(desc(seoSites.createdAt));
@@ -153,11 +157,11 @@ export const seoSitesGet = defineAction({
         const run = runByKey.get(keyOf(s));
         return { ...shapeSite(s), lastCheckedAt: run?.completedAt ? run.completedAt.toISOString() : null, etv: run ? (etvByRun.get(run.id) ?? null) : null };
       });
-      return { sites: out, site: null, latest: null, pending: null, failed: null, history: [], quote: null, competitors: null };
+      return { sites: out, site: null, latest: null, pending: null, failed: null, history: [], quote: null, rank: null, competitors: null };
     }
 
     const site = await loadSite(tx, actor, input.siteId!, "geogrid:read");
-    if (input.view === "competitors") return { sites: [], site: shapeSite(site), latest: null, pending: null, failed: null, history: [], quote: null, competitors: await readCompetitors(tx, actor, site) };
+    if (input.view === "competitors") return { sites: [], site: shapeSite(site), latest: null, pending: null, failed: null, history: [], quote: null, rank: null, competitors: await readCompetitors(tx, actor, site) };
     const key = keyOf(site);
     // History is the site's checks of any data source: a switch between the organization's own key and ours hides nothing.
     const runs = await tx
@@ -193,7 +197,8 @@ export const seoSitesGet = defineAction({
         topPages: payload<{ total: number; items: TopPage[] }>("top_pages"),
       };
     }
-    return { sites: [], site: shapeSite(site), latest, pending, failed, history: runs.map(shapeRun), quote: showMoney ? await quoteOf(tx, actor, site) : null, competitors: null };
+    const rank = input.view === "rank" ? await loadRankView(tx, actor, { site, drivers: geogridDrivers(), days: input.days }) : null;
+    return { sites: [], site: shapeSite(site), latest, pending, failed, history: runs.map(shapeRun), quote: showMoney ? await quoteOf(tx, actor, site) : null, rank, competitors: null };
   },
 });
 
@@ -244,6 +249,9 @@ export const seoSitesRemove = defineAction({
   kind: "write",
   async handler({ tx, actor, audit }, input) {
     const site = await loadSite(tx, actor, input.siteId, "geogrid:manage");
+    // SEO7: stop the site's rank tracker first (queued searches cancelled at no cost, running ones settle), so no run vanishes undebited.
+    const [tracker] = await tx.select({ id: gridConfigs.id }).from(gridConfigs).where(and(eq(gridConfigs.orgId, actor.orgId), eq(gridConfigs.kind, "site_rank"), eq(gridConfigs.siteId, site.id)));
+    if (tracker) await detachSiteRankTracker(tx, { configId: tracker.id });
     await tx.delete(seoSites).where(eq(seoSites.id, site.id));
     await audit({ action: "seo.sites.removed", entityType: "workspace", entityId: site.workspaceId, before: { siteId: site.id, domain: site.domain }, after: null });
     return { removed: true };

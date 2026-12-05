@@ -6,6 +6,11 @@ export type GridTarget = {
   placeId: string | null;
   /** Keyword rank (K4): the business's website domain, matched against organic results. */
   domain?: string | null;
+  /**
+   * Site rank (SEO7): search from this DataForSEO location code (a city or a country) instead of a map coordinate.
+   * Also marks the keyword as customer-typed, so the driver escapes it for the provider.
+   */
+  searchLocationCode?: number | null;
 };
 
 /** A grid point handed to a driver; `pingbackUrl` is set only for drivers with completion "pingback". */

@@ -3,8 +3,8 @@ import { createTranslator } from "next-intl";
 import seoKeywords from "../messages/pages/seoKeywords";
 import seoKeywordsCost from "../messages/pages/seoKeywordsCost";
 import { enT, type Tr } from "./seo-keywords";
-import { SITE_TABS, cellText, filterGap, gapStateText, gapStates, sameSet, siteTab, siteText, type GapRowView } from "./seo-competitors";
-import { sitesHref } from "./seo-sites";
+import { cellText, filterGap, gapStateText, gapStates, sameSet, siteText, type GapRowView } from "./seo-competitors";
+import { SITE_TABS, sitesHref, siteTab } from "./seo-sites";
 
 const tc = createTranslator({ locale: "en", messages: { seoKeywordsCost: seoKeywordsCost.en }, namespace: "seoKeywordsCost" }) as unknown as Tr;
 void seoKeywords;
@@ -15,7 +15,7 @@ const row = (keyword: string, sitePosition: number | null, ranks: number): GapRo
 
 describe("tabs", () => {
   it("sitesHref round-trips the competitors tab and its filters; unknown tabs read as the overview", () => {
-    expect(SITE_TABS).toEqual(["overview", "competitors"]);
+    expect(SITE_TABS).toEqual(["overview", "competitors", "rank"]);
     const q = new URL(sitesHref({ ws: "w", site: "s", tab: "competitors", gapSite: "none", gapShared: "2", all: "1" }), "https://x.example").searchParams;
     expect(Object.fromEntries(q)).toEqual({ ws: "w", site: "s", tab: "competitors", gapSite: "none", gapShared: "2", all: "1" });
     expect(siteTab(q.get("tab") ?? undefined)).toBe("competitors");

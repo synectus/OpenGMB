@@ -81,6 +81,8 @@ import {
   createLiveDriverRegistry,
   enqueueCustomerMediaScans,
   enqueueDueGridRuns,
+  enqueueDueSiteRankChecks,
+  SEO_RANK,
   enqueueNightlyProfileSnapshots,
   enqueueScheduledReviewSyncs,
   processGridCollect,
@@ -435,7 +437,8 @@ await boss.work(DIGEST_QUEUE, async () => {
 });
 // Geo-grid: live DataForSEO / Places when the keys are set (Settings > Integrations or env), fixtures otherwise.
 const gridDrivers = createLiveDriverRegistry();
-for (const queue of [GRID_RUN_QUEUE, GRID_COLLECT_QUEUE]) {
+// SEO7: site rank checks have their own run queue, which only a worker that has this code creates, so an older worker never sees one.
+for (const queue of [GRID_RUN_QUEUE, GRID_COLLECT_QUEUE, SEO_RANK.queue]) {
   await boss.createQueue(queue, GRID_QUEUE_OPTIONS);
   await boss.updateQueue(queue, GRID_QUEUE_OPTIONS);
 }
@@ -446,6 +449,15 @@ await boss.work<{ runId: string }>(GRID_RUN_QUEUE, async (jobs) => {
       pingbackBaseUrl: process.env.WORKER_PUBLIC_URL,
     });
     console.log(`[worker] ${GRID_RUN_QUEUE} job ${job.id} processed (${outcome})`);
+  }
+});
+await boss.work<{ runId: string }>(SEO_RANK.queue, async (jobs) => {
+  for (const job of jobs) {
+    const outcome = await processGridRun(db, job.data.runId, {
+      drivers: gridDrivers,
+      pingbackBaseUrl: process.env.WORKER_PUBLIC_URL,
+    });
+    console.log(`[worker] ${SEO_RANK.queue} job ${job.id} processed (${outcome})`);
   }
 });
 await boss.work<{ taskId: string }, void, { includeMetadata: true }>(
@@ -466,6 +478,8 @@ await boss.schedule(GRID_SCHEDULE_QUEUE, GRID_SCHEDULE_CRON, {}, { tz: "UTC" });
 await boss.work(GRID_SCHEDULE_QUEUE, async () => {
   const r = await enqueueDueGridRuns(db, { drivers: gridDrivers });
   console.log(`[worker] ${GRID_SCHEDULE_QUEUE}: ${JSON.stringify(r)}`);
+  const sites = await enqueueDueSiteRankChecks(db, { drivers: gridDrivers });
+  console.log(`[worker] ${GRID_SCHEDULE_QUEUE} site ranks: ${JSON.stringify(sites)}`);
 });
 // Lost pingbacks: every 10 minutes, fetch results for tasks that never got one (and give up after 3 hours).
 // Keep the collect queue's localConcurrency at its default (1); anything up to 10 stays under DataForSEO's 30 simultaneous requests.

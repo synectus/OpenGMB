@@ -221,7 +221,7 @@ async function seedTenant(opts: {
   });
   const hosted: Record<string, string> = {};
   for (const r of HOSTED_POOL_ROWS) hosted[r.key] = idOf(await seed(db, tbl(r.table), { ...c3, ...r.ctx(user.id) }, r.over));
-  const gridConfig = await seed(db, tbl("gridConfigs"), c3, { gridSize: 3 });
+  const gridConfig = await seed(db, tbl("gridConfigs"), c3, { gridSize: 3, centerLat: 29.4, centerLng: -98.5 });
   const gridRun = await seed(db, tbl("gridRuns"), { ...c3, config_id: idOf(gridConfig) });
   const seoRun = await seed(db, tbl("seoKeywordResearchRuns"), c3);
   const seoList = await seed(db, tbl("seoKeywordLists"), c3);
@@ -382,6 +382,7 @@ function poolValue(action: string, field: string, p: Pool): unknown {
     case "fromRunId":
       return p.seoRunId;
     case "listId":
+    case "fromListId":
       return p.seoListId;
     case "siteId":
       return p.seoSiteId;

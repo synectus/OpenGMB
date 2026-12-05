@@ -1640,12 +1640,27 @@ export const gridCompetitorRefreshDefaults = ["manual", "weekly"] as const;
 /**
  * tracker: a managed location tracked over time. quick_scan: any business (a prospect), run by hand.
  * keyword_rank: a managed location's keywords checked as one Google search each (local pack + organic), grid_size 1.
+ * site_rank (SEO7): a saved site's keywords checked as organic Google searches for one city or a country; no location,
+ * no map centre, grid_size 1. Its `schedule` is always 'manual' so a worker from before SEO7 never schedules it; the
+ * real cadence lives in `rank_schedule`.
  */
-export const gridConfigKinds = ["tracker", "quick_scan", "keyword_rank"] as const;
+export const gridConfigKinds = ["tracker", "quick_scan", "keyword_rank", "site_rank"] as const;
 export const gridRunStatuses = ["queued", "running", "done", "failed"] as const;
 export const gridTaskStatuses = ["pending", "submitted", "received", "done", "failed"] as const;
 
-/** One tracked business + keyword set + grid shape. A run is created per keyword. */
+/**
+ * One tracked business + keyword set + grid shape. A run is created per keyword.
+ *
+ * SEO7 migration safety (live rows exist). Every old row has kind in (tracker, quick_scan, keyword_rank), a non-null
+ * centre and no site fields, so each replaced CHECK is true for it exactly when the old one was:
+ *  - grid_size: the old and new text differ only by adding 'site_rank' to the keyword_rank group.
+ *  - kind_location: the old `kind <> 'quick_scan'` and the new `kind NOT IN ('quick_scan','site_rank')` agree on old kinds.
+ *  - quick_scan_manual: likewise; tracker and keyword_rank rows are unconstrained, quick_scan must be manual.
+ *  - center (new): exact. A site_rank row has both coordinates null; every other kind has both non-null. Every old row is a non-site
+ *    kind and the columns were NOT NULL, so each satisfies the second branch.
+ *  - rank_schedule (new): the new column is null on every old row and kind = 'site_rank' is false.
+ * Columns are added nullable and NOT NULL is only dropped: no rewrite, no backfill. seoRank.test.ts inserts each old shape.
+ */
 export const gridConfigs = pgTable(
   "grid_configs",
   {
@@ -1666,14 +1681,22 @@ export const gridConfigs = pgTable(
     /** Odd, 3..13. */
     gridSize: smallint("grid_size").notNull(),
     radiusM: integer("radius_m").notNull(),
-    /** Grid centre. Locations carry no coordinates, so they live here. */
-    centerLat: doublePrecision("center_lat").notNull(),
-    centerLng: doublePrecision("center_lng").notNull(),
+    /** Grid centre. Locations carry no coordinates, so they live here. Null only for site_rank (a CHECK keeps it in step with `kind`). */
+    centerLat: doublePrecision("center_lat"),
+    centerLng: doublePrecision("center_lng"),
     /** Business being ranked: matched by place id when set, else by exact (case-insensitive) title. */
     targetName: text("target_name").notNull(),
     targetPlaceId: text("target_place_id"),
     /** keyword_rank only: the business's website domain (no scheme, no www), matched against organic results. */
     targetDomain: text("target_domain"),
+    /** site_rank only: the saved site this tracker belongs to. Removing the site detaches the tracker first; set null is a backstop. */
+    siteId: uuid("site_id").references(() => seoSites.id, { onDelete: "set null" }),
+    /** site_rank only: ISO country of the search, and the SERP location code and name of the city (null = the whole country). */
+    countryIso: text("country_iso"),
+    searchLocationCode: integer("search_location_code"),
+    searchLocationName: text("search_location_name"),
+    /** site_rank only: the real cadence ('daily' | 'weekly'). Pre-SEO7 code never reads this column. */
+    rankSchedule: text("rank_schedule", { enum: ["daily", "weekly"] }),
     driverId: text("driver_id", { enum: gridDriverIds }).notNull(),
     schedule: text("schedule", { enum: gridSchedules }).notNull().default("manual"),
     active: boolean("active").notNull().default(true),
@@ -1695,17 +1718,23 @@ export const gridConfigs = pgTable(
     index("grid_configs_org_idx").on(t.orgId),
     check(
       "grid_configs_grid_size_check",
-      sql`(${t.kind} = 'keyword_rank' AND ${t.gridSize} = 1) OR (${t.kind} <> 'keyword_rank' AND ${t.gridSize} BETWEEN 3 AND 13 AND ${t.gridSize} % 2 = 1)`,
+      sql`(${t.kind} IN ('keyword_rank', 'site_rank') AND ${t.gridSize} = 1) OR (${t.kind} NOT IN ('keyword_rank', 'site_rank') AND ${t.gridSize} BETWEEN 3 AND 13 AND ${t.gridSize} % 2 = 1)`,
     ),
     check("grid_configs_radius_check", sql`${t.radiusM} > 0`),
     check(
       "grid_configs_kind_location_check",
-      sql`(${t.kind} <> 'quick_scan') = (${t.locationId} IS NOT NULL)`,
+      sql`(${t.kind} NOT IN ('quick_scan', 'site_rank')) = (${t.locationId} IS NOT NULL)`,
     ),
     check(
       "grid_configs_quick_scan_manual_check",
-      sql`${t.kind} <> 'quick_scan' OR ${t.schedule} = 'manual'`,
+      sql`${t.kind} NOT IN ('quick_scan', 'site_rank') OR ${t.schedule} = 'manual'`,
     ),
+    check(
+      "grid_configs_center_check",
+      sql`(${t.kind} = 'site_rank' AND ${t.centerLat} IS NULL AND ${t.centerLng} IS NULL) OR (${t.kind} <> 'site_rank' AND ${t.centerLat} IS NOT NULL AND ${t.centerLng} IS NOT NULL)`,
+    ),
+    check("grid_configs_rank_schedule_check", sql`(${t.kind} = 'site_rank') = (${t.rankSchedule} IS NOT NULL)`),
+    uniqueIndex("grid_configs_site_rank_site_unique").on(t.siteId).where(sql`${t.kind} = 'site_rank'`),
   ],
 );
 
@@ -1742,8 +1771,47 @@ export const gridRuns = pgTable(
     startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     createdAt: createdAt(),
+    /** site_rank only: the check this run belongs to (one run per keyword). Set null if the check row goes. */
+    checkId: uuid("check_id").references((): AnyPgColumn => siteRankChecks.id, { onDelete: "set null" }),
   },
-  (t) => [index("grid_runs_config_idx").on(t.configId, t.createdAt)],
+  (t) => [index("grid_runs_config_idx").on(t.configId, t.createdAt), index("grid_runs_check_idx").on(t.checkId)],
+);
+
+export const siteRankCheckStatuses = ["running", "done", "failed", "skipped"] as const;
+
+/**
+ * SEO7: one check of a site rank tracker. Groups the per-keyword grid_runs, holds the share of voice (written once when
+ * the last run settles, never recomputed) and records a scheduled check that was skipped and why. `site_id` has no FK on
+ * purpose: it is a record, and removing a site detaches the tracker without touching its history.
+ */
+export const siteRankChecks = pgTable(
+  "site_rank_checks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: orgId(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    configId: uuid("config_id").notNull().references(() => gridConfigs.id, { onDelete: "cascade" }),
+    siteId: uuid("site_id"),
+    status: text("status", { enum: siteRankCheckStatuses }).notNull(),
+    /** budget_exceeded | credit_exhausted | platform_cap_exceeded, for a skipped check. */
+    skipReason: text("skip_reason"),
+    keywordCount: integer("keyword_count").notNull(),
+    /** Volume snapshot taken when the check was requested: [{ keyword, volume }]. */
+    keywords: jsonb("keywords").notNull().default(sql`'[]'::jsonb`),
+    dataSource: text("data_source", { enum: ["fixture", "sandbox", "live"] }).notNull(),
+    byo: boolean("byo").notNull().default(false),
+    /** keywords x price of one run; 0 for an own key, fixtures and sandbox. */
+    chargeEstimateUsd: numeric("charge_estimate_usd", { precision: 12, scale: 4 }).notNull(),
+    sovModel: text("sov_model"),
+    sovBasis: text("sov_basis", { enum: ["volume", "equal"] }),
+    sovPercent: numeric("sov_percent", { precision: 5, scale: 2 }),
+    sovCounted: integer("sov_counted"),
+    resultsMissing: integer("results_missing"),
+    requestedBy: text("requested_by").references(() => users.id),
+    createdAt: createdAt(),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+  },
+  (t) => [index("site_rank_checks_config_idx").on(t.configId, t.createdAt), index("site_rank_checks_org_idx").on(t.orgId)],
 );
 
 export const gridPoints = pgTable(

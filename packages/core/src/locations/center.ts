@@ -201,7 +201,8 @@ export async function processLocationCenter(db: Db, job: LocationCenterJob, deps
       .where(and(eq(gridConfigs.orgId, loc.orgId), eq(gridConfigs.locationId, loc.id), eq(gridConfigs.kind, "tracker")))
       .orderBy(desc(gridConfigs.updatedAt), desc(gridConfigs.id))
       .limit(1);
-    if (tracker) found = { lat: tracker.lat, lng: tracker.lng, source: "tracker" };
+    // A tracker always has a centre (only site_rank rows do not, and this reads kind "tracker").
+    if (tracker && tracker.lat !== null && tracker.lng !== null) found = { lat: tracker.lat, lng: tracker.lng, source: "tracker" };
   }
 
   // Nothing found and Google unreadable: write nothing, so a later run can try again.

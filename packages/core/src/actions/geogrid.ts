@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import {
   competitorProfiles,
@@ -34,7 +34,7 @@ import {
 } from "../geogrid/cost";
 import { hasByoKey } from "../geogrid/byo";
 import { createLiveDriverRegistry, normalizeDomain, type DriverRegistry } from "../geogrid/drivers";
-import { buildGrid } from "../geogrid/math";
+import { buildGrid, centreOf } from "../geogrid/math";
 import { resolveScanCenter, scanLocate } from "../geogrid/quick-scan-center";
 import { pointCount, requestGridRuns } from "../geogrid/run";
 import { nextScheduledRunAt } from "../geogrid/schedule";
@@ -45,6 +45,7 @@ import { roleHasPermission } from "../permissions";
 /** Used for labels, flags and cost estimates only; the worker owns the driver that does the work. */
 let drivers: DriverRegistry = createLiveDriverRegistry();
 /** Test seam: lets a test make the action layer see a live data source without any network. */
+export const geogridDrivers = (): DriverRegistry => drivers;
 export function setGeogridDriversForTests(r: DriverRegistry | null) {
   drivers = r ?? createLiveDriverRegistry();
 }
@@ -73,6 +74,9 @@ const driverInfo = (id: ConfigRow["driverId"]) => {
   const d = drivers(id);
   return { driverLabel: d.label, isMapsRank: d.isMapsRank };
 };
+
+/** The kinds the geo-grid tools list. A site rank tracker (SEO7) is read through seo.sites.get instead. */
+const k4Kinds = ["tracker", "quick_scan", "keyword_rank"] as const;
 
 const configOut = z.object({
   id: z.string(),
@@ -130,8 +134,8 @@ const configToOut = (c: ConfigRow, refresh: { usd: number | null; ownKey: boolea
   favoriteKeywords: c.favoriteKeywords,
   gridSize: c.gridSize,
   radiusM: c.radiusM,
-  centerLat: c.centerLat,
-  centerLng: c.centerLng,
+  centerLat: centreOf(c).lat,
+  centerLng: centreOf(c).lng,
   targetName: c.targetName,
   targetPlaceId: c.targetPlaceId,
   driverId: c.driverId,
@@ -210,7 +214,8 @@ async function loadConfig(tx: Tx, actor: Actor, id: string): Promise<ConfigRow> 
   const [c] = await tx
     .select()
     .from(gridConfigs)
-    .where(and(eq(gridConfigs.id, id), eq(gridConfigs.orgId, actor.orgId)));
+    // A site rank tracker (SEO7) belongs to seo.rank.*, not to the geo-grid tools: to them it does not exist.
+    .where(and(eq(gridConfigs.id, id), eq(gridConfigs.orgId, actor.orgId), ne(gridConfigs.kind, "site_rank")));
   const scope = workspaceScope(actor);
   if (!c || (scope !== "all" && !scope.includes(c.workspaceId))) {
     throw new AccessError("NOT_FOUND", "Geo-grid configuration not found");
@@ -240,7 +245,8 @@ type Shape = Pick<
 
 /** Cross-field rules; throws INVALID_INPUT. buildGrid checks size, radius and coordinates. */
 function validateShape(s: Shape) {
-  buildGrid({ lat: s.centerLat, lng: s.centerLng, size: s.gridSize, radiusM: s.radiusM });
+  const c = centreOf(s);
+  buildGrid({ lat: c.lat, lng: c.lng, size: s.gridSize, radiusM: s.radiusM });
   if (s.driverId === "places_relevance" && !s.targetPlaceId) {
     throw new CoreError(
       "INVALID_INPUT",
@@ -272,7 +278,7 @@ export const geogridConfigsList = defineAction({
   input: z.object({
     workspaceId: z.uuid().optional(),
     locationId: z.uuid().optional(),
-    kind: z.enum(gridConfigKinds).default("tracker"),
+    kind: z.enum(k4Kinds).default("tracker"),
   }),
   output: z.object({ configs: z.array(configOut) }),
   permission: "geogrid:read",
@@ -747,7 +753,7 @@ export const geogridRunsList = defineAction({
   input: z.object({
     configId: z.uuid().optional(),
     workspaceId: z.uuid().optional(),
-    kind: z.enum(gridConfigKinds).default("tracker"),
+    kind: z.enum(k4Kinds).default("tracker"),
     limit: z.number().int().min(1).max(200).default(50),
   }),
   output: z.object({ runs: z.array(runOut) }),
@@ -856,10 +862,10 @@ export const geogridRunsGet = defineAction({
       stored.length > 0 || !open
         ? stored
         : config.kind === "keyword_rank"
-          ? [{ row: 0, col: 0, lat: config.centerLat, lng: config.centerLng, rank: null, top3: false, competitors: [], pending: true }]
+          ? [{ row: 0, col: 0, lat: centreOf(config).lat, lng: centreOf(config).lng, rank: null, top3: false, competitors: [], pending: true }]
           : buildGrid({
-            lat: config.centerLat,
-            lng: config.centerLng,
+            lat: centreOf(config).lat,
+            lng: centreOf(config).lng,
             size: config.gridSize,
             radiusM: config.radiusM,
           }).map((g) => ({ ...g, rank: null, top3: false, competitors: [], pending: true }));

@@ -17,6 +17,14 @@ export function haversineM(a: { lat: number; lng: number }, b: { lat: number; ln
   return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/** The map centre of a config. A site rank tracker (SEO7) has none; asking for it is a bug, so say so. */
+export function centreOf(config: { kind?: string; centerLat: number | null; centerLng: number | null }): { lat: number; lng: number } {
+  if (config.kind === "site_rank" || config.centerLat === null || config.centerLng === null) {
+    throw new CoreError("INVALID_INPUT", "This tracker has no map centre");
+  }
+  return { lat: config.centerLat, lng: config.centerLng };
+}
+
 export function isValidGridSize(n: number): boolean {
   return Number.isInteger(n) && n >= 3 && n <= 13 && n % 2 === 1;
 }

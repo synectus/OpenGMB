@@ -4,7 +4,7 @@ import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { gridCompetitorSnapshots, gridConfigs, gridPoints, gridRuns, gridTasks, type Db, type Tx } from "@opengmb/db";
 import { usdToMicro } from "../ai/money";
 import { assertCredit, debit, CreditExhaustedError } from "../billing";
-import { deferBlockedJob, deferIfBlocked, enqueueJob } from "../jobs";
+import { deferBlockedJob, deferIfBlocked, enqueueJob, enqueueJobs } from "../jobs";
 import { isOrgBlocked, orgIsActive } from "../account-state";
 import { hasByoKey, loadByoCredentials } from "./byo";
 import type { ActionAuditEntry } from "../registry";
@@ -27,11 +27,16 @@ import {
   resolvePointResult,
   type DriverRegistry,
   type GridDriver,
+  type GridTarget,
+  type RankedResult,
   type SubmitResult,
 } from "./drivers";
-import { buildGrid } from "./math";
+import { buildGrid, centreOf } from "./math";
 import { isDue } from "./schedule";
 import { snapshotRowsFromPoints } from "./competitor-snapshots";
+import { SEO_RANK } from "../config/seo";
+import { siteMatch } from "../seo/rank/match";
+import { settleSiteRankCheck } from "../seo/rank/settle";
 import type { Competitor } from "./analytics";
 
 export const GRID_RUN_QUEUE = "geogrid.run";
@@ -58,10 +63,14 @@ export function tokenMatches(presented: string, storedHash: string): boolean {
 const isDfsDriver = (id: ConfigRow["driverId"]) => id === "dataforseo_standard" || id === "dataforseo_serp";
 
 /** A keyword-rank config checks one Google search from the location, not a grid of points. */
-const configGrid = (config: ConfigRow) =>
-  config.kind === "keyword_rank"
-    ? [{ row: 0, col: 0, lat: config.centerLat, lng: config.centerLng }]
-    : buildGrid({ lat: config.centerLat, lng: config.centerLng, size: config.gridSize, radiusM: config.radiusM });
+const configGrid = (config: ConfigRow) => {
+  // A site tracker (SEO7) has no map: one search from a location code. The point is a placeholder and is never read.
+  if (config.kind === "site_rank") return [{ row: 0, col: 0, lat: 0, lng: 0 }];
+  const c = centreOf(config);
+  return config.kind === "keyword_rank"
+    ? [{ row: 0, col: 0, lat: c.lat, lng: c.lng }]
+    : buildGrid({ lat: c.lat, lng: c.lng, size: config.gridSize, radiusM: config.radiusM });
+};
 
 export function pointCount(config: Pick<ConfigRow, "gridSize">): number {
   return config.gridSize * config.gridSize;
@@ -81,6 +90,8 @@ export async function requestGridRuns(
     now?: Date;
     /** Queue speed for these runs; default is the org's default speed (what scheduled runs always use). */
     speed?: GridSpeed;
+    /** Site rank (SEO7): the check these runs belong to. */
+    checkId?: string;
   },
 ): Promise<{ runId: string; keyword: string; costEstimateUsd: number }[]> {
   const { config } = p;
@@ -89,7 +100,9 @@ export async function requestGridRuns(
   // run does not count against, nor get blocked by, the monthly cap on resold spend.
   const byo = isDfsDriver(config.driverId) && (await hasByoKey(tx, config.orgId));
   const markupPercent = byo ? 0 : billing.markupPercent;
-  const speed = p.speed ?? billing.defaultSpeed;
+  const site = config.kind === "site_rank";
+  // A site check is always the Standard queue; an org's "fast" default is for Maps scans.
+  const speed = site ? "standard" : (p.speed ?? billing.defaultSpeed);
   const perRun = estimateCostUsd({
     speed,
     driverId: config.driverId,
@@ -97,13 +110,16 @@ export async function requestGridRuns(
     keywordCount: 1,
     markupPercent,
   });
-  const total = estimateCostUsd({
-    speed,
-    driverId: config.driverId,
-    points: pointCount(config),
-    keywordCount: config.keywords.length,
-    markupPercent,
-  });
+  // A site check debits one run per keyword at perRun, so its price is keywords x perRun (SEO7); K4 gates on the unrounded total.
+  const total = site
+    ? roundUpUsd(perRun * config.keywords.length)
+    : estimateCostUsd({
+        speed,
+        driverId: config.driverId,
+        points: pointCount(config),
+        keywordCount: config.keywords.length,
+        markupPercent,
+      });
   const now = p.now ?? new Date();
   // The Places relevance check costs nothing, so no budget stops it: a daily cap per account keeps one
   // account from using up the shared Places quota. Scheduled runs (no requester) are not counted.
@@ -125,24 +141,41 @@ export async function requestGridRuns(
   if (live && !byo) await assertCredit(tx, config.orgId, usdToMicro(total), now);
   const driver = p.drivers(config.driverId, { speed });
   const out = [];
+  // Site runs go on their own queue, which only a worker that has SEO7 creates and works (the action checks it exists).
+  const queue = site ? SEO_RANK.queue : GRID_RUN_QUEUE;
+  const runValues = (keyword: string) => ({
+    orgId: config.orgId,
+    configId: config.id,
+    keyword,
+    driverId: config.driverId,
+    byo,
+    speed,
+    dataSource,
+    // Fake (fixture or sandbox) runs cost nothing anywhere: usage and invoices never show them.
+    costEstimateUsd: (live ? perRun : 0).toFixed(4),
+    providerEstimateUsd: (live && !byo ? providerPerRun : 0).toFixed(4),
+    requestedBy: p.requestedBy,
+    ...(site ? { checkId: p.checkId ?? null } : {}),
+  });
+  if (site) {
+    // Set-based: this transaction holds the platform-cap lock, which every live rank request waits behind, so a check is one insert,
+    // one bulk enqueue and one audit row however many keywords it has. K4 keeps one insert, one job and one audit row per keyword.
+    const rows = config.keywords.length > 0 ? await tx.insert(gridRuns).values(config.keywords.map(runValues)).returning({ id: gridRuns.id, keyword: gridRuns.keyword }) : [];
+    const ordered = config.keywords.map((k) => rows.find((r) => r.keyword === k)!);
+    await enqueueJobs(tx, queue, ordered.map((r) => ({ runId: r.id })));
+    await p.audit({
+      action: "geogrid.run_requested",
+      entityType: "site_rank_check",
+      entityId: p.checkId ?? config.id,
+      before: null,
+      // The tracker is addressed by its site, never by the config id, and the runs by their count, never by id (neither is handed out).
+      after: { siteId: config.siteId, runs: ordered.length, driverId: driver.id, byo, speed, dataSource, costEstimateUsd: perRun },
+    });
+    return ordered.map((r, i) => ({ runId: r.id, keyword: config.keywords[i]!, costEstimateUsd: perRun }));
+  }
   for (const keyword of config.keywords) {
-    const [run] = await tx
-      .insert(gridRuns)
-      .values({
-        orgId: config.orgId,
-        configId: config.id,
-        keyword,
-        driverId: config.driverId,
-        byo,
-        speed,
-        dataSource,
-        // Fake (fixture or sandbox) runs cost nothing anywhere: usage and invoices never show them.
-        costEstimateUsd: (live ? perRun : 0).toFixed(4),
-        providerEstimateUsd: (live && !byo ? providerPerRun : 0).toFixed(4),
-        requestedBy: p.requestedBy,
-      })
-      .returning({ id: gridRuns.id });
-    const jobId = await enqueueJob(tx, GRID_RUN_QUEUE, { runId: run!.id });
+    const run = (await tx.insert(gridRuns).values(runValues(keyword)).returning({ id: gridRuns.id }))[0];
+    const jobId = await enqueueJob(tx, queue, { runId: run!.id });
     await p.audit({
       action: "geogrid.run_requested",
       entityType: "grid_run",
@@ -191,12 +224,12 @@ async function driverForRun(
   return drivers(run.driverId, { credentials, dataSource: run.dataSource, speed: run.speed });
 }
 
-async function failRun(tx: Tx, orgId: string, runId: string, error: string) {
+export async function failRun(tx: Tx, orgId: string, runId: string, error: string) {
   await tx
     .update(gridTasks)
     .set({ status: "failed", error })
     .where(and(eq(gridTasks.runId, runId), inArray(gridTasks.status, ["pending", "submitted"])));
-  await tx
+  const [failed] = await tx
     .update(gridRuns)
     .set({
       status: "failed",
@@ -206,17 +239,44 @@ async function failRun(tx: Tx, orgId: string, runId: string, error: string) {
       providerCostUsd: sql`coalesce(${gridRuns.providerCostUsd}, 0)`,
       finishedAt: new Date(),
     })
-    .where(eq(gridRuns.id, runId));
-  await workerAudit(
-    tx,
-    orgId,
-  )({
-    action: "geogrid.run_finished",
-    entityType: "grid_run",
-    entityId: runId,
-    before: null,
-    after: { status: "failed", error, costChargedUsd: 0 },
-  });
+    .where(eq(gridRuns.id, runId))
+    .returning({ checkId: gridRuns.checkId });
+  // A run of a site check writes no audit row of its own (its run id would be readable there, and a check is up to 100 runs):
+  // the check writes ONE row when it settles. K4 runs keep their row exactly.
+  if (!failed?.checkId) {
+    await workerAudit(
+      tx,
+      orgId,
+    )({
+      action: "geogrid.run_finished",
+      entityType: "grid_run",
+      entityId: runId,
+      before: null,
+      after: { status: "failed", error, costChargedUsd: 0 },
+    });
+  }
+  if (failed?.checkId) await settleSiteRankCheck(tx, failed.checkId);
+}
+
+/** The target a run searches for. A site tracker also carries the location code it searches from. */
+const targetOf = (config: ConfigRow) => ({
+  name: config.targetName,
+  placeId: config.targetPlaceId,
+  domain: config.targetDomain,
+  searchLocationCode: config.searchLocationCode,
+});
+
+/**
+ * What is stored for a point. A site tracker (SEO7) keeps only the organic position (best match of the exact site;
+ * subdomains do not count) and no local pack or competitors; every other kind resolves as it always did.
+ */
+function pointResultFor(config: ConfigRow, results: RankedResult[], target: GridTarget): ReturnType<typeof resolvePointResult> {
+  if (config.kind !== "site_rank") return resolvePointResult(results, target);
+  const hit = siteMatch(
+    results.filter((r) => r.kind === "organic").map((r) => ({ rank: r.rank, domain: r.domain, url: r.url })),
+    config.targetDomain ?? "",
+  );
+  return { rank: null, top3: false, competitors: [], organicRank: hit?.position ?? null, organicUrl: hit?.url ?? null };
 }
 
 /** If every task of the run has settled, finish the run and record what was charged. */
@@ -242,16 +302,18 @@ export async function finalizeRunIfSettled(tx: Tx, runId: string): Promise<boole
       ...(status === "failed" ? { error: "No point could be collected" } : {}),
     })
     .where(eq(gridRuns.id, runId));
-  await workerAudit(
-    tx,
-    run.orgId,
-  )({
-    action: "geogrid.run_finished",
-    entityType: "grid_run",
-    entityId: runId,
-    before: null,
-    after: { status, pointsCollected: done, pointsTotal: tasks.length, costChargedUsd: charged },
-  });
+  if (!run.checkId) {
+    await workerAudit(
+      tx,
+      run.orgId,
+    )({
+      action: "geogrid.run_finished",
+      entityType: "grid_run",
+      entityId: runId,
+      before: null,
+      after: { status, pointsCollected: done, pointsTotal: tasks.length, costChargedUsd: charged },
+    });
+  }
   if (status === "done") await writeCompetitorSnapshot(tx, run);
   // Ids and numbers only: no credentials, and no keyword (it can be client data).
   console.log(
@@ -263,6 +325,7 @@ export async function finalizeRunIfSettled(tx: Tx, runId: string): Promise<boole
     const d = await debit(tx, { orgId: run.orgId, reason: "scan", refId: run.id, microUsd: usdToMicro(charged), now: new Date() });
     if (d.shortfallMicro > 0) console.error(`[billing] scan shortfall org=${run.orgId} run=${run.id} micro=${d.shortfallMicro}`);
   }
+  if (run.checkId) await settleSiteRankCheck(tx, run.checkId);
   return true;
 }
 
@@ -354,13 +417,14 @@ export async function processGridRun(
   const plan = await db.transaction(async (tx) => {
     const [run] = await tx.select().from(gridRuns).where(eq(gridRuns.id, runId)).for("update");
     if (!run || run.status !== "queued") return null;
-    // AP3b: suspended or deleted. The run stays `queued`; the job is re-queued for later.
-    if (await isOrgBlocked(tx, run.orgId)) {
-      await deferBlockedJob(tx, GRID_RUN_QUEUE, { runId }, run.orgId);
-      return null;
-    }
+    // The config is read first: a deferred job goes back on the queue of its own kind (a site run never lands on geogrid.run).
     const [config] = await tx.select().from(gridConfigs).where(eq(gridConfigs.id, run.configId));
     if (!config) return null;
+    // AP3b: suspended or deleted. The run stays `queued`; the job is re-queued for later.
+    if (await isOrgBlocked(tx, run.orgId)) {
+      await deferBlockedJob(tx, config.kind === "site_rank" ? SEO_RANK.queue : GRID_RUN_QUEUE, { runId }, run.orgId);
+      return null;
+    }
     await tx
       .update(gridRuns)
       .set({ status: "running", startedAt: new Date() })
@@ -401,7 +465,7 @@ export async function processGridRun(
     );
     return "failed";
   }
-  const target = { name: config.targetName, placeId: config.targetPlaceId, domain: config.targetDomain };
+  const target = targetOf(config);
   const alert = deps.alert ?? sendAlert;
   // OUR account refusing is ours to fix; a customer's own (BYO) account is theirs, shown in the run error.
   const alertAccount = async (code: number, message: string) => {
@@ -452,6 +516,12 @@ export async function processGridRun(
       : [];
 
   return db.transaction(async (tx) => {
+    // A run that was failed while the provider call was in flight (the site-rank repair, or a removed tracker) must not have its
+    // tasks marked submitted afterwards: that would be a bought task with no debit. For K4 this is a no-op: nothing fails a K4 run
+    // whose tasks are still pending (finalizeRunIfSettled needs them settled, the task sweep reads only `submitted` tasks, failRun is
+    // called only from this function), and a deleted K4 run cascades its tasks away, so the updates below would match no row.
+    const [current] = await tx.select({ status: gridRuns.status }).from(gridRuns).where(eq(gridRuns.id, runId)).for("update");
+    if (!current || current.status !== "running") return "failed" as const;
     const now = new Date();
     for (const r of refs) {
       await tx
@@ -478,7 +548,7 @@ export async function processGridRun(
         .select()
         .from(gridTasks)
         .where(and(eq(gridTasks.runId, runId), eq(gridTasks.row, r.row), eq(gridTasks.col, r.col)));
-      await applyResult(tx, task!, resolvePointResult(res, target));
+      await applyResult(tx, task!, pointResultFor(config, res, target));
     }
     if (collected.length > 0) {
       await finalizeRunIfSettled(tx, runId);
@@ -538,7 +608,7 @@ export async function processGridCollect(
   const { task, run, config } = row;
   // AP3b: suspended or deleted. The task stays `received`; the job is re-queued for later.
   if (await deferIfBlocked(db, run.orgId, GRID_COLLECT_QUEUE, { taskId })) return "skipped";
-  const target = { name: config.targetName, placeId: config.targetPlaceId, domain: config.targetDomain };
+  const target = targetOf(config);
 
   let results;
   try {
@@ -572,7 +642,7 @@ export async function processGridCollect(
       .where(eq(gridTasks.id, task.id))
       .for("update");
     if (!fresh || fresh.status !== "received") return "skipped" as const;
-    await applyResult(tx, task, resolvePointResult(results, target));
+    await applyResult(tx, task, pointResultFor(config, results, target));
     await finalizeRunIfSettled(tx, run.id);
     return "done" as const;
   });

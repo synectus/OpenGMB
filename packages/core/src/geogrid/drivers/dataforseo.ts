@@ -8,6 +8,7 @@ import {
   type GridSpeed,
 } from "../../config/geogrid";
 import { roundUpUsd } from "../cost";
+import { encodeForProvider } from "../../seo/rank/keywords";
 import {
   fixtureDataForSeoTransport,
   type DataForSeoTransport,
@@ -128,6 +129,9 @@ export function createDataForSeoDriver(
         points.reduce((s, p) => s + p.lng, 0) / points.length,
       ];
       const tag = JSON.stringify(boundedTag({ c: centre, n: target.name, p: target.placeId, d: target.domain ?? null }));
+      // SEO7: a site tracker searches from a location code (city or country), not a coordinate, and its keywords are
+      // customer-typed: the provider decodes "%##" and turns "+" into a space, so they are escaped. K4 sends what it always did.
+      const byCode = serp && target.searchLocationCode ? target.searchLocationCode : null;
       const size = DATAFORSEO_ENDPOINTS.maxTasksPerPost;
       for (let at = 0; at < points.length; at += size) {
         const chunk = points.slice(at, at + size);
@@ -143,10 +147,14 @@ export function createDataForSeoDriver(
         try {
           res = await transport.taskPost(
             chunk.map((p) => ({
-              keyword,
-              location_coordinate: serp
-                ? `${p.lat.toFixed(7)},${p.lng.toFixed(7)},${GEOGRID_SERP.coordinateRadius}`
-                : `${p.lat.toFixed(7)},${p.lng.toFixed(7)},${GEOGRID_DEFAULTS.mapsZoom}z`,
+              keyword: byCode ? encodeForProvider(keyword) : keyword,
+              ...(byCode
+                ? { location_code: byCode }
+                : {
+                    location_coordinate: serp
+                      ? `${p.lat.toFixed(7)},${p.lng.toFixed(7)},${GEOGRID_SERP.coordinateRadius}`
+                      : `${p.lat.toFixed(7)},${p.lng.toFixed(7)},${GEOGRID_DEFAULTS.mapsZoom}z`,
+                  }),
               language_code: "en",
               device: "mobile" as const,
               depth: serp ? GEOGRID_SERP.depth : GEOGRID_DEFAULTS.depth,

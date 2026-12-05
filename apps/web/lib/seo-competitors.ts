@@ -1,11 +1,6 @@
 // Pure display helpers for the competitor websites tab of /seo/sites (SEO6). No React; unit tested.
 import type { Tr } from "./seo-keywords";
 
-export const SITE_TABS = ["overview", "competitors"] as const;
-export type SiteTab = (typeof SITE_TABS)[number];
-/** An unknown or missing tab reads as the overview. */
-export const siteTab = (v: string | undefined): SiteTab => ((SITE_TABS as readonly string[]).includes(v ?? "") ? (v as SiteTab) : "overview");
-
 export type GapCellView = { state: "ranks"; position: number; url: string | null; etv: number | null } | { state: "not_top10" } | { state: "unknown" };
 export type GapRowView = { keyword: string; searchVolume: number | null; difficulty: number | null; intent: string | null; sitePosition: number | null; siteUrl: string | null; cells: GapCellView[] };
 

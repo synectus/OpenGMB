@@ -5,6 +5,7 @@ import { roleHasPermission, SEO_COMPETITORS, type locationsList, type seoListsGe
 import { SiteForm } from "../../../../components/seo/site-form";
 import { KeywordGap, type GapRowCard } from "../../../../components/seo/keyword-gap";
 import { SiteCompetitors } from "../../../../components/seo/site-competitors";
+import { SiteRank } from "../../../../components/seo/site-rank";
 import { SiteOverview } from "../../../../components/seo/site-overview";
 import { SeoStaffMessages } from "../../../../components/seo/staff-messages";
 import { SiteTabs } from "../../../../components/seo/site-tabs";
@@ -14,9 +15,10 @@ import { requireUser } from "../../../../lib/guard";
 import { currentScope } from "../../../../lib/scope-server";
 import { usd } from "../../../../lib/rank-tracking";
 import { countryFromAddress, SEO_COUNTRIES, type PriceEstimate } from "../../../../lib/seo-keywords";
-import { filterGap, gapStateText, gapStates, siteTab } from "../../../../lib/seo-competitors";
+import { filterGap, gapStateText, gapStates } from "../../../../lib/seo-competitors";
 import { trackPriceLine } from "../../../../lib/seo-track-price";
-import { chargedPrice, hostFromWebsite, siteState, siteStateText, sitesHref } from "../../../../lib/seo-sites";
+import { chargedPrice, hostFromWebsite, siteState, siteStateText, sitesHref, siteTab } from "../../../../lib/seo-sites";
+import { rankStates, rankStateText, type RankData } from "../../../../lib/seo-rank";
 import { locations_list, seo_lists_get, seo_sites_get, workspaces_list } from "../../../_generated/actions";
 
 type Handler<T extends { handler: (...a: never[]) => unknown }> = Awaited<ReturnType<T["handler"]>>;
@@ -39,7 +41,7 @@ export default async function SeoSitesPage({ searchParams }: { searchParams: Pro
 
   const siteId = uuid(sp.site);
   const tab = siteTab(sp.tab);
-  const detailRes = siteId ? await seo_sites_get(tab === "competitors" ? { siteId, view: "competitors" } : { siteId }) : null;
+  const detailRes = siteId ? await seo_sites_get(tab === "competitors" ? { siteId, view: "competitors" } : tab === "rank" ? { siteId, view: "rank" } : { siteId }) : null;
   const detail = detailRes?.ok ? (detailRes.data as Handler<typeof seoSitesGet>) : null;
 
   const scope = await currentScope(sp.ws);
@@ -78,7 +80,28 @@ export default async function SeoSitesPage({ searchParams }: { searchParams: Pro
   const locationParam = locations.find((l) => l.id === uuid(sp.location))?.id;
 
   let main;
-  if (detail?.site && tab === "competitors" && detail.competitors) {
+  if (detail?.site && tab === "rank" && detail.rank) {
+    const { site } = detail;
+    const rank = detail.rank as unknown as RankData;
+    const listsRes = canManage && !rank.tracker ? await seo_lists_get({ workspaceId: site.workspaceId }) : null;
+    const lists = listsRes?.ok ? (listsRes.data as Handler<typeof seoListsGet>).lists.map((l) => ({ id: l.id, name: l.name, keywordCount: l.keywordCount })) : [];
+    const stateText = rankStates({ tracker: rank.tracker, checks: rank.checks, pending: rank.pending })
+      .map((s) => rankStateText(s, t as never, { tc: canCost ? (tc as never) : null, nextRunAt: rank.tracker?.nextRunAt ?? null, price: canCost && rank.quote ? usd(rank.quote.perCheckUsd) : undefined }))
+      .filter(Boolean)
+      .join(" ");
+    main = (
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1">
+          <Link href={sitesHref({ ws: site.workspaceId })} className={`${linkClass} text-sm`}>
+            {t("sites.all")}
+          </Link>
+          <h2 className="font-display text-lg font-bold text-foreground">{site.domain}</h2>
+        </div>
+        <SiteTabs workspaceId={site.workspaceId} siteId={site.id} active={tab} />
+        <SiteRank site={site} rank={rank} stateText={stateText} lists={lists} canManage={canManage} canCost={canCost} />
+      </div>
+    );
+  } else if (detail?.site && tab === "competitors" && detail.competitors) {
     const site = detail.site;
     const c = detail.competitors;
     const countryName = t(`countries.${site.countryIso}`);
@@ -106,7 +129,6 @@ export default async function SeoSitesPage({ searchParams }: { searchParams: Pro
     const sample = (q: { source: string; byo: boolean } | null) => !!q && q.source !== "live" && !q.byo;
     main = (
       <section aria-label={site.domain} className="flex flex-col gap-5">
-        <SiteTabs workspaceId={workspaceId} siteId={site.id} active={tab} />
         <div className="flex flex-col gap-1">
           <Link href={sitesHref({ ws: workspaceId })} className="text-sm font-semibold text-brand-text underline underline-offset-2">
             {t("sites.all")}
@@ -114,6 +136,7 @@ export default async function SeoSitesPage({ searchParams }: { searchParams: Pro
           <h2 className="font-display text-lg font-bold text-foreground">{site.domain}</h2>
           <p className="text-sm text-muted-foreground">{countryName}</p>
         </div>
+        <SiteTabs workspaceId={workspaceId} siteId={site.id} active={tab} />
         <SiteCompetitors
           siteId={site.id}
           workspaceId={workspaceId}
@@ -168,9 +191,8 @@ export default async function SeoSitesPage({ searchParams }: { searchParams: Pro
       .filter(Boolean)
       .join(" ");
     main = (
-      <>
-        <SiteTabs workspaceId={workspaceId} siteId={site.id} active={tab} />
-        <SiteOverview
+      <SiteOverview
+        tabs={<SiteTabs workspaceId={site.workspaceId} siteId={site.id} active="overview" />}
         site={site}
         result={latest ? { completedAt: latest.completedAt, overview: latest.overview, rankedKeywords: latest.rankedKeywords, topPages: latest.topPages } : null}
         working={!!pending}
@@ -179,7 +201,6 @@ export default async function SeoSitesPage({ searchParams }: { searchParams: Pro
         sample={!!quote && quote.source !== "live" && !quote.byo}
         canManage={canManage}
       />
-      </>
     );
   } else {
     main = (

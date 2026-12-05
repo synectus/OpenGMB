@@ -25,6 +25,26 @@ export async function enqueueJob(
 }
 
 /**
+ * Enqueue a job at most once per `seconds` time slot for `key` (pg-boss throttle: singletonKey + singletonSeconds; a second send in the
+ * same slot returns no id). Returns whether this call enqueued it. The slot is a fixed window, so two sends a moment apart across a
+ * window edge can both enqueue: "about once per window", never a flood.
+ */
+export async function enqueueJobOnce(tx: Tx, queue: string, data: object, opts: { key: string; seconds: number }): Promise<boolean> {
+  const boss = new PgBoss({ db: fromDrizzle(tx, sql) });
+  const id = await boss.send(queue, data, { singletonKey: opts.key, singletonSeconds: opts.seconds });
+  return id !== null;
+}
+
+/** Enqueue many jobs of one queue in one statement, through the caller's transaction (see enqueueJob). Returns the job ids in order. */
+export async function enqueueJobs(tx: Tx, queue: string, data: object[]): Promise<string[]> {
+  if (data.length === 0) return [];
+  const boss = new PgBoss({ db: fromDrizzle(tx, sql) });
+  const ids = await boss.insert(queue, data.map((d) => ({ data: d })), { returnId: true });
+  if (!ids || ids.length !== data.length) throw new Error(`pg-boss did not enqueue every job on ${queue}`);
+  return ids;
+}
+
+/**
  * True when the queue exists. `send` on a missing queue throws (pg-boss 12 `Queue X does not exist`), so a caller that must not
  * half-start work (a paid run that a newer worker alone may pick up) asks first and refuses with a plain message.
  */

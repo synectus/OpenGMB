@@ -1,4 +1,4 @@
-import { GEOGRID_SERP } from "./geogrid";
+import { GEOGRID_DEFAULTS, GEOGRID_SERP } from "./geogrid";
 
 /**
  * SEO suite (SEO0 epic). External prices carry their source URL and the date they were read; logic never
@@ -109,6 +109,42 @@ export const SEO_SITES = {
   partialCacheHours: 24,
   historyShown: 10,
   languageCode: "en",
+} as const;
+
+/** SEO7 site rank tracker (our choices unless a source is named). */
+export const SEO_RANK = {
+  maxKeywords: 100,
+  maxKeywordChars: 80,
+  schedules: ["daily", "weekly"] as const,
+  historyDaysDefault: 30,
+  historyDaysMax: 90,
+  /** Checks a month used for the projection shown before a tracker is created or changed. */
+  checksPerMonth: { daily: 30, weekly: 30 / 7 },
+  queue: "geogrid.site-rank-run",
+  /** A task `received` this long (from receivedAt) whose collect never completed is given up on, as a collect that fails on its final attempt is. */
+  receivedGiveUpAfterMs: 24 * 60 * 60 * 1000,
+  /** A check still running after this long has a stuck run (pg-boss gave up, or the worker died mid-submit); the sweep fails it at $0. */
+  stuckCheckAfterMs: GEOGRID_DEFAULTS.giveUpTaskAfterMs + 60 * 60 * 1000,
+  sov: {
+    model: "inverse-position-v1",
+    /** w(p) = 1/p for positions 1..20 (GEOGRID_SERP.depth); 0 below. Our model, not a measured click-through rate. */
+    weights: [1, 0.5, 0.3333, 0.25, 0.2, 0.1667, 0.1429, 0.125, 0.1111, 0.1, 0.0909, 0.0833, 0.0769, 0.0714, 0.0667, 0.0625, 0.0588, 0.0556, 0.0526, 0.05],
+    status: "our model",
+    decidedBy: "SEO7 plan (no cited source)",
+    decidedOn: "2026-11-18",
+  },
+  /**
+   * City targeting: the SEO1 city list (Google Ads geotargets) was compared with the SERP location list on 2026-11-18.
+   * 10 of 10 sample cities, and 64,484 of 64,513 City rows, have the same location_code and name in both, so the SERP
+   * endpoint is sent location_code. Lists: cdn.dataforseo.com/v3/locations/locations_serp_google_2026_11_02.csv and
+   * locations_kwrd_2026_11_02.csv.
+   */
+  location: {
+    send: "location_code" as const,
+    cityTypes: ["City"],
+    verifiedOn: "2026-11-18",
+    sourceUrl: "https://docs.dataforseo.com/v3/serp/google/locations/",
+  },
 } as const;
 
 /** SEO6 competitor websites and keyword gap (our own choices). Cache windows are SEO_SITES.cacheDays / partialCacheHours. */

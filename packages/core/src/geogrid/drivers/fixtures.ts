@@ -153,7 +153,8 @@ export function serpFixtureItems(p: { keyword: string; target: FixtureTarget & {
 
 export type DfsTaskPostItem = {
   keyword: string;
-  location_coordinate: string; // "lat,lng,zoomz"
+  location_coordinate?: string; // "lat,lng,zoomz"; absent when location_code is sent (SEO7)
+  location_code?: number;
   language_code: string;
   device: "desktop" | "mobile";
   depth: number;
@@ -316,7 +317,7 @@ export function fixtureDataForSeoTransport(): DataForSeoTransport {
           };
         }
         const tag = JSON.parse(it.tag ?? "null") as DfsTag;
-        const [lat, lng] = it.location_coordinate.split(",").map(Number) as [number, number];
+        const [lat, lng] = (it.location_coordinate ? it.location_coordinate.split(",").map(Number) : [0, 0]) as [number, number];
         return {
           id: encodeId({
             k: it.keyword,

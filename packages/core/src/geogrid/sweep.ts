@@ -3,6 +3,7 @@ import { gridTasks, type Db } from "@opengmb/db";
 import { GEOGRID_DEFAULTS } from "../config/geogrid";
 import { orgIsActive } from "../account-state";
 import { finalizeRunIfSettled, markReceivedAndCollect } from "./run";
+import { repairSiteRankChecks } from "../seo/rank/checks";
 
 /**
  * Lost-pingback safety net. A task still "submitted" after staleAfterMs is treated as if its pingback
@@ -13,7 +14,7 @@ import { finalizeRunIfSettled, markReceivedAndCollect } from "./run";
 export async function sweepStaleGridTasks(
   db: Db,
   opts: { now?: Date; staleAfterMs?: number; giveUpAfterMs?: number; orgIds?: string[] } = {},
-): Promise<{ checked: number; enqueued: number; failed: number }> {
+): Promise<{ checked: number; enqueued: number; failed: number; repaired: number }> {
   const now = opts.now ?? new Date();
   const staleBefore = new Date(now.getTime() - (opts.staleAfterMs ?? GEOGRID_DEFAULTS.staleTaskAfterMs));
   const giveUpBefore = new Date(now.getTime() - (opts.giveUpAfterMs ?? GEOGRID_DEFAULTS.giveUpTaskAfterMs));
@@ -51,5 +52,7 @@ export async function sweepStaleGridTasks(
       }
     });
   }
-  return { checked: stale.length, enqueued, failed };
+  // SEO7: settle site checks the task sweep above or an older worker left open, and fail runs that are stuck for good.
+  const repair = await repairSiteRankChecks(db, { now, orgIds: opts.orgIds });
+  return { checked: stale.length, enqueued, failed, repaired: repair.settled + repair.failedRuns + repair.requeued };
 }

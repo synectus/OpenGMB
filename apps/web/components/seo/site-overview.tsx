@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { seo_sites_refresh, seo_sites_remove } from "../../app/_generated/actions";
 import { formatVolume, kdLabel, type PriceEstimate } from "../../lib/seo-keywords";
 import { bandRows, httpLink, sitesHref, type Bands } from "../../lib/seo-sites";
@@ -43,6 +43,7 @@ export function SiteOverview({
   price,
   sample,
   canManage,
+  tabs,
 }: {
   site: SiteView;
   result: SiteResult | null;
@@ -54,6 +55,8 @@ export function SiteOverview({
   /** The numbers are sample data (no live DataForSEO source). */
   sample: boolean;
   canManage: boolean;
+  /** The site tab bar, shown under the heading like on the other tabs. */
+  tabs?: ReactNode;
 }) {
   const t = useTranslations("seoKeywords");
   const router = useRouter();
@@ -96,6 +99,7 @@ export function SiteOverview({
           )}
         </p>
       </div>
+      {tabs}
 
       {canManage && (
         <div className="flex flex-col gap-3 rounded-panel border border-border bg-card p-4">

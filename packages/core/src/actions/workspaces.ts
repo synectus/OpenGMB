@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
-import { locations, postLanguages, reviewRequestCampaigns, workspaceReplySettings, workspaces } from "@opengmb/db";
+import { gridConfigs, gridRuns, locations, postLanguages, reviewRequestCampaigns, workspaceReplySettings, workspaces } from "@opengmb/db";
 import { AccessError, authorize, workspaceScope } from "../actor";
 import { CoreError } from "../errors";
 import { postLanguageInput } from "../posts/language";
@@ -341,7 +341,7 @@ export const workspacesRename = defineAction({
 export const workspacesDelete = defineAction({
   name: "workspaces.delete",
   description:
-    "Delete a workspace (a client in the app). Refused with CONFLICT while the client has any location, and while anything else still belongs to it (people, posts, reports, templates); remove those first. Its reply settings are deleted with it. Needs workspace:manage (owner, admin).",
+    "Delete a workspace (a client in the app). Refused with CONFLICT while the client has any location, while a rank check of its sites is still running (try again in a few minutes), and while anything else still belongs to it (people, posts, reports, templates); remove those first. Its site rank trackers are deleted with it. Its reply settings are deleted with it. Needs workspace:manage (owner, admin).",
   input: z.object({ workspaceId: z.uuid() }),
   output: z.object({ deleted: z.boolean() }),
   permission: "workspace:manage",
@@ -361,6 +361,19 @@ export const workspacesDelete = defineAction({
     try {
       // A savepoint: if something still points at the client, the reply-settings delete rolls back too.
       await tx.transaction(async (sp) => {
+        // SEO7: site rank trackers (attached or detached) are never deleted by a person, so they would block this delete. They go with the
+        // client, unless a rank check of theirs is still queued or running: its searches are bought and must settle and be debited first.
+        // Locked first: the lock "check now", the scheduler and removal take, so a check that commits after this look cannot be
+        // cascade-deleted unbought-looking, and one that waits for it finds the tracker gone and answers not found.
+        await sp.select({ id: gridConfigs.id }).from(gridConfigs).where(and(eq(gridConfigs.workspaceId, w.id), eq(gridConfigs.kind, "site_rank"))).for("update");
+        const working = await sp
+          .select({ id: gridRuns.id })
+          .from(gridRuns)
+          .innerJoin(gridConfigs, eq(gridConfigs.id, gridRuns.configId))
+          .where(and(eq(gridConfigs.workspaceId, w.id), eq(gridConfigs.kind, "site_rank"), inArray(gridRuns.status, ["queued", "running"])))
+          .limit(1);
+        if (working.length > 0) throw new CoreError("CONFLICT", `A rank check for client "${w.name}" is still running. Try again in a few minutes.`);
+        await sp.delete(gridConfigs).where(and(eq(gridConfigs.workspaceId, w.id), eq(gridConfigs.kind, "site_rank")));
         await sp.delete(workspaceReplySettings).where(eq(workspaceReplySettings.workspaceId, w.id));
         await sp.delete(workspaces).where(eq(workspaces.id, w.id));
       });

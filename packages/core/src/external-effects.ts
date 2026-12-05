@@ -61,6 +61,9 @@ export const INTERNAL_ACTIONS: ReadonlySet<string> = new Set([
   "seo.sites.save",
   "seo.sites.remove",
   "seo.sites.refresh",
+  // SEO7: a site rank tracker buys DataForSEO searches (read-only on their side), like seo.sites.refresh, rankings.track and geogrid.run.
+  "seo.rank.save",
+  "seo.rank.check",
   // SEO6: competitor websites and the keyword gap stay inside OpenGMB (DataForSEO is read, never written to).
   "seo.competitors.update",
   "seo.competitors.run",

@@ -85,6 +85,7 @@ export * from "./seo/keywords/transport";
 export * from "./seo/runs/run";
 export * from "./seo/runs/estimate";
 export * from "./seo/money";
+export * from "./seo/rank/checks";
 export * from "./config/dfs-locations";
 export * from "./config/citation-sites";
 export * from "./config/citation-check";

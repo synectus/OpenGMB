@@ -1,6 +1,12 @@
 // Pure display helpers for /seo/sites. No React; unit tested.
 import { enT, type Tr } from "./seo-keywords";
 
+/** The sections of one saved site, in tab order. `tab=competitors` is the competitor websites (SEO6), `tab=rank` the rankings (SEO7). */
+export const SITE_TABS = ["overview", "competitors", "rank"] as const;
+export type SiteTab = (typeof SITE_TABS)[number];
+/** An unknown or missing tab reads as the overview. */
+export const siteTab = (v: string | undefined): SiteTab => ((SITE_TABS as readonly string[]).includes(v ?? "") ? (v as SiteTab) : "overview");
+
 export function sitesHref(p: { ws?: string; site?: string; location?: string; website?: string; country?: string; tab?: string; gapSite?: string; gapShared?: string; all?: string } = {}): string {
   const q = new URLSearchParams();
   if (p.ws) q.set("ws", p.ws);

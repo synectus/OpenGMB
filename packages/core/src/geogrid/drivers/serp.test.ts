@@ -120,3 +120,40 @@ describe("K4: the live transport talks to the Google Organic endpoints", () => {
     expect(seen[1]).toMatchObject({ method: "GET", url: "/v3/serp/google/organic/task_get/advanced/abc" });
   });
 });
+
+describe("SEO7: the organic driver can target a location code", () => {
+  const recording = () => {
+    const posted: { keyword: string; [k: string]: unknown }[] = [];
+    const inner = fixtureDataForSeoTransport();
+    return {
+      posted,
+      transport: { ...inner, taskPost: async (items: Parameters<typeof inner.taskPost>[0], product?: Parameters<typeof inner.taskPost>[1]) => { posted.push(...(items as never[])); return inner.taskPost(items, product); } },
+    };
+  };
+  const point = { row: 0, col: 0, lat: 0, lng: 0, pingbackUrl: "https://w.test/webhooks/dataforseo?id=$id&token=t" };
+
+  it("posts location_code (no coordinate) for a site target, with depth 20, mobile, Standard queue", async () => {
+    const r = recording();
+    const driver = createDataForSeoDriver(r.transport, "standard", "organic");
+    const out = await driver.submit([point], "plumber austin", { name: "site.example", placeId: null, domain: "site.example", searchLocationCode: 1026201 });
+    expect(out.refs).toHaveLength(1);
+    expect(r.posted[0]).toMatchObject({ keyword: "plumber austin", location_code: 1026201, depth: 20, device: "mobile" });
+    expect(r.posted[0]).not.toHaveProperty("location_coordinate");
+    expect(r.posted[0]).not.toHaveProperty("priority");
+  });
+
+  it("keeps a K4 target exactly as before: coordinate, no location_code, keyword unescaped", async () => {
+    const r = recording();
+    const driver = createDataForSeoDriver(r.transport, "standard", "organic");
+    await driver.submit([{ ...point, lat: 29.4241, lng: -98.4936 }], "c++ tutor", { name: "Acme", placeId: null, domain: "acme.example" });
+    expect(r.posted[0]).toMatchObject({ keyword: "c++ tutor", location_coordinate: `29.4241000,-98.4936000,${GEOGRID_SERP.coordinateRadius}` });
+    expect(r.posted[0]).not.toHaveProperty("location_code");
+  });
+
+  it("escapes % and + in a site tracker's keyword so the provider reads it as typed", async () => {
+    const r = recording();
+    const driver = createDataForSeoDriver(r.transport, "standard", "organic");
+    await driver.submit([point], "c++ tutor 100%", { name: "s.example", placeId: null, domain: "s.example", searchLocationCode: 2840 });
+    expect(r.posted[0]!.keyword).toBe("c%2B%2B tutor 100%25");
+  });
+});

@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
-import { SITE_TABS, type SiteTab } from "../../lib/seo-competitors";
-import { sitesHref } from "../../lib/seo-sites";
+import { SITE_TABS, sitesHref, type SiteTab } from "../../lib/seo-sites";
 
 /** The sections of one saved site. Links, so the page stays server rendered and a reload keeps the tab. */
 export async function SiteTabs({ workspaceId, siteId, active }: { workspaceId: string; siteId: string; active: SiteTab }) {

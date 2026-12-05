@@ -22,7 +22,7 @@ for (const v of Object.values(dbSchema)) {
 const OVERRIDES: Record<string, Record<string, unknown>> = {
   posts: { status: "draft" },
   review_replies: { status: "draft" },
-  grid_configs: { gridSize: 3 },
+  grid_configs: { gridSize: 3, centerLat: 29.4, centerLng: -98.5 },
   memberships: { role: "client_approver" },
   search_keywords_monthly: { value: 5 },
   citation_entries: { siteKey: "test-site" },

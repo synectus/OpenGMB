@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { PgBoss } from "pg-boss";
 import {
   GRID_COLLECT_QUEUE,
   GRID_RUN_QUEUE,
+  SEO_RANK,
   createDriverRegistry,
   fixtureDataForSeoTransport,
   processGridCollect,
@@ -155,5 +157,17 @@ describe("/webhooks/dataforseo", () => {
     const pts = await db.select().from(gridPoints).where(eq(gridPoints.runId, runId));
     expect(pts).toHaveLength(9);
     expect(pts.every((p) => (p.competitors as unknown[]).length === 20)).toBe(true);
+  });
+});
+
+describe("SEO7: the worker owns the site rank queue", () => {
+  // index.ts is a top-level script and cannot be imported; read what it wires. The canary line proves the file is the one read.
+  const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  it("creates and works the site run queue, and runs the site schedule with the geogrid schedule", () => {
+    expect(source).toContain("GRID_RUN_QUEUE, GRID_COLLECT_QUEUE"); // canary: the K4 queue list is still here
+    expect(source).toMatch(/for \(const queue of \[GRID_RUN_QUEUE, GRID_COLLECT_QUEUE, SEO_RANK\.queue\]\)/);
+    expect(source).toMatch(/boss\.work<\{ runId: string \}>\(SEO_RANK\.queue,[\s\S]*?processGridRun\(/);
+    expect(source).toContain("enqueueDueSiteRankChecks(db");
+    expect(SEO_RANK.queue).toBe("geogrid.site-rank-run");
   });
 });
