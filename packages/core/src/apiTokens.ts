@@ -96,7 +96,7 @@ export function assertNotApiTokenCaller(actor: Pick<Actor, "actorType">) {
   if (actor.actorType === "api_token") {
     throw new AccessError(
       "FORBIDDEN",
-      "API tokens cannot create API tokens; create one in the web app or with pnpm token:create",
+      "API tokens cannot create API tokens; create one in the web app or with pnpm token:create", { reason: "token_role_limited", resource: "api_token" },
     );
   }
 }
@@ -112,7 +112,7 @@ export function resolveNewTokenScopes(
 ): TokenScope[] {
   if (actor.role === "client_viewer") {
     if (requested?.includes("write")) {
-      throw new AccessError("FORBIDDEN", "client_viewer API tokens are read-only");
+      throw new AccessError("FORBIDDEN", "client_viewer API tokens are read-only", { reason: "token_role_limited", resource: "api_token" });
     }
     return ["read"];
   }
@@ -172,13 +172,13 @@ export async function revokeApiTokenFor(tx: Tx, actor: Actor, id: string, audit:
     .where(eq(apiTokens.id, id));
   // Another org's token looks exactly like a missing one.
   if (!found || found.token.orgId !== actor.orgId) {
-    throw new AccessError("NOT_FOUND", "API token not found");
+    throw new AccessError("NOT_FOUND", "API token not found", { reason: "not_found_in_workspace", resource: "api_token" });
   }
   if (
     found.token.userId !== actor.userId &&
     !roleHasPermission(actor.role, "api_token:manage_org")
   ) {
-    throw new AccessError("FORBIDDEN", "You can only revoke your own API tokens");
+    throw new AccessError("FORBIDDEN", "You can only revoke your own API tokens", { reason: "not_own_resource", resource: "api_token" });
   }
   if (found.token.oauthClientId) {
     throw new CoreError(

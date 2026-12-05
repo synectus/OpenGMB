@@ -86,13 +86,13 @@ export const membersRemove = defineAction({
       .from(memberships)
       .where(and(eq(memberships.id, input.membershipId), eq(memberships.orgId, actor.orgId)))
       .for("update");
-    if (!target) throw new AccessError("NOT_FOUND", "Membership not found");
+    if (!target) throw new AccessError("NOT_FOUND", "Membership not found", { reason: "not_found_in_workspace", resource: "membership" });
     const clientOnly = actor.role === "manager";
     if (
       (clientOnly && !isClientRole(target.role)) ||
       (actor.role === "admin" && target.role === "owner")
     ) {
-      throw new AccessError("FORBIDDEN", `Role ${actor.role} cannot remove a ${target.role}`);
+      throw new AccessError("FORBIDDEN", `Role ${actor.role} cannot remove a ${target.role}`, { reason: "role_not_allowed", resource: "member" });
     }
     if (target.role === "owner") {
       // Lock every owner row so two concurrent removals cannot each see "another owner remains".
@@ -155,7 +155,7 @@ function refuseApiTokenCaller(actor: Pick<Actor, "actorType">) {
   if (actor.actorType === "api_token") {
     throw new AccessError(
       "FORBIDDEN",
-      "API tokens cannot reset two-factor authentication; an owner does it on the Team page",
+      "API tokens cannot reset two-factor authentication; an owner does it on the Team page", { reason: "token_role_limited", resource: "member" },
     );
   }
 }
@@ -176,11 +176,11 @@ async function resetTarget(tx: Tx, actor: Actor, membershipId: string) {
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
     .where(and(eq(memberships.id, membershipId), eq(memberships.orgId, actor.orgId)));
-  if (!row) throw new AccessError("NOT_FOUND", "Membership not found");
+  if (!row) throw new AccessError("NOT_FOUND", "Membership not found", { reason: "not_found_in_workspace", resource: "membership" });
   if (row.userId === actor.userId) {
     throw new AccessError(
       "FORBIDDEN",
-      "You cannot reset your own two-factor authentication here; use Reset authenticator app on your Account page",
+      "You cannot reset your own two-factor authentication here; use Reset authenticator app on your Account page", { reason: "role_not_allowed", resource: "member" },
     );
   }
   const [elsewhere] = await tx

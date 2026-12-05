@@ -1,14 +1,22 @@
 import { and, eq } from "drizzle-orm";
 import { memberships, organizations, type Db } from "@opengmb/db";
 import { BLOCKED_MESSAGES, isOrgBlocked } from "./account-state";
-import { CoreError } from "./errors";
+import { CoreError, annotateError, type ErrorDetail } from "./errors";
 import { roleHasPermission, type Permission, type Role } from "./permissions";
 import type { AnyAction } from "./registry";
 
 export class AccessError extends CoreError {
-  constructor(code: "FORBIDDEN" | "NOT_FOUND" = "FORBIDDEN", message?: string) {
-    super(code, message);
+  constructor(code: "FORBIDDEN" | "NOT_FOUND" = "FORBIDDEN", message?: string, detail?: ErrorDetail) {
+    super(code, message, detail);
     this.name = "AccessError";
+  }
+}
+
+/** FX9: the person has no membership (their account was deleted or they were removed). A plain page in the web app, a 403 elsewhere. */
+export class NoMembershipError extends AccessError {
+  constructor() {
+    super("FORBIDDEN", "No account", { reason: "no_membership" });
+    this.name = "NoMembershipError";
   }
 }
 
@@ -27,7 +35,7 @@ export const READ_ONLY_VIEW_MESSAGE = "Read-only view: changes are turned off.";
 export class ReadOnlyViewError extends AccessError {
   readonly view = "READ_ONLY_VIEW";
   constructor() {
-    super("FORBIDDEN", READ_ONLY_VIEW_MESSAGE);
+    super("FORBIDDEN", READ_ONLY_VIEW_MESSAGE, { reason: "read_only_view" });
     this.name = "ReadOnlyViewError";
   }
 }
@@ -119,7 +127,11 @@ export async function loadActor(db: Db, input: LoadActorInput): Promise<Actor> {
         ? and(eq(memberships.userId, input.userId), eq(memberships.orgId, input.orgId))
         : eq(memberships.userId, input.userId),
     );
-  if (rows.length === 0) throw new AccessError("FORBIDDEN", "No membership");
+  if (rows.length === 0) {
+    const e = new NoMembershipError();
+    annotateError(e, { userId: input.userId, orgId: input.orgId, surface: input.surface });
+    throw e;
+  }
 
   const orgIds = [...new Set(rows.map((r) => r.orgId))];
   if (orgIds.length > 1) throw new OrgSelectionRequiredError(orgIds);
@@ -127,7 +139,9 @@ export async function loadActor(db: Db, input: LoadActorInput): Promise<Actor> {
   // AP3b: the org-level backstop for everything that loads an actor (web actions and pages, API routes, tokens). The
   // worker is excluded: its jobs are guarded where they start, so a job never fails half way for a suspended org.
   if (input.surface !== "worker" && (await isOrgBlocked(db, orgId))) {
-    throw new AccessError("FORBIDDEN", BLOCKED_MESSAGES.org_suspended);
+    const e = new AccessError("FORBIDDEN", BLOCKED_MESSAGES.org_suspended, { reason: "org_suspended" });
+    annotateError(e, { userId: input.userId, orgId, surface: input.surface });
+    throw e;
   }
 
   const orgWide = rows.find((r) => r.workspaceId === null);
@@ -156,14 +170,14 @@ export function authorize(
   scope: { workspaceId?: string } = {},
 ): void {
   if (!roleHasPermission(actor.role, permission)) {
-    throw new AccessError("FORBIDDEN", `Role ${actor.role} lacks ${permission}`);
+    throw new AccessError("FORBIDDEN", `Role ${actor.role} lacks ${permission}`, { reason: "missing_permission", permission });
   }
   if (
     scope.workspaceId !== undefined &&
     actor.workspaceIds !== "all" &&
     !actor.workspaceIds.includes(scope.workspaceId)
   ) {
-    throw new AccessError("FORBIDDEN", "Workspace outside actor scope");
+    throw new AccessError("FORBIDDEN", "Workspace outside actor scope", { reason: "outside_workspace_scope", resource: "workspace" });
   }
 }
 
@@ -185,13 +199,13 @@ export function authorizeAction(
   if (!actor.scopes.includes("write")) {
     throw new AccessError(
       "FORBIDDEN",
-      `This API token is read-only and cannot run ${action.name}; create a token with read and write scope`,
+      `This API token is read-only and cannot run ${action.name}; create a token with read and write scope`, { reason: "token_read_only" },
     );
   }
   if (actor.role === "client_approver" && action.permission !== "review:approve") {
     throw new AccessError(
       "FORBIDDEN",
-      `A client_approver token may only approve or reject, not run ${action.name}`,
+      `A client_approver token may only approve or reject, not run ${action.name}`, { reason: "token_role_limited" },
     );
   }
   if (
@@ -203,7 +217,7 @@ export function authorizeAction(
   ) {
     throw new AccessError(
       "FORBIDDEN",
-      `This API token is in human-in-the-loop mode and cannot run ${action.name}: A person must approve this in OpenGMB. Leave the work pending for them, or ask the token's owner to create a full-autonomy token.`,
+      `This API token is in human-in-the-loop mode and cannot run ${action.name}: A person must approve this in OpenGMB. Leave the work pending for them, or ask the token's owner to create a full-autonomy token.`, { reason: "token_needs_person" },
     );
   }
 }
@@ -226,7 +240,7 @@ export async function getActorContext(db: Db, actor: Actor): Promise<ActorContex
     .select({ id: organizations.id, name: organizations.name })
     .from(organizations)
     .where(eq(organizations.id, actor.orgId));
-  if (!org) throw new AccessError("NOT_FOUND", "Organization not found");
+  if (!org) throw new AccessError("NOT_FOUND", "Organization not found", { reason: "not_found_in_workspace", resource: "organization" });
   return {
     organization: org,
     role: actor.role,

@@ -7,6 +7,7 @@ import { THEME_COOKIE, parseTheme } from "../lib/preferences";
 import { themeCss } from "../lib/theme/tokens";
 import "./globals.css";
 import { NonceStyle } from "../components/nonce-style";
+import { ErrorRouteTag } from "../components/error-route-tag";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 const jakarta = Plus_Jakarta_Sans({
@@ -53,6 +54,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <NonceStyle css={themeCss()} />
       </head>
       <body>
+        <ErrorRouteTag />
         <ClientMessages set="root">{children}</ClientMessages>
       </body>
     </html>

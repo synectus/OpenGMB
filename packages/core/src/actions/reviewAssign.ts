@@ -43,7 +43,7 @@ const noteOut = z.object({
 
 async function visibleReview(tx: Tx, actor: Actor, id: string) {
   const row = await getReviewRow(tx, actor, id);
-  if (!row) throw new AccessError("NOT_FOUND", "Review not found");
+  if (!row) throw new AccessError("NOT_FOUND", "Review not found", { reason: "not_found_in_workspace", resource: "review" });
   authorize(actor, "review:draft", { workspaceId: row.workspaceId });
   return row;
 }
@@ -81,7 +81,7 @@ export const reviewsAssignees = defineAction({
       .select({ id: workspaces.id })
       .from(workspaces)
       .where(and(eq(workspaces.id, input.workspaceId), eq(workspaces.orgId, actor.orgId)));
-    if (!w) throw new AccessError("NOT_FOUND", "Workspace not found");
+    if (!w) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
     const rows = await tx
       .select({ userId: memberships.userId, name: users.name, role: memberships.role })
       .from(memberships)

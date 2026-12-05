@@ -14,7 +14,7 @@ import { defineAction } from "../registry";
 
 async function assertPlatformAdmin(tx: Tx | Db, userId: string) {
   if (!(await isPlatformAdmin(tx, userId))) {
-    throw new AccessError("FORBIDDEN", "Only platform administrators can manage instant review alerts");
+    throw new AccessError("FORBIDDEN", "Only platform administrators can manage instant review alerts", { reason: "platform_admin_only" });
   }
 }
 

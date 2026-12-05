@@ -104,7 +104,7 @@ export async function assertWorkspaceInOrg(tx: Tx, orgId: string, workspaceId: s
     .select({ id: workspaces.id })
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), eq(workspaces.orgId, orgId)));
-  if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found");
+  if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
 }
 
 export type PutFileInput = {

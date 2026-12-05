@@ -1,4 +1,5 @@
 import { effectiveCapMicroUsd } from "../limits/ai-cap";
+import { AI_BLOCK_DOC } from "../ai/clean-output";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -15,7 +16,7 @@ import { marketForTimeZone } from "../config/writing-style";
 import { type GuardrailContext } from "../guardrails";
 import { guardWorkspace, recentLocationReplies } from "../reviews/reply-context";
 import { getWorkspaceReplySettings } from "../reviews/workspace-settings";
-import { aiEnv, getAiModel } from "../ai/model";
+import { aiEnvFresh, getAiModel } from "../ai/model";
 import { draftOut, runDraft } from "../ai/draft";
 import {
   microToUsd,
@@ -32,7 +33,7 @@ async function requireWorkspace(tx: Tx, actor: Actor, workspaceId: string) {
     .select({ id: workspaces.id, name: workspaces.name })
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), eq(workspaces.orgId, actor.orgId)));
-  if (!w) throw new AccessError("NOT_FOUND", "Workspace not found");
+  if (!w) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
   return w;
 }
 
@@ -41,7 +42,7 @@ async function requireWorkspace(tx: Tx, actor: Actor, workspaceId: string) {
 export const aiDraftText = defineAction({
   name: "ai.draftText",
   description:
-    "Draft text with AI for a client. purpose 'reply' (a reply to a review: sourceText is the review text; optional rating and reviewerName) or 'post' (a Google post: sourceText is the topic). The draft uses the client's brand voice (tone, banned words, sign-off, language), is metered (tokens, model, cost), and then runs through the same guardrails as replies and posts for the client's profile. status 'ok' returns the draft (warningRuleIds lists non-blocking findings); status 'blocked' returns blockedRuleIds and NO text. The call is refused before it is made when it would exceed the platform's or the client's monthly AI limit, and fails with NOT_CONFIGURED when this server has no AI key. A draft is only a proposal: it still goes through approval. Needs review:draft (owner, admin, manager).",
+    "Draft text with AI for a client. purpose 'reply' (a reply to a review: sourceText is the review text; optional rating and reviewerName) or 'post' (a Google post: sourceText is the topic). The draft uses the client's brand voice (tone, banned words, sign-off, language), is metered (tokens, model, cost), and then runs through the same guardrails as replies and posts for the client's profile. status 'ok' returns the draft (warningRuleIds lists non-blocking findings); status 'blocked' returns blockedRuleIds and NO text. The call is refused before it is made when it would exceed the platform's or the client's monthly AI limit, and fails with NOT_CONFIGURED when this server has no AI key. A draft is only a proposal: it still goes through approval. Needs review:draft (owner, admin, manager). " + AI_BLOCK_DOC,
   input: z.object({
     workspaceId: z.uuid(),
     purpose: z.enum(DRAFT_PURPOSES),
@@ -75,7 +76,7 @@ export const aiDraftText = defineAction({
         .where(
           and(eq(locations.id, input.locationId), eq(locations.workspaceId, input.workspaceId)),
         );
-      if (!l) throw new AccessError("NOT_FOUND", "Location not found");
+      if (!l) throw new AccessError("NOT_FOUND", "Location not found", { reason: "not_found_in_workspace", resource: "location" });
       location = { name: l.title ?? l.name, phone: l.phone };
       recentReplies = await recentLocationReplies(tx, input.locationId);
     }
@@ -289,7 +290,7 @@ export const aiUsageGet = defineAction({
           .where(eq(workspaceAiSettings.orgId, actor.orgId))
       ).map((r) => [r.id, r.c]),
     );
-    const env = aiEnv();
+    const env = await aiEnvFresh();
     const platform = (await isPlatformAdmin(tx, actor.userId))
       ? {
           spentUsd: microToUsd(await platformSpentMicroUsd(tx, now)),

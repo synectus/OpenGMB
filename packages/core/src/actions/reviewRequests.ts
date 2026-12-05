@@ -73,7 +73,7 @@ async function loadCampaign(tx: Tx, actor: Actor, id: string, permission: "revie
     .innerJoin(locations, eq(locations.id, reviewRequestCampaigns.locationId))
     .where(and(eq(reviewRequestCampaigns.id, id), eq(reviewRequestCampaigns.orgId, actor.orgId)));
   const scope = workspaceScope(actor);
-  if (!row || (scope !== "all" && !scope.includes(row.c.workspaceId))) throw new AccessError("NOT_FOUND", "Campaign not found");
+  if (!row || (scope !== "all" && !scope.includes(row.c.workspaceId))) throw new AccessError("NOT_FOUND", "Campaign not found", { reason: "not_found_in_workspace", resource: "campaign" });
   authorize(actor, permission, { workspaceId: row.c.workspaceId });
   return row;
 }

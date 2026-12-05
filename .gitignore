@@ -3,6 +3,7 @@ node_modules/
 .env.local
 .env.*.local
 .next/
+.sourcemaps/
 .turbo/
 dist/
 coverage/

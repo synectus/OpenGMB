@@ -145,7 +145,7 @@ export const seoSerpGet = defineAction({
     });
     if (input.runId) {
       const [r] = await tx.select().from(seoRuns).where(and(eq(seoRuns.id, input.runId), eq(seoRuns.orgId, actor.orgId), eq(seoRuns.kind, "serp")));
-      if (!r) throw new AccessError("NOT_FOUND", "Check not found");
+      if (!r) throw new AccessError("NOT_FOUND", "Check not found", { reason: "not_found_in_workspace", resource: "check" });
       authorize(actor, "geogrid:read", { workspaceId: r.workspaceId });
       return { run: shape(r, r.status === "done" ? (r.result as SerpResult) : null, (r.result as { searched?: Searched }).searched ?? null), history: [], quote: null, quotePlace: null };
     }

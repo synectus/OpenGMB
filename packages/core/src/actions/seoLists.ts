@@ -23,7 +23,7 @@ type ListRow = typeof seoKeywordLists.$inferSelect;
 /** A list of this organization, with the caller's permission checked for its workspace. */
 async function loadList(tx: Tx | Db, actor: Actor, listId: string, permission: "geogrid:read" | "geogrid:manage"): Promise<ListRow> {
   const [l] = await tx.select().from(seoKeywordLists).where(and(eq(seoKeywordLists.id, listId), eq(seoKeywordLists.orgId, actor.orgId)));
-  if (!l) throw new AccessError("NOT_FOUND", "List not found");
+  if (!l) throw new AccessError("NOT_FOUND", "List not found", { reason: "not_found_in_workspace", resource: "list" });
   authorize(actor, permission, { workspaceId: l.workspaceId });
   return l;
 }

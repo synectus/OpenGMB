@@ -19,7 +19,7 @@ import { GoogleOrgLimitError } from "../google/errors";
 import { MockGoogleClient } from "../google/mock-client";
 import type { ThrottledGoogleClient } from "../google/throttled-client";
 import { PROFILE_METADATA } from "../config/profile-metadata";
-import { defineAction } from "../registry";
+import { defineAction, type ActionContext } from "../registry";
 import { googleFailure, clientFor } from "../reviews/reply-jobs";
 import {
   computeDiff,
@@ -121,7 +121,7 @@ const changeSetOut = z.object({
 });
 
 const iso = (d: Date | null) => d?.toISOString() ?? null;
-const NOT_FOUND = () => new AccessError("NOT_FOUND", "Change set not found");
+const NOT_FOUND = () => new AccessError("NOT_FOUND", "Change set not found", { reason: "not_found_in_workspace", resource: "change_set" });
 
 type TargetJoined = typeof profileChangeTargets.$inferSelect & { locationName: string };
 
@@ -242,7 +242,7 @@ async function visibleLocations(
     .where(and(inArray(locations.id, unique), eq(locations.orgId, actor.orgId)));
   const scope = workspaceScope(actor);
   const visible = rows.filter((l) => scope === "all" || scope.includes(l.workspaceId));
-  if (visible.length !== unique.length) throw new AccessError("NOT_FOUND", "Location not found");
+  if (visible.length !== unique.length) throw new AccessError("NOT_FOUND", "Location not found", { reason: "not_found_in_workspace", resource: "location" });
   for (const l of visible) authorize(actor, permission, { workspaceId: l.workspaceId });
   return unique.map((id) => visible.find((l) => l.id === id)!);
 }
@@ -550,7 +550,7 @@ export const profilePropose = defineAction({
       .select({ id: workspaces.id })
       .from(workspaces)
       .where(and(eq(workspaces.id, input.workspaceId), eq(workspaces.orgId, actor.orgId)));
-    if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found");
+    if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
     const locs = await visibleLocations(tx, actor, input.locationIds, "profile:edit");
     if (requireEditable(locs) !== input.workspaceId) {
       throw new CoreError("INVALID_INPUT", "Unknown or inactive location for this workspace");
@@ -598,25 +598,59 @@ export const profilePropose = defineAction({
   },
 });
 
+/** approved -> queued and one apply job per changing location, in the caller's transaction (shared by approve and apply). */
+async function queueApply(ctx: ActionContext, cs: ChangeSetRow) {
+  const { tx, actor, audit } = ctx;
+  const pending = await tx
+    .select({ id: profileChangeTargets.id })
+    .from(profileChangeTargets)
+    .where(
+      and(
+        eq(profileChangeTargets.changeSetId, cs.id),
+        eq(profileChangeTargets.status, "pending"),
+      ),
+    )
+    .orderBy(asc(profileChangeTargets.id));
+  if (pending.length === 0) throw new CoreError("CONFLICT", "Change set has nothing to apply");
+  const row = await transitionChangeSet(tx, {
+    changeSet: cs,
+    to: "queued",
+    action: "apply_requested",
+    set: { appliedRequestedBy: actor.userId, appliedRequestedAt: new Date() },
+    audit,
+    extra: { requestedBy: actor.userId, targetCount: pending.length },
+  });
+  for (const t of pending) await enqueueJob(tx, PROFILE_APPLY_QUEUE, { targetId: t.id });
+  return { changeSet: await outFor(tx, actor, row), jobsQueued: pending.length };
+}
+
 export const profileApprove = defineAction({
   name: "profile.approve",
   description:
-    "Approve a change set that is pending approval (pending_approval -> approved). Approving does not send anything to Google: call profile.apply. Client approvers can approve change sets in their own workspaces only.",
+    "Approve a change set that is pending approval and apply it in the same step (pending_approval -> approved -> queued): approving applies it, there is no separate profile.apply call for a new change set. One worker job is queued per changing location (no_change locations are skipped); each job re-reads the location from Google, and a location that changed on Google since the preview fails with error `conflict` with nothing written there. The guardrails run again before each write. Poll profile.changeSets.get for per-location results. CONFLICT if no location would change. Client approvers can approve change sets in their own workspaces only.",
   input: z.object({ id: z.uuid() }),
-  output: z.object({ changeSet: changeSetOut }),
+  output: z.object({ changeSet: changeSetOut, jobsQueued: z.number().int() }),
   permission: "review:approve",
   kind: "write",
   approval: "own_flow",
-  async handler({ tx, actor, audit }, input) {
+  async preview(_ctx, input) {
+    return {
+      summary: "Would approve this change set and apply it to Google, one worker job per changing location. Approving applies it. Nothing was written.",
+      diff: { id: input.id },
+    };
+  },
+  async handler(ctx, input) {
+    const { tx, actor, audit } = ctx;
     const cs = await loadChangeSet(tx, actor, input.id, "review:approve");
-    const row = await transitionChangeSet(tx, {
+    const approved = await transitionChangeSet(tx, {
       changeSet: cs,
       to: "approved",
       action: "approved",
       set: { approvedBy: actor.userId, approvedAt: new Date() },
       audit,
+      extra: { appliesOnApprove: true },
     });
-    return { changeSet: await outFor(tx, actor, row) };
+    return queueApply(ctx, approved);
   },
 });
 
@@ -665,41 +699,22 @@ async function skipPending(tx: Tx, changeSetId: string, reason: string) {
 export const profileApply = defineAction({
   name: "profile.apply",
   description:
-    "Apply an approved change set: approved -> queued and one worker job per changing location (no_change locations are skipped). Asynchronous: nothing is sent to Google inside this call. Each job re-reads the location from Google; if a changed field no longer has the value the preview saw, that location fails with error `conflict` and nothing is written there (someone edited it on Google). Otherwise guardrails run again and the edit is written with a minimal updateMask through the per-location queue (Google allows 10 edits per minute per location; an 11th waits). The change set ends applied (all changing locations applied), partially_applied or failed. Poll profile.changeSets.get for per-location results.",
+    "Apply a change set that is already approved (a legacy one approved before approving applied it, or after a restart: a new change set is applied by profile.approve itself). Needs approval rights. approved -> queued and one worker job per changing location (no_change locations are skipped). Asynchronous: nothing is sent to Google inside this call. Each job re-reads the location from Google; if a changed field no longer has the value the preview saw, that location fails with error `conflict` and nothing is written there (someone edited it on Google). Otherwise guardrails run again and the edit is written with a minimal updateMask through the per-location queue (Google allows 10 edits per minute per location; an 11th waits). The change set ends applied (all changing locations applied), partially_applied or failed. Poll profile.changeSets.get for per-location results.",
   input: z.object({ id: z.uuid() }),
   output: z.object({ changeSet: changeSetOut, jobsQueued: z.number().int() }),
-  permission: "profile:edit",
+  permission: "review:approve",
   kind: "write",
   approval: "own_flow",
-  async handler({ tx, actor, audit }, input) {
-    const cs = await loadChangeSet(tx, actor, input.id, "profile:edit");
+  async handler(ctx, input) {
+    const { tx, actor } = ctx;
+    const cs = await loadChangeSet(tx, actor, input.id, "review:approve");
     if (cs.status !== "approved") {
       throw new CoreError(
         "CONFLICT",
         `Only an approved change set can be applied (this one is ${cs.status})`,
       );
     }
-    const pending = await tx
-      .select({ id: profileChangeTargets.id })
-      .from(profileChangeTargets)
-      .where(
-        and(
-          eq(profileChangeTargets.changeSetId, cs.id),
-          eq(profileChangeTargets.status, "pending"),
-        ),
-      )
-      .orderBy(asc(profileChangeTargets.id));
-    if (pending.length === 0) throw new CoreError("CONFLICT", "Change set has nothing to apply");
-    const row = await transitionChangeSet(tx, {
-      changeSet: cs,
-      to: "queued",
-      action: "apply_requested",
-      set: { appliedRequestedBy: actor.userId, appliedRequestedAt: new Date() },
-      audit,
-      extra: { requestedBy: actor.userId, targetCount: pending.length },
-    });
-    for (const t of pending) await enqueueJob(tx, PROFILE_APPLY_QUEUE, { targetId: t.id });
-    return { changeSet: await outFor(tx, actor, row), jobsQueued: pending.length };
+    return queueApply(ctx, cs);
   },
 });
 

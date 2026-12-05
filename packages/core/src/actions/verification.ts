@@ -211,7 +211,7 @@ async function loadCase(tx: Tx, actor: Actor, id: string, permission: "profile:e
     .for("update", { of: suspensionCases });
   const scope = workspaceScope(actor);
   if (!row || (scope !== "all" && !scope.includes(row.workspaceId))) {
-    throw new AccessError("NOT_FOUND", "Case not found");
+    throw new AccessError("NOT_FOUND", "Case not found", { reason: "not_found_in_workspace", resource: "case" });
   }
   authorize(actor, permission, { workspaceId: row.workspaceId });
   return row;

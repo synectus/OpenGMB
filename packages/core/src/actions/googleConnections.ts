@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { googleConnections, users } from "@opengmb/db";
+import { googleConnections, locations, users } from "@opengmb/db";
 import { AccessError } from "../actor";
 import {
   googleConnectionAuditView,
@@ -121,8 +121,13 @@ export const googleConnectionsDisconnect = defineAction({
       .from(googleConnections)
       .where(and(eq(googleConnections.id, input.id), eq(googleConnections.orgId, actor.orgId)));
     // Another org's connection looks exactly like a missing one.
-    if (!row) throw new AccessError("NOT_FOUND", "Google connection not found");
+    if (!row) throw new AccessError("NOT_FOUND", "Google connection not found", { reason: "not_found_in_workspace", resource: "google_connection" });
     const revokedAtGoogle = await revokeStoredRefreshToken(row.refreshTokenEnc);
+    // FX6: the FK nulls locations.connection_id on delete; record when and whose, so another account can claim a location that stays unlinked for a week, and connecting the same Google account again relinks it.
+    await tx
+      .update(locations)
+      .set({ connectionLostAt: new Date(), connectionLostAccountId: row.googleAccountId })
+      .where(and(eq(locations.connectionId, row.id), eq(locations.orgId, actor.orgId)));
     const deleted = await tx
       .delete(googleConnections)
       .where(and(eq(googleConnections.id, row.id), eq(googleConnections.orgId, actor.orgId)))

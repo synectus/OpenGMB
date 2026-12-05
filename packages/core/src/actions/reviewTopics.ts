@@ -4,7 +4,7 @@ import { locations, reviews, reviewTopics, workspaceReviewTopicSettings, workspa
 import { AccessError, authorize, type Actor } from "../actor";
 import { REVIEW_TOPICS, REVIEW_TOPIC_CONFIG, REVIEW_TOPIC_IDS } from "../config/review-topics";
 import { CoreError } from "../errors";
-import { aiEnv, AI_NOT_SET_UP, getAiModel } from "../ai/model";
+import { aiEnvFresh, AI_NOT_SET_UP, getAiModel } from "../ai/model";
 import { defineAction } from "../registry";
 import { ANALYTICS_CONFIG } from "../reviews/analytics";
 import { filterConditions, scopeConditions, type ReviewFilters } from "../reviews/queries";
@@ -17,7 +17,7 @@ async function requireWorkspace(tx: Tx, actor: Actor, workspaceId: string) {
     .select({ id: workspaces.id })
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), eq(workspaces.orgId, actor.orgId)));
-  if (!w) throw new AccessError("NOT_FOUND", "Workspace not found");
+  if (!w) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
 }
 
 export const reviewsClassifyTopics = defineAction({
@@ -45,13 +45,13 @@ export const reviewsClassifyTopics = defineAction({
   async handler({ tx, db, actor, audit }, input) {
     authorize(actor, "review:draft", { workspaceId: input.workspaceId });
     await requireWorkspace(tx, actor, input.workspaceId);
-    if (!getAiModel(aiEnv())) throw new CoreError("NOT_CONFIGURED", AI_NOT_SET_UP);
+    if (!getAiModel(await aiEnvFresh())) throw new CoreError("NOT_CONFIGURED", AI_NOT_SET_UP);
     if (input.locationIds) {
       const found = await tx
         .select({ id: locations.id })
         .from(locations)
         .where(and(eq(locations.workspaceId, input.workspaceId), eq(locations.orgId, actor.orgId), inArray(locations.id, input.locationIds)));
-      if (found.length !== new Set(input.locationIds).size) throw new AccessError("NOT_FOUND", "Location not found");
+      if (found.length !== new Set(input.locationIds).size) throw new AccessError("NOT_FOUND", "Location not found", { reason: "not_found_in_workspace", resource: "location" });
     }
     // Each batch is its own transaction on a separate connection (db), committed as the model answers; the
     // action's transaction only writes the summary audit row at the end.
@@ -142,7 +142,7 @@ export const reviewTopicsStatus = defineAction({
     return {
       workspaceId: input.workspaceId,
       autoClassify: set?.on ?? false,
-      aiOn: getAiModel(aiEnv()) !== null,
+      aiOn: getAiModel(await aiEnvFresh()) !== null,
       classified: n("classified"),
       unclassified: n("unclassified"),
       pending,

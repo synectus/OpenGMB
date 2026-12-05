@@ -17,7 +17,7 @@ import { approvalOf, toolNameFor, type AnyAction } from "../registry";
 import { roleHasPermission } from "../permissions";
 import { getAssistantModel, type ChatBlock, type ChatMessage, type ChatTool } from "./assistant-model";
 import { assertCredit, debit, withMarkupMicro } from "../billing";
-import { aiEnv } from "./model";
+import { aiEnvFresh } from "./model";
 import { costMicroUsd, estimateMaxCostMicroUsd } from "./money";
 import { cleanEmDashes } from "./style";
 import {
@@ -234,7 +234,7 @@ export async function runAssistantTurn(
     .select({ id: workspaces.id, name: workspaces.name })
     .from(workspaces)
     .where(and(eq(workspaces.id, input.workspaceId), eq(workspaces.orgId, actor.orgId)));
-  if (!ws) throw new AccessError("NOT_FOUND", "Client not found");
+  if (!ws) throw new AccessError("NOT_FOUND", "Client not found", { reason: "not_found_in_workspace", resource: "client" });
 
   const result: AssistantResult = {
     status: "ok",
@@ -244,7 +244,7 @@ export async function runAssistantTurn(
     proposals: [],
     costMicroUsd: 0,
   };
-  const env = aiEnv();
+  const env = await aiEnvFresh();
   const model = getAssistantModel(env);
   if (!model) return { ...result, status: "not_configured" };
   if (!(await aiEnabledForOrg(db, actor.orgId))) return { ...result, status: "not_configured", reply: AI_OFF_MESSAGE };
@@ -345,13 +345,10 @@ export async function runAssistantTurn(
 
       const uses = res.content.filter((b) => b.type === "tool_use");
       if (res.stopReason !== "tool_use" || uses.length === 0) {
-        result.reply = cleanEmDashes(
-          res.content
-            .filter((b) => b.type === "text")
-            .map((b) => String(b.text ?? ""))
-            .join("")
-            .trim(),
-        );
+        // Only the last text block is the answer ("thinking" blocks are never read). A chat answer is never saved as a
+        // draft, so it is not checked for reasoning: its normal wording ("Let's look at your numbers") must pass.
+        const texts = res.content.filter((b) => b.type === "text").map((b) => String(b.text ?? "").trim());
+        result.reply = cleanEmDashes(texts.filter(Boolean).at(-1) ?? "");
         break;
       }
       const out: ChatBlock[] = [];

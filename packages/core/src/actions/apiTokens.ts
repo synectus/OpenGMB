@@ -93,7 +93,7 @@ export const apiTokensRevoke = defineAction({
         .from(apiTokens)
         .where(and(eq(apiTokens.id, input.id), eq(apiTokens.orgId, actor.orgId))),
     );
-    if (!row) throw new AccessError("NOT_FOUND", "API token not found");
+    if (!row) throw new AccessError("NOT_FOUND", "API token not found", { reason: "not_found_in_workspace", resource: "api_token" });
     if (row.oauthClientId) {
       return {
         summary: `"${row.name}" is a connected app; revoking would fail with CONFLICT. Disconnect it instead.`,
@@ -142,7 +142,7 @@ export const apiTokensCurrent = defineAction({
       .select({ email: users.email })
       .from(users)
       .where(eq(users.id, actor.userId));
-    if (!org || !user) throw new AccessError("NOT_FOUND", "Caller not found");
+    if (!org || !user) throw new AccessError("NOT_FOUND", "Caller not found", { reason: "not_found_in_workspace", resource: "caller" });
     let token: {
       id: string;
       name: string;

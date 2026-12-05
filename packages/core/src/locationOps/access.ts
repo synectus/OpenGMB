@@ -21,7 +21,7 @@ export async function loadLocation(
     .where(and(eq(locations.id, id), eq(locations.orgId, actor.orgId)));
   const scope = workspaceScope(actor);
   if (!loc || (scope !== "all" && !scope.includes(loc.workspaceId))) {
-    throw new AccessError("NOT_FOUND", "Location not found");
+    throw new AccessError("NOT_FOUND", "Location not found", { reason: "not_found_in_workspace", resource: "location" });
   }
   authorize(actor, permission, { workspaceId: loc.workspaceId });
   return loc;

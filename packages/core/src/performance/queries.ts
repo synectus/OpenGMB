@@ -105,7 +105,7 @@ export async function resolveLocationIds(
       .from(workspaces)
       .where(and(eq(workspaces.id, input.workspaceId), eq(workspaces.orgId, actor.orgId)));
     if (!w || (scope !== "all" && !scope.includes(w.id))) {
-      throw new AccessError("NOT_FOUND", "Workspace not found");
+      throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
     }
     const rows = await q
       .select({ id: locations.id })
@@ -121,7 +121,7 @@ export async function resolveLocationIds(
     .select({ id: locations.id, workspaceId: locations.workspaceId })
     .from(locations)
     .where(and(eq(locations.orgId, actor.orgId), inArray(locations.id, ids), inScope));
-  if (rows.length !== ids.length) throw new AccessError("NOT_FOUND", "Location not found");
+  if (rows.length !== ids.length) throw new AccessError("NOT_FOUND", "Location not found", { reason: "not_found_in_workspace", resource: "location" });
   return {
     locationIds: rows.map((r) => r.id),
     workspaceIds: [...new Set(rows.map((r) => r.workspaceId))],

@@ -25,7 +25,7 @@ import {
   type TopicSentiment,
 } from "../config/review-topics";
 import { CoreError } from "../errors";
-import { aiEnv, AI_NOT_SET_UP, getAiModel } from "../ai/model";
+import { aiEnvFresh, AI_NOT_SET_UP, getAiModel } from "../ai/model";
 import { costMicroUsd, estimateMaxCostMicroUsd } from "../ai/money";
 import {
   lockAiBudget,
@@ -220,7 +220,7 @@ type BatchOut = { calls: number; cost: number; good: number; bad: Row[]; skipped
  * would be passed. Review text is never logged or audited.
  */
 async function runBatch(db: Db, p: ClassifyParams, ids: string[]): Promise<BatchOut> {
-  const env = aiEnv();
+  const env = await aiEnvFresh();
   const model = getAiModel(env);
   if (!model) throw new CoreError("NOT_CONFIGURED", AI_NOT_SET_UP);
   const modelId = AI_DEFAULTS.model;
@@ -235,11 +235,11 @@ async function runBatch(db: Db, p: ClassifyParams, ids: string[]): Promise<Batch
     const now = new Date();
     const worst = estimateMaxCostMicroUsd(modelId, system.length + user.length, maxTokens);
     if ((await platformSpentMicroUsd(tx, now)) + worst > (await effectiveCapMicroUsd(tx, env))) {
-      throw new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: the platform's monthly AI limit is reached");
+      throw new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: the platform's monthly AI limit is reached", { reason: "ai_budget_exceeded" });
     }
     const clientCap = await workspaceCapMicroUsd(tx, p.workspaceId);
     if (clientCap !== null && (await workspaceSpentMicroUsd(tx, p.workspaceId, now)) + worst > clientCap) {
-      throw new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: this client's monthly AI limit is reached");
+      throw new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: this client's monthly AI limit is reached", { reason: "ai_budget_exceeded" });
     }
     const res = await model({ model: modelId, system, user, maxTokens });
     const cost = costMicroUsd(modelId, res.inputTokens, res.outputTokens);
@@ -294,7 +294,7 @@ export async function countPendingTopics(tx: Tx | Db, p: ClassifyParams): Promis
 }
 
 export async function classifyReviews(db: Db, p: ClassifyParams): Promise<ClassifyResult> {
-  if (!getAiModel(aiEnv())) throw new CoreError("NOT_CONFIGURED", AI_NOT_SET_UP);
+  if (!getAiModel(await aiEnvFresh())) throw new CoreError("NOT_CONFIGURED", AI_NOT_SET_UP);
   await assertAiEnabled(db, p.orgId);
   const max = p.maxReviews ?? REVIEW_TOPIC_CONFIG.maxPerRun;
   const base = () => db.select({ id: reviews.id }).from(reviews).innerJoin(locations, eq(locations.id, reviews.locationId));
@@ -350,7 +350,7 @@ export type TopicSweepResult = { clients: number; classified: number; unclassifi
  */
 export async function sweepReviewTopics(db: Db): Promise<TopicSweepResult> {
   const res: TopicSweepResult = { clients: 0, classified: 0, unclassified: 0, calls: 0, skipped: null };
-  if (!getAiModel(aiEnv())) return { ...res, skipped: "AI is not set up" };
+  if (!getAiModel(await aiEnvFresh())) return { ...res, skipped: "AI is not set up" };
   const on = await db
     .select({ workspaceId: workspaces.id, orgId: workspaces.orgId })
     .from(workspaceReviewTopicSettings)

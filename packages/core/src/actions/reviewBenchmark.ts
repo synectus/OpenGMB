@@ -48,7 +48,7 @@ export const reviewsCompetitorBenchmark = defineAction({
       .from(locations)
       .where(and(eq(locations.id, input.locationId), eq(locations.orgId, actor.orgId), eq(locations.status, "active")));
     const scope = workspaceScope(actor);
-    if (!loc || (scope !== "all" && !scope.includes(loc.workspaceId))) throw new AccessError("NOT_FOUND", "Location not found");
+    if (!loc || (scope !== "all" && !scope.includes(loc.workspaceId))) throw new AccessError("NOT_FOUND", "Location not found", { reason: "not_found_in_workspace", resource: "location" });
     authorize(actor, "review:read", { workspaceId: loc.workspaceId });
 
     const since = new Date(Date.now() - 30 * DAY_MS).toISOString();

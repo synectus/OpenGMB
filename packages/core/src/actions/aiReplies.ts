@@ -6,7 +6,8 @@ import { AI_DEFAULTS } from "../config/ai-models";
 import { marketForTimeZone } from "../config/writing-style";
 import { CoreError } from "../errors";
 import { writeAudit } from "../audit";
-import { AI_NOT_SET_UP, aiEnv, getAiModel } from "../ai/model";
+import { AI_NOT_SET_UP, aiEnvFresh, getAiModel } from "../ai/model";
+import { aiBlockMessage, AI_BLOCK_DOC } from "../ai/clean-output";
 import { draftOut, runDraft, type DraftResult } from "../ai/draft";
 import { buildSystemPrompt, getBrandVoice } from "../ai/voice";
 import { PRIVACY_LINE } from "../guardrails";
@@ -96,7 +97,7 @@ export async function draftForReview(
     // replies, so R6.duplicate fires on a draft exactly as it would on a typed reply.
     async buildContext(body) {
       const built = await buildGuardrailContext(tx, { reviewId: review.id, body });
-      if (!built) throw new AccessError("NOT_FOUND", "Review not found");
+      if (!built) throw new AccessError("NOT_FOUND", "Review not found", { reason: "not_found_in_workspace", resource: "review" });
       return built.ctx;
     },
     finalize: privacy
@@ -114,7 +115,7 @@ export async function draftForReview(
 
 export async function loadReview(tx: Tx, actor: Actor, id: string): Promise<ReviewRow> {
   const review = await getReviewRow(tx, actor, id);
-  if (!review) throw new AccessError("NOT_FOUND", "Review not found");
+  if (!review) throw new AccessError("NOT_FOUND", "Review not found", { reason: "not_found_in_workspace", resource: "review" });
   authorize(actor, "review:draft", { workspaceId: review.workspaceId });
   return review;
 }
@@ -122,7 +123,7 @@ export async function loadReview(tx: Tx, actor: Actor, id: string): Promise<Revi
 export const aiDraftReply = defineAction({
   name: "ai.draftReply",
   description:
-    "Draft a reply to one review with AI. Reads the review itself (text, star rating, reviewer first name only, location, the client's brand voice and a few of its reply templates as style examples) and writes in the review's language unless the client's brand voice sets one (language is a hint you may pass). A 1-2 star review gets an apology and an offer to take it offline, with no admission of fault. The draft is metered, em dashes are replaced, and it runs through the same guardrails as a typed reply for this location (including the duplicate check against its recent replies). status 'ok' returns the draft text (warningRuleIds lists non-blocking findings, for example wording the writing style bans); status 'blocked' returns blockedRuleIds and NO text. Refused with AI_BUDGET_EXCEEDED over the monthly cap, NOT_CONFIGURED when this server has no AI key. Nothing is saved: put the text in reviewReplies.createDraft, then reviewReplies.submit. Needs review:draft (owner, admin, manager).",
+    "Draft a reply to one review with AI. Reads the review itself (text, star rating, reviewer first name only, location, the client's brand voice and a few of its reply templates as style examples) and writes in the review's language unless the client's brand voice sets one (language is a hint you may pass). A 1-2 star review gets an apology and an offer to take it offline, with no admission of fault. The draft is metered, em dashes are replaced, and it runs through the same guardrails as a typed reply for this location (including the duplicate check against its recent replies). status 'ok' returns the draft text (warningRuleIds lists non-blocking findings, for example wording the writing style bans); status 'blocked' returns blockedRuleIds and NO text. Refused with AI_BUDGET_EXCEEDED over the monthly cap, NOT_CONFIGURED when this server has no AI key. Nothing is saved: put the text in reviewReplies.createDraft, then reviewReplies.submit. Needs review:draft (owner, admin, manager). " + AI_BLOCK_DOC,
   input: z.object({
     reviewId: z.uuid(),
     language: z.string().trim().max(40).optional(),
@@ -138,7 +139,7 @@ export const aiDraftReply = defineAction({
   },
   async handler({ tx, actor, audit }, input) {
     const review = await loadReview(tx, actor, input.reviewId);
-    if (!getAiModel(aiEnv())) throw new CoreError("NOT_CONFIGURED", AI_NOT_SET_UP);
+    if (!getAiModel(await aiEnvFresh())) throw new CoreError("NOT_CONFIGURED", AI_NOT_SET_UP);
     return draftForReview({ tx, actor, audit }, review, input.language);
   },
 });
@@ -212,7 +213,7 @@ export async function saveAndSubmitDraft(ctx: ActionContext, review: ReviewRow, 
 
 export const aiDraftReplies = defineAction({
   name: "ai.draftReplies",
-  description: `Draft replies with AI for up to ${AI_DEFAULTS.bulkDraftMax} reviews and put each into the approval queue. One AI call per review, one after another. For each review: drafted (saved and submitted; replyStatus pending_approval, or approved if the client's star rule approves it), blocked (a guardrail blocked the draft; blockedRuleIds; nothing saved), refused (over the monthly cap: the run stops there and the rest are not_attempted), skipped (the review already has a reply or a draft, or is not found or not allowed), failed (the AI call failed). Warnings (for example banned wording) do not stop a draft: they are stored on it and a person sees them in approval. If the client's star rule would auto-approve the draft, a draft with warnings stays a draft instead (replyStatus draft) until a person reads it. Each draft goes through the same metering, guardrails and audit as ai.draftReply. NOT_CONFIGURED when this server has no AI key. Needs review:draft (owner, admin, manager).`,
+  description: `Draft replies with AI for up to ${AI_DEFAULTS.bulkDraftMax} reviews and put each into the approval queue. One AI call per review, one after another. For each review: drafted (saved and submitted; replyStatus pending_approval, or approved if the client's star rule approves it, which also queues it to Google: approved means posted), blocked (a guardrail blocked the draft; blockedRuleIds; nothing saved), refused (over the monthly cap: the run stops there and the rest are not_attempted), skipped (the review already has a reply or a draft, or is not found or not allowed), failed (the AI call failed). Warnings (for example banned wording) do not stop a draft: they are stored on it and a person sees them in approval. If the client's star rule would auto-approve the draft, a draft with warnings stays a draft instead (replyStatus draft) until a person reads it. Each draft goes through the same metering, guardrails and audit as ai.draftReply. NOT_CONFIGURED when this server has no AI key. Needs review:draft (owner, admin, manager). ${AI_BLOCK_DOC}`,
   input: z.object({
     reviewIds: z.array(z.uuid()).min(1).max(AI_DEFAULTS.bulkDraftMax),
   }),
@@ -239,7 +240,7 @@ export const aiDraftReplies = defineAction({
   },
   async handler(ctx, input) {
     const { actor, audit } = ctx;
-    if (!getAiModel(aiEnv())) throw new CoreError("NOT_CONFIGURED", AI_NOT_SET_UP);
+    if (!getAiModel(await aiEnvFresh())) throw new CoreError("NOT_CONFIGURED", AI_NOT_SET_UP);
     const ids = [...new Set(input.reviewIds)];
     const results: Item[] = [];
     const item = (reviewId: string, outcome: Item["outcome"], extra: Partial<Item> = {}): Item => ({
@@ -296,7 +297,7 @@ export const aiDraftReplies = defineAction({
             return item(reviewId, "blocked", {
               blockedRuleIds: d.blockedRuleIds,
               warningRuleIds: d.warningRuleIds,
-              reason: "A guardrail blocked the draft.",
+              reason: aiBlockMessage(d.blockedRuleIds[0] ?? "") ?? "A guardrail blocked the draft.",
             });
           }
           return await saveAndSubmitDraft(bind, review, d);

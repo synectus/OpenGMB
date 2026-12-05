@@ -15,6 +15,7 @@ import { createGoogleClient } from "../google/factory";
 import { enqueueJob } from "../jobs";
 import { fetchAllLocations, addressSummary, hasVoiceOfMerchant } from "../locations/google";
 import { IMPORT_MAX_LOCATIONS, LOCATION_IMPORT_QUEUE, importItem, importResult } from "../locations/import";
+import { claimStatesFor } from "../locations/claim";
 import { locationStats } from "../locations/stats";
 import { defineAction } from "../registry";
 
@@ -50,7 +51,7 @@ async function requireWorkspace(tx: Tx, actor: Actor, workspaceId: string) {
     .select({ id: workspaces.id })
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), eq(workspaces.orgId, actor.orgId)));
-  if (!w) throw new AccessError("NOT_FOUND", "Workspace not found");
+  if (!w) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
 }
 
 export const locationsList = defineAction({
@@ -140,7 +141,7 @@ const statsOut = z.object({
 export const locationsStats = defineAction({
   name: "locations.stats",
   description:
-    "Per-location counts from OpenGMB's own tables, no Google call: synced reviews (total, average star rating, unreplied = reviews that need you: no visible reply and none waiting for approval or publish, or a reply that is blocked or failed, with the workspace reply policy applied, any age; waitingToPublish = approved reply not yet on Google), open profile changes (the alerts the change watch raised: snapshot diffs and Google-suggested edits) and whether a suspension case is open or appealed. Same order as locations.list (by name). Filters: workspaceId, locationIds (up to 500). Inactive locations are included. Client roles only see their own workspaces; ids outside the caller's scope are left out.",
+    "Per-location counts from OpenGMB's own tables, no Google call: synced reviews (total, average star rating, unreplied = reviews that need you: no visible reply and none waiting for approval or publish, or a reply that is blocked or failed, with the workspace reply policy applied, any age; waitingToPublish = approved, not yet sent to Google), open profile changes (the alerts the change watch raised: snapshot diffs and Google-suggested edits) and whether a suspension case is open or appealed. Same order as locations.list (by name). Filters: workspaceId, locationIds (up to 500). Inactive locations are included. Client roles only see their own workspaces; ids outside the caller's scope are left out.",
   input: z.object({
     workspaceId: z.uuid().optional(),
     locationIds: z.array(z.uuid()).min(1).max(500).optional(),
@@ -176,6 +177,14 @@ const availableLocation = z.object({
   alreadyImported: z.boolean(),
   importedWorkspace: z.object({ id: z.string(), name: z.string() }).nullable(),
   activeInAnotherOrg: z.boolean(),
+  /** Imported here: the location's id, so the picker can link to where it is removed. */
+  importedLocationId: z.string().nullable(),
+  /**
+   * FX6, when another organization holds it active: "stale" (that copy is not working, so importing moves it here) or
+   * "yours" (you are the owner of both accounts, so importing moves it here). null: a healthy copy that belongs to someone else.
+   * Never says who.
+   */
+  claim: z.enum(["stale", "yours"]).nullable(),
   /** Imported here but its Google connection was removed: select it to re-link. */
   needsRelink: z.boolean(),
 });
@@ -183,7 +192,7 @@ const availableLocation = z.object({
 export const locationsListAvailable = defineAction({
   name: "locations.listAvailable",
   description:
-    "List the Google accounts and locations reachable through one of the organization's Google connections, each marked alreadyImported (with the workspace when it is in this organization; activeInAnotherOrg when another organization holds it active). Calls Google, so it runs outside any database transaction. Follows up to 20 pages of 100 per account; truncated is true if there were more.",
+    "List the Google accounts and locations reachable through one of the organization's Google connections, each marked alreadyImported (with the workspace when it is in this organization; activeInAnotherOrg when another organization holds it active, with claim stale or yours when importing would move it here, never naming the other organization; importedLocationId is its id here). Calls Google, so it runs outside any database transaction. Follows up to 20 pages of 100 per account; truncated is true if there were more.",
   input: z.object({ connectionId: z.uuid() }),
   output: z.object({
     accounts: z.array(
@@ -205,7 +214,7 @@ export const locationsListAvailable = defineAction({
       .where(
         and(eq(googleConnections.id, input.connectionId), eq(googleConnections.orgId, actor.orgId)),
       );
-    if (!conn) throw new AccessError("NOT_FOUND", "Google connection not found");
+    if (!conn) throw new AccessError("NOT_FOUND", "Google connection not found", { reason: "not_found_in_workspace", resource: "google_connection" });
 
     const client = createGoogleClient({ db, connection: conn });
     const { accounts } = await client.listAccounts();
@@ -223,11 +232,22 @@ export const locationsListAvailable = defineAction({
             workspaceId: workspaces.id,
             workspaceName: workspaces.name,
             connectionId: locations.connectionId,
+            connectionLostAt: locations.connectionLostAt,
+            locationId: locations.id,
           })
           .from(locations)
           .innerJoin(workspaces, eq(workspaces.id, locations.workspaceId))
           .where(and(inArray(locations.googleLocationId, ids), eq(locations.status, "active")))
       : [];
+
+    const foreign = active.filter((a) => a.orgId !== actor.orgId && a.googleLocationId);
+    const states = await claimStatesFor(
+      db,
+      actor.userId,
+      actor.orgId,
+      foreign.map((a) => ({ orgId: a.orgId, connectionId: a.connectionId, connectionLostAt: a.connectionLostAt })),
+    );
+    const claims = new Map(foreign.map((a, i) => [a.googleLocationId!, states[i]!] as const));
 
     return {
       accounts: fetched.map((f) => ({
@@ -248,6 +268,8 @@ export const locationsListAvailable = defineAction({
             alreadyImported: !!mine || other,
             importedWorkspace: mine ? { id: mine.workspaceId, name: mine.workspaceName } : null,
             activeInAnotherOrg: other,
+            importedLocationId: mine?.locationId ?? null,
+            claim: other ? (claims.get(l.name) ?? null) : null,
             needsRelink: !!mine && !mine.connectionId,
           };
         }),
@@ -259,7 +281,7 @@ export const locationsListAvailable = defineAction({
 export const locationsImport = defineAction({
   name: "locations.import",
   description:
-    "Import Google locations into a workspace. Asynchronous: records the request and queues a worker job that fetches the details from Google itself (client-supplied details are never trusted) and creates the locations. Returns importId; poll locations.importStatus for per-location results (imported, already_imported, relinked, exists_inactive, conflict, not_found). A location already active in this workspace whose Google connection was removed is re-linked to the importing connection (relinked). A location already active in another organization or workspace is reported as conflict.",
+    "Import Google locations into a workspace. Asynchronous: records the request and queues a worker job that fetches the details from Google itself (client-supplied details are never trusted) and creates the locations. Returns importId; poll locations.importStatus for per-location results (imported, already_imported, relinked, reactivated, taken_over, exists_inactive, conflict, not_found). A location already active in this workspace whose Google connection was removed is re-linked to the importing connection (relinked). A location this organization removed earlier comes back with its history (reactivated) when imported into the client it was removed from; into another client the result is exists_inactive, with workspaceName saying where it is. A location active in another organization is moved to the importer (taken_over; the other copy is deactivated, not deleted, and both organizations' audit logs record it) only when that copy is stale (its Google connection has been removed, or Google access reported lost, for at least 7 days with one token refresh tried first, or its organization is deleted; a suspended organization is never stale) or the importer is the owner of both organizations. Anything else is reported as conflict with a reason: other_account (a copy elsewhere that cannot be moved), other_client (another client of this organization; workspaceName says which) or lost_race (busy or taken at the same moment; retry). A removed copy in a different client than the one picked is exists_inactive with workspaceName.",
   input: z.object({
     connectionId: z.uuid(),
     workspaceId: z.uuid(),
@@ -276,7 +298,7 @@ export const locationsImport = defineAction({
       .where(
         and(eq(googleConnections.id, input.connectionId), eq(googleConnections.orgId, actor.orgId)),
       );
-    if (!conn) throw new AccessError("NOT_FOUND", "Google connection not found");
+    if (!conn) throw new AccessError("NOT_FOUND", "Google connection not found", { reason: "not_found_in_workspace", resource: "google_connection" });
 
     const [req] = await tx
       .insert(locationImports)
@@ -322,7 +344,7 @@ export const locationsImportStatus = defineAction({
       .select()
       .from(locationImports)
       .where(and(eq(locationImports.id, input.importId), eq(locationImports.orgId, actor.orgId)));
-    if (!req) throw new AccessError("NOT_FOUND", "Import not found");
+    if (!req) throw new AccessError("NOT_FOUND", "Import not found", { reason: "not_found_in_workspace", resource: "import" });
     const failed = req.status === "failed";
     return {
       status: req.status,

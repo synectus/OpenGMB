@@ -88,9 +88,9 @@ async function activeCount(tx: Tx, orgId: string): Promise<number> {
 async function load(tx: Tx, actor: Actor, id: string): Promise<SubRow> {
   const [row] = await tx.select().from(webhookSubscriptions).where(eq(webhookSubscriptions.id, id));
   // Another org's subscription looks exactly like a missing one.
-  if (!row || row.orgId !== actor.orgId) throw new AccessError("NOT_FOUND", "Webhook not found");
+  if (!row || row.orgId !== actor.orgId) throw new AccessError("NOT_FOUND", "Webhook not found", { reason: "not_found_in_workspace", resource: "webhook" });
   if (row.workspaceId && actor.workspaceIds !== "all" && !actor.workspaceIds.includes(row.workspaceId)) {
-    throw new AccessError("NOT_FOUND", "Webhook not found");
+    throw new AccessError("NOT_FOUND", "Webhook not found", { reason: "not_found_in_workspace", resource: "webhook" });
   }
   return row;
 }
@@ -114,7 +114,7 @@ export async function subscribeWebhook(
       .select({ id: workspaces.id })
       .from(workspaces)
       .where(and(eq(workspaces.id, input.workspaceId), eq(workspaces.orgId, actor.orgId)));
-    if (!w) throw new AccessError("FORBIDDEN", "Workspace outside actor scope");
+    if (!w) throw new AccessError("FORBIDDEN", "Workspace outside actor scope", { reason: "outside_workspace_scope", resource: "workspace" });
   }
   const url = await checkWebhookUrl(input.url, deps);
   await lockOrg(tx, actor.orgId);

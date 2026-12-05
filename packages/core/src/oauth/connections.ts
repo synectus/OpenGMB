@@ -113,7 +113,7 @@ export async function approveConnection(
     actorType: "user",
   });
   if (!roleHasPermission(actor.role, "api_token:manage_own")) {
-    throw new AccessError("FORBIDDEN", `Role ${actor.role} cannot connect apps`);
+    throw new AccessError("FORBIDDEN", `Role ${actor.role} cannot connect apps`, { reason: "role_not_allowed", resource: "connected_app" });
   }
   const scopes = resolveNewTokenScopes(
     actor,
@@ -262,7 +262,7 @@ async function lockedApp(tx: Tx, actor: Actor, id: string) {
     .innerJoin(users, eq(users.id, apiTokens.userId))
     .where(and(eq(apiTokens.id, id), eq(apiTokens.orgId, actor.orgId), isNotNull(apiTokens.oauthClientId)))
     .for("update", { of: apiTokens });
-  if (!found) throw new AccessError("NOT_FOUND", "Connected app not found");
+  if (!found) throw new AccessError("NOT_FOUND", "Connected app not found", { reason: "not_found_in_workspace", resource: "connected_app" });
   return found;
 }
 
@@ -276,7 +276,7 @@ export async function updateConnectedApp(
   authorize(actor, "api_token:manage_own");
   assertNotApiTokenCaller(actor);
   const found = await lockedApp(tx, actor, input.id);
-  if (found.t.userId !== actor.userId) throw new AccessError("NOT_FOUND", "Connected app not found");
+  if (found.t.userId !== actor.userId) throw new AccessError("NOT_FOUND", "Connected app not found", { reason: "not_found_in_workspace", resource: "connected_app" });
   if (found.t.revokedAt) throw new CoreError("CONFLICT", "This app is disconnected");
   const scopes = resolveNewTokenScopes(actor, input.access === "write" ? ["read", "write"] : ["read"]);
   const mode: TokenMode = input.fullAutonomy && scopes.includes("write") ? "full_autonomy" : "human_in_the_loop";
@@ -290,7 +290,7 @@ export async function disconnectConnectedApp(tx: Tx, actor: Actor, id: string, a
   authorize(actor, "api_token:manage_own");
   const found = await lockedApp(tx, actor, id);
   if (found.t.userId !== actor.userId && !roleHasPermission(actor.role, "api_token:manage_org")) {
-    throw new AccessError("FORBIDDEN", "You can only disconnect your own apps");
+    throw new AccessError("FORBIDDEN", "You can only disconnect your own apps", { reason: "not_own_resource", resource: "connected_app" });
   }
   if (found.t.revokedAt) throw new CoreError("CONFLICT", "This app is already disconnected");
   const [row] = await tx

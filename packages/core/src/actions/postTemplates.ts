@@ -125,7 +125,7 @@ export const postTemplatesGet = defineAction({
   kind: "read",
   async handler({ tx, actor }, input) {
     const [t] = await hydrate(tx, and(eq(postTemplates.id, input.id), eq(postTemplates.orgId, actor.orgId)));
-    if (!t) throw new AccessError("NOT_FOUND", "Template not found");
+    if (!t) throw new AccessError("NOT_FOUND", "Template not found", { reason: "not_found_in_workspace", resource: "template" });
     await requireWorkspace(tx, actor, t.workspaceId, "review:read");
     return { template: t };
   },
@@ -184,7 +184,7 @@ export const postTemplatesUpdate = defineAction({
       .select()
       .from(postTemplates)
       .where(and(eq(postTemplates.id, input.id), eq(postTemplates.orgId, actor.orgId)));
-    if (!cur) throw new AccessError("NOT_FOUND", "Template not found");
+    if (!cur) throw new AccessError("NOT_FOUND", "Template not found", { reason: "not_found_in_workspace", resource: "template" });
     await requireWorkspace(tx, actor, cur.workspaceId, "review:draft");
     await checkName(tx, cur.workspaceId, input.name, cur.id);
     await checkImage(tx, cur.workspaceId, input.imageId);
@@ -226,7 +226,7 @@ export const postTemplatesDelete = defineAction({
       .select({ id: postTemplates.id, workspaceId: postTemplates.workspaceId })
       .from(postTemplates)
       .where(and(eq(postTemplates.id, input.id), eq(postTemplates.orgId, actor.orgId)));
-    if (!cur) throw new AccessError("NOT_FOUND", "Template not found");
+    if (!cur) throw new AccessError("NOT_FOUND", "Template not found", { reason: "not_found_in_workspace", resource: "template" });
     await requireWorkspace(tx, actor, cur.workspaceId, "review:draft");
     await tx.delete(postTemplates).where(eq(postTemplates.id, cur.id));
     await audit({

@@ -21,7 +21,7 @@ async function loadRankConfig(tx: Tx, actor: Actor, id: string): Promise<ConfigR
     .where(and(eq(gridConfigs.id, id), eq(gridConfigs.orgId, actor.orgId), eq(gridConfigs.kind, "keyword_rank")));
   const scope = workspaceScope(actor);
   if (!c || (scope !== "all" && !scope.includes(c.workspaceId))) {
-    throw new AccessError("NOT_FOUND", "Keyword tracker not found");
+    throw new AccessError("NOT_FOUND", "Keyword tracker not found", { reason: "not_found_in_workspace", resource: "keyword_tracker" });
   }
   return c;
 }
@@ -56,7 +56,7 @@ export const rankingsTrack = defineAction({
       .select()
       .from(locations)
       .where(and(eq(locations.id, input.locationId), eq(locations.orgId, actor.orgId)));
-    if (!loc) throw new AccessError("NOT_FOUND", "Location not found");
+    if (!loc) throw new AccessError("NOT_FOUND", "Location not found", { reason: "not_found_in_workspace", resource: "location" });
     authorize(actor, "geogrid:manage", { workspaceId: loc.workspaceId });
     if (loc.status !== "active") throw new CoreError("INVALID_INPUT", "Location is inactive");
     const domain = normalizeDomain(input.targetDomain);

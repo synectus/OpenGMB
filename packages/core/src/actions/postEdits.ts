@@ -28,7 +28,7 @@ import { defineAction } from "../registry";
 import { guardrailOut, loadPost } from "./posts";
 
 const iso = (d: Date | null) => d?.toISOString() ?? null;
-const EDIT_NOT_FOUND = () => new AccessError("NOT_FOUND", "Post edit not found");
+const EDIT_NOT_FOUND = () => new AccessError("NOT_FOUND", "Post edit not found", { reason: "not_found_in_workspace", resource: "post_edit" });
 const OPEN = ["pending_approval", "applying"] as const;
 
 const editOut = z.object({

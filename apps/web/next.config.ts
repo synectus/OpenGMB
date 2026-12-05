@@ -11,6 +11,12 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 loadEnvConfig(repoRoot, process.env.NODE_ENV === "development", console, true);
 
 const nextConfig: NextConfig = {
+  // OBS1: always defined at build ("" when unset), so without a DSN the browser Sentry code is removed from the bundle, not just skipped.
+  // OBS2: the release the browser reports is the commit the image was built from; the start script uploads the maps under the same name.
+  env: { NEXT_PUBLIC_SENTRY_DSN: process.env.NEXT_PUBLIC_SENTRY_DSN ?? "", NEXT_PUBLIC_SENTRY_RELEASE: process.env.SOURCE_COMMIT ?? "" },
+  // OBS2: browser source maps only when error tracking is on. They are emitted into .next/static, which is public, so the image build
+  // (deploy/selfhost/hide-sourcemaps.sh) moves them to a private directory before the image is made.
+  productionBrowserSourceMaps: Boolean(process.env.NEXT_PUBLIC_SENTRY_DSN),
   transpilePackages: ["@opengmb/core", "@opengmb/db"],
   // Dev server only: lets e2e/custom-domain.spec.ts load /_next assets through a mapped agency hostname. No effect in production.
   allowedDevOrigins: ["portal.e2e.test"],
@@ -32,4 +38,6 @@ const nextConfig: NextConfig = {
 
 const withNextIntl = createNextIntlPlugin("./i18n/request.ts");
 
+// OBS2: there is no build plugin any more. Source maps are uploaded when the container starts (deploy/selfhost/upload-sourcemaps.sh),
+// so no token is needed at build and a GlitchTip outage cannot affect a deploy.
 export default withNextIntl(nextConfig);

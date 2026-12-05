@@ -48,7 +48,7 @@ export const reviewsSync = defineAction({
       .select({ id: workspaces.id })
       .from(workspaces)
       .where(and(eq(workspaces.id, input.workspaceId), eq(workspaces.orgId, actor.orgId)));
-    if (!w) throw new AccessError("NOT_FOUND", "Workspace not found");
+    if (!w) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
 
     const inWorkspace = await tx
       .select({ id: locations.id, status: locations.status })
@@ -117,7 +117,7 @@ export const reviewsList = defineAction({
   async handler({ tx, actor }, input) {
     // Assignments are internal: a client role asking about them is refused, not answered with nothing.
     if ((input.assignedToMe || input.overdue) && !roleHasPermission(actor.role, "review:draft")) {
-      throw new AccessError("FORBIDDEN", "Assignments are only visible to the team");
+      throw new AccessError("FORBIDDEN", "Assignments are only visible to the team", { reason: "role_not_allowed", resource: "review" });
     }
     const filters: ReviewFilters = {
       ...listFilters(input),
@@ -215,7 +215,7 @@ export const reviewsGet = defineAction({
   kind: "read",
   async handler({ tx, actor }, input) {
     const row = await getReviewRow(tx, actor, input.id);
-    if (!row) throw new AccessError("NOT_FOUND", "Review not found");
+    if (!row) throw new AccessError("NOT_FOUND", "Review not found", { reason: "not_found_in_workspace", resource: "review" });
     return { review: toReviewItem(row) };
   },
 });

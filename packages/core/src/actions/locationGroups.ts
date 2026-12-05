@@ -26,7 +26,7 @@ async function loadGroup(tx: Tx, actor: Actor, groupId: string) {
         scope === "all" ? undefined : inArray(locationGroups.workspaceId, scope),
       ),
     );
-  if (!g) throw new AccessError("NOT_FOUND", "Location group not found");
+  if (!g) throw new AccessError("NOT_FOUND", "Location group not found", { reason: "not_found_in_workspace", resource: "location_group" });
   return g;
 }
 
@@ -98,7 +98,7 @@ export const locationGroupsCreate = defineAction({
       .select({ id: workspaces.id })
       .from(workspaces)
       .where(and(eq(workspaces.id, input.workspaceId), eq(workspaces.orgId, actor.orgId)));
-    if (!w) throw new AccessError("NOT_FOUND", "Workspace not found");
+    if (!w) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
     const [row] = await tx
       .insert(locationGroups)
       .values({ orgId: actor.orgId, workspaceId: input.workspaceId, name: input.name })

@@ -108,7 +108,7 @@ async function loadImage(
     .select(imageColumns)
     .from(postImages)
     .where(and(eq(postImages.id, id), eq(postImages.orgId, actor.orgId)));
-  if (!row) throw new AccessError("NOT_FOUND", "Image not found");
+  if (!row) throw new AccessError("NOT_FOUND", "Image not found", { reason: "not_found_in_workspace", resource: "image" });
   await requireWorkspace(tx, actor, row.workspaceId, "review:draft");
   return row;
 }

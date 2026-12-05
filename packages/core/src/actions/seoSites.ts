@@ -31,7 +31,7 @@ const keyOf = (s: Pick<SiteRow, "workspaceId" | "domain" | "countryIso" | "langu
 /** A site of this organization, with the caller's permission checked for its workspace. */
 export async function loadSite(tx: Tx | Db, actor: Actor, siteId: string, permission: "geogrid:read" | "geogrid:manage"): Promise<SiteRow> {
   const [s] = await tx.select().from(seoSites).where(and(eq(seoSites.id, siteId), eq(seoSites.orgId, actor.orgId)));
-  if (!s) throw new AccessError("NOT_FOUND", "Site not found");
+  if (!s) throw new AccessError("NOT_FOUND", "Site not found", { reason: "not_found_in_workspace", resource: "site" });
   authorize(actor, permission, { workspaceId: s.workspaceId });
   return s;
 }

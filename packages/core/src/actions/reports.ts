@@ -148,7 +148,7 @@ async function validateShape(tx: Tx, orgId: string, s: Shape) {
           inArray(locations.id, ids),
         ),
       );
-    if (rows.length !== ids.length) throw new AccessError("NOT_FOUND", "Location not found");
+    if (rows.length !== ids.length) throw new AccessError("NOT_FOUND", "Location not found", { reason: "not_found_in_workspace", resource: "location" });
   }
   if (s.scope === "group") {
     if (!s.groupId) throw new CoreError("INVALID_INPUT", "A group report needs a groupId");
@@ -165,7 +165,7 @@ async function validateShape(tx: Tx, orgId: string, s: Shape) {
           eq(locationGroups.workspaceId, s.workspaceId),
         ),
       );
-    if (!g) throw new AccessError("NOT_FOUND", "Location group not found");
+    if (!g) throw new AccessError("NOT_FOUND", "Location group not found", { reason: "not_found_in_workspace", resource: "location_group" });
   } else if (s.groupId) {
     throw new CoreError("INVALID_INPUT", "Only a group report takes a groupId");
   }
@@ -198,7 +198,7 @@ async function workspaceInScope(tx: Tx, actor: Actor, workspaceId: string) {
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), eq(workspaces.orgId, actor.orgId)));
   if (!w || (scope !== "all" && !scope.includes(w.id))) {
-    throw new AccessError("NOT_FOUND", "Workspace not found");
+    throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
   }
 }
 
@@ -549,7 +549,7 @@ export const reportsShareRevoke = defineAction({
       .select()
       .from(reportShareLinks)
       .where(and(eq(reportShareLinks.id, input.linkId), eq(reportShareLinks.orgId, actor.orgId)));
-    if (!link) throw new AccessError("NOT_FOUND", "Share link not found");
+    if (!link) throw new AccessError("NOT_FOUND", "Share link not found", { reason: "not_found_in_workspace", resource: "share_link" });
     const { def } = await loadRunForActor(tx, actor, link.reportRunId);
     authorize(actor, "report:manage", { workspaceId: def.workspaceId });
     if (link.revokedAt) throw new CoreError("CONFLICT", "The link is already revoked");

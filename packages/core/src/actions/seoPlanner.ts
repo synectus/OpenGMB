@@ -26,7 +26,7 @@ type RunRow = typeof seoRuns.$inferSelect;
 /** A location of this organization, with the caller's permission checked for its workspace. */
 async function loadLocation(db: Tx | Db, actor: Actor, locationId: string, permission: "geogrid:read" | "geogrid:manage"): Promise<LocationRow> {
   const [l] = await db.select().from(locations).where(and(eq(locations.id, locationId), eq(locations.orgId, actor.orgId)));
-  if (!l) throw new AccessError("NOT_FOUND", "Location not found");
+  if (!l) throw new AccessError("NOT_FOUND", "Location not found", { reason: "not_found_in_workspace", resource: "location" });
   authorize(actor, permission, { workspaceId: l.workspaceId });
   return l;
 }

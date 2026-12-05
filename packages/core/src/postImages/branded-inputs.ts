@@ -23,7 +23,7 @@ export async function loadBrandedInputs(
         eq(postImages.workspaceId, input.workspaceId),
       ),
     );
-  if (!photo) throw new AccessError("NOT_FOUND", "Image not found");
+  if (!photo) throw new AccessError("NOT_FOUND", "Image not found", { reason: "not_found_in_workspace", resource: "image" });
   let logo: Uint8Array | null = null;
   if (input.useLogo) {
     const [row] = await tx

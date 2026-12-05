@@ -52,7 +52,7 @@ export async function requireWorkspace(
     .select({ id: workspaces.id })
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), eq(workspaces.orgId, actor.orgId)));
-  if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found");
+  if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
 }
 
 export const canManageLibrary = (actor: Actor) => roleHasPermission(actor.role, "review:draft");

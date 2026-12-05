@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { AI_BLOCK_DOC } from "../ai/clean-output";
 import { z } from "zod";
 import { locations, type Tx } from "@opengmb/db";
 import { AccessError, authorize, workspaceScope, type Actor } from "../actor";
@@ -45,7 +46,7 @@ async function editableLocation(tx: Tx, actor: Actor, locationId: string) {
     .where(and(eq(locations.id, locationId), eq(locations.orgId, actor.orgId)));
   const scope = workspaceScope(actor);
   if (!loc || (scope !== "all" && !scope.includes(loc.workspaceId))) {
-    throw new AccessError("NOT_FOUND", "Location not found");
+    throw new AccessError("NOT_FOUND", "Location not found", { reason: "not_found_in_workspace", resource: "location" });
   }
   authorize(actor, "profile:edit", { workspaceId: loc.workspaceId });
   authorize(actor, "review:draft", { workspaceId: loc.workspaceId });
@@ -108,7 +109,7 @@ async function draftDescription(
 export const aiDraftBusinessDescription = defineAction({
   name: "ai.draftBusinessDescription",
   description:
-    "Draft the business description for a location with AI. At most 750 characters (a longer answer is retried once, then cut at a sentence end), plain text, no links, in the client's brand voice and the writing style. The location's top Google search keywords from the stored Performance data are offered to the model as context; keywordsIncluded says which of them the draft happens to use (a hint, never forced). Optional facts the caller already has: categories, services and currentDescription (to improve it). status 'ok' returns the draft; status 'blocked' returns blockedRuleIds and NO text. The draft is only returned: nothing is saved, so it still goes through profile.preview, profile.propose and approval. Metered and capped like ai.draftText; the text sent to the model is never logged. Needs profile:edit and review:draft (owner, admin, manager).",
+    "Draft the business description for a location with AI. At most 750 characters (a longer answer is retried once, then cut at a sentence end), plain text, no links, in the client's brand voice and the writing style. The location's top Google search keywords from the stored Performance data are offered to the model as context; keywordsIncluded says which of them the draft happens to use (a hint, never forced). Optional facts the caller already has: categories, services and currentDescription (to improve it). status 'ok' returns the draft; status 'blocked' returns blockedRuleIds and NO text. The draft is only returned: nothing is saved, so it still goes through profile.preview, profile.propose and approval. Metered and capped like ai.draftText; the text sent to the model is never logged. Needs profile:edit and review:draft (owner, admin, manager). " + AI_BLOCK_DOC,
   input: z.object({
     locationId: z.uuid(),
     categories: list(10, 200).optional(),
@@ -159,7 +160,7 @@ export const aiDraftBusinessDescription = defineAction({
 export const aiDraftServiceDescription = defineAction({
   name: "ai.draftServiceDescription",
   description:
-    "Draft the description of one service for a location with AI. At most 1000 characters (a longer answer is retried once, then cut at a sentence end), plain text, no links, in the client's brand voice and the writing style. serviceName is required; categoryName and currentDescription are optional context. status 'ok' returns the draft; status 'blocked' returns blockedRuleIds and NO text. The draft is only returned: nothing is saved, so it still goes through profile.preview, profile.propose and approval. Metered and capped like ai.draftText; the text sent to the model is never logged. Needs profile:edit and review:draft (owner, admin, manager).",
+    "Draft the description of one service for a location with AI. At most 1000 characters (a longer answer is retried once, then cut at a sentence end), plain text, no links, in the client's brand voice and the writing style. serviceName is required; categoryName and currentDescription are optional context. status 'ok' returns the draft; status 'blocked' returns blockedRuleIds and NO text. The draft is only returned: nothing is saved, so it still goes through profile.preview, profile.propose and approval. Metered and capped like ai.draftText; the text sent to the model is never logged. Needs profile:edit and review:draft (owner, admin, manager). " + AI_BLOCK_DOC,
   input: z.object({
     locationId: z.uuid(),
     serviceName: z.string().trim().min(1).max(500),

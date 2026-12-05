@@ -13,7 +13,7 @@ const loadClient = async (tx: Tx, orgId: string, workspaceId: string) => {
     .select()
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), eq(workspaces.orgId, orgId)));
-  if (!row) throw new AccessError("NOT_FOUND", "Client not found");
+  if (!row) throw new AccessError("NOT_FOUND", "Client not found", { reason: "not_found_in_workspace", resource: "client" });
   return row;
 };
 

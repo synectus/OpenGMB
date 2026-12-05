@@ -89,7 +89,7 @@ export async function createProposal(
   registry: readonly AnyAction[] = actions,
 ) {
   if (!actor.apiTokenId) {
-    throw new AccessError("FORBIDDEN", "Proposals are bound to an API token");
+    throw new AccessError("FORBIDDEN", "Proposals are bound to an API token", { reason: "token_role_limited", resource: "proposal" });
   }
   const tokenId = actor.apiTokenId;
   const preview = await runPreview(db, actor, action, input, registry);
@@ -148,7 +148,7 @@ async function loadOwn(db: Db, actor: Actor, id: string): Promise<Owned> {
     .innerJoin(apiTokens, eq(apiTokens.id, mcpProposals.tokenId))
     .where(eq(mcpProposals.id, id));
   // Another organisation's proposal looks exactly like a missing one.
-  if (!row || row.p.orgId !== actor.orgId) throw new AccessError("NOT_FOUND", "Proposal not found");
+  if (!row || row.p.orgId !== actor.orgId) throw new AccessError("NOT_FOUND", "Proposal not found", { reason: "not_found_in_workspace", resource: "proposal" });
   const viaToken = actor.apiTokenId !== undefined;
   const viaWeb = !viaToken && actor.surface === "ui" && actor.actorType === "user";
   if (
@@ -156,7 +156,7 @@ async function loadOwn(db: Db, actor: Actor, id: string): Promise<Owned> {
     (viaToken && row.p.tokenId !== actor.apiTokenId) ||
     (!viaToken && !viaWeb)
   ) {
-    throw new AccessError("FORBIDDEN", "Proposal belongs to another API token or user");
+    throw new AccessError("FORBIDDEN", "Proposal belongs to another API token or user", { reason: "not_own_resource", resource: "proposal" });
   }
   return { p: row.p, viaWeb, tokenRevoked: row.revokedAt !== null, tokenScopes: row.scopes };
 }
@@ -197,7 +197,7 @@ export async function applyProposal(ctx: ActionContext, id: string) {
   if (viaWeb && tokenRevoked) {
     throw new AccessError(
       "FORBIDDEN",
-      "The API token that made this proposal was revoked; ask your agent to propose it again",
+      "The API token that made this proposal was revoked; ask your agent to propose it again", { reason: "token_role_limited", resource: "proposal" },
     );
   }
   // From the web the person's current role applies AND the proposing token's scope limits.
@@ -208,12 +208,12 @@ export async function applyProposal(ctx: ActionContext, id: string) {
   // Q33d: a proposal that changes something outside OpenGMB is applied by a signed-in person, never
   // by a token. The proposal stays pending (this is not a failure of the proposal).
   if (!viaWeb && isExternalEffect(p.action)) {
-    throw new AccessError("FORBIDDEN", personMustApproveMessage("proposal", p.action));
+    throw new AccessError("FORBIDDEN", personMustApproveMessage("proposal", p.action), { reason: "person_must_approve", resource: "proposal" });
   }
   // SEO3: tool sets decide what a connection may call, and a proposal made before they were narrowed must not slip past them.
   // The web is a person, not a connection, so it is not limited.
   if (!viaWeb && actor.toolsets != null && toolsetActions([{ name: p.action }], actor.toolsets).length === 0) {
-    throw new AccessError("FORBIDDEN", "This tool is outside the connection's tool sets");
+    throw new AccessError("FORBIDDEN", "This tool is outside the connection's tool sets", { reason: "token_role_limited", resource: "proposal" });
   }
   // The actor was loaded fresh for this request, so a role downgrade or a revoked scope shows here.
   authorizeAction(runAs, action);

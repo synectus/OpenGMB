@@ -4,12 +4,12 @@ import { users, workspaceReplySettings, workspaces, type Tx } from "@opengmb/db"
 import { AccessError, authorize, type Actor } from "../actor";
 import { CoreError } from "../errors";
 import { defineAction } from "../registry";
-import { autoApproveAllowed } from "../review-requests/identity";
 import {
   applyProfileDefaults,
   getWorkspaceReplySettings,
   OPTIONAL_PACKS,
   type WorkspaceReplySettings,
+  autoApproveLocked,
 } from "../reviews/workspace-settings";
 
 const profileSchema = z.enum(["general", "healthcare", "legal"]);
@@ -28,7 +28,7 @@ const settingsOut = z.object({
   /** Who switched automatic approval on and when (ISO). Null while it is off, and for rules set before this was recorded. */
   autoApproveEnabledBy: z.object({ userId: z.string(), name: z.string() }).nullable(),
   autoApproveEnabledAt: z.string().nullable(),
-  /** True for a HIPAA covered entity: auto-approve and auto-publish are locked off. */
+  /** True for a healthcare business or HIPAA workspace: auto-approve and auto-publish are locked off. */
   autoApproveLocked: z.boolean(),
 });
 
@@ -70,14 +70,14 @@ async function requireWorkspace(tx: Tx, actor: Actor, workspaceId: string): Prom
     .select({ id: workspaces.id, hipaaCoveredEntity: workspaces.hipaaCoveredEntity })
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), eq(workspaces.orgId, actor.orgId)));
-  if (!w) throw new AccessError("NOT_FOUND", "Workspace not found");
-  return { autoApproveAllowed: autoApproveAllowed(w) };
+  if (!w) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
+  return { autoApproveAllowed: !(await autoApproveLocked(tx, workspaceId)) };
 }
 
 export const workspaceSettingsGet = defineAction({
   name: "workspaceSettings.get",
   description:
-    "Get a workspace's reply settings: profile (general, healthcare, legal), guardrail packs, whether positive (4-5 star) reviews are skipped, generic-templates-only, staff names (used by the H2.staff guardrail) and approval rules (autoApproveMinStars 4, 5 or null; autoPublish; autoApproveEnabledBy and autoApproveEnabledAt say who turned the rule on and when, null while off) and h2Severity (block or warn: whether the HIPAA H2.* rules block or only warn) and draftOnArrival (whether a new review found by the sync automatically gets an AI reply draft) and autoApproveLocked (true for a HIPAA covered entity, set with workspaces.setHipaa: auto-approve and auto-publish read as off and cannot be turned on). A workspace that was never configured returns the defaults. 1-3 star replies are always manual and never auto-published.",
+    "Get a workspace's reply settings: profile (general, healthcare, legal), guardrail packs, whether positive (4-5 star) reviews are skipped, generic-templates-only, staff names (used by the H2.staff guardrail) and approval rules (autoApproveMinStars 4, 5 or null, the star rule for posting replies automatically; autoPublish, true exactly while that rule is on; autoApproveEnabledBy and autoApproveEnabledAt say who turned the rule on and when, null while off) and h2Severity (block or warn: whether the HIPAA H2.* rules block or only warn) and draftOnArrival (whether a new review found by the sync automatically gets an AI reply draft) and autoApproveLocked (true for a healthcare business or HIPAA workspace: a HIPAA covered entity, set with workspaces.setHipaa, or a workspace with an active location whose Google primary category is healthcare, kept at import and refreshed nightly: auto-approve and auto-publish read as off and cannot be turned on). A workspace that was never configured returns the defaults. 1-3 star replies are always manual and never auto-published.",
   input: z.object({ workspaceId: z.uuid() }),
   output: settingsOut,
   permission: "review:read",
@@ -92,7 +92,7 @@ export const workspaceSettingsGet = defineAction({
 export const workspaceSettingsUpdate = defineAction({
   name: "workspaceSettings.update",
   description:
-    "Update a workspace's reply settings; only the fields you pass change. Changing profile first applies that profile's defaults (healthcare: hipaa pack on, skipPositiveReviews on, generic templates only; legal: legal_ethics pack on; general: none), then the other fields in the same call override them. packs may contain hipaa and legal_ethics (universal always runs); the profile's required pack cannot be removed. staffNames: up to 200 names of 2-80 characters. autoApproveMinStars: 4, 5 or null (off); autoPublish: publish automatically once approved. Turning automatic approval on is the client's express consent for OpenGMB to publish those replies, so it is per workspace, off by default, and the settings record who turned it on and when (autoApproveEnabledBy, autoApproveEnabledAt). An API token cannot apply this change: a person approves it in OpenGMB. h2Severity: block (default) or warn, for all HIPAA H2.* rules together (reviewer/provider/staff names, clinical terms, dates, echoed review text); only has an effect while the hipaa pack is on, and warnings still need acknowledgeWarnings. draftOnArrival: draft an AI reply automatically for each new review the sync finds (off by default; the draft goes through the same approval rules as a manual one; counts as AI use; the drafts are made as the person who switched it on). 1-3 star replies are always manual and never auto-published. Needs review:configure (owner, admin).",
+    "Update a workspace's reply settings; only the fields you pass change. Changing profile first applies that profile's defaults (healthcare: hipaa pack on, skipPositiveReviews on, generic templates only; legal: legal_ethics pack on; general: none), then the other fields in the same call override them. packs may contain hipaa and legal_ethics (universal always runs); the profile's required pack cannot be removed. staffNames: up to 200 names of 2-80 characters. autoApproveMinStars: 4, 5 or null (off): post replies to reviews rated at least this automatically, with no person's click (approving always posts, so automatic approval is automatic posting; autoPublish follows it and passing autoPublish false without a star rule turns the rule off). Turning automatic replies on is the client's express consent for OpenGMB to publish those replies, so it is per workspace, off by default, and the settings record who turned it on and when (autoApproveEnabledBy, autoApproveEnabledAt). An API token cannot apply this change: a person approves it in OpenGMB. h2Severity: block (default) or warn, for all HIPAA H2.* rules together (reviewer/provider/staff names, clinical terms, dates, echoed review text); only has an effect while the hipaa pack is on, and warnings still need acknowledgeWarnings. draftOnArrival: draft an AI reply automatically for each new review the sync finds (off by default; the draft goes through the same approval rules as a manual one; counts as AI use; the drafts are made as the person who switched it on). 1-3 star replies are always manual and never auto-published. Needs review:configure (owner, admin).",
   input: z.object({
     workspaceId: z.uuid(),
     profile: profileSchema.optional(),
@@ -111,7 +111,13 @@ export const workspaceSettingsUpdate = defineAction({
     authorize(actor, "review:configure", { workspaceId: input.workspaceId });
     const ws = await requireWorkspace(tx, actor, input.workspaceId);
     if (!ws.autoApproveAllowed && (input.autoApproveMinStars != null || input.autoPublish === true)) {
-      throw new CoreError("INVALID_INPUT", "Auto-approve is locked off because this client is a HIPAA covered entity. Every reply needs a person to approve it.");
+      throw new AccessError("FORBIDDEN", "Replies for healthcare businesses always wait for you, so automatic posting cannot be turned on.", { reason: "healthcare_locked", resource: "workspace" });
+    }
+    if (input.autoApproveMinStars != null && input.autoPublish === false) {
+      throw new CoreError(
+        "INVALID_INPUT",
+        "Automatic approval now means automatic posting: approving posts the reply. Pass autoPublish true (or leave it out) with a star rule, or autoApproveMinStars null to turn it off.",
+      );
     }
     const before = await getWorkspaceReplySettings(tx, input.workspaceId);
 
@@ -127,7 +133,10 @@ export const workspaceSettingsUpdate = defineAction({
     if (input.autoApproveMinStars !== undefined) {
       next.autoApproveMinStars = input.autoApproveMinStars;
     }
-    if (input.autoPublish !== undefined) next.autoPublish = input.autoPublish;
+    // OM1: approving posts, so the automatic rule and automatic posting are one switch. A rule
+    // switched on means "post replies for me"; autoPublish false with no new rule switches it off.
+    if (input.autoPublish === false && input.autoApproveMinStars == null) next.autoApproveMinStars = null;
+    next.autoPublish = next.autoApproveMinStars !== null;
     if (input.h2Severity !== undefined) next.h2Severity = input.h2Severity;
     if (input.draftOnArrival !== undefined) next.draftOnArrival = input.draftOnArrival;
     // Q15: automatic approval is an explicit, per-workspace, logged choice. Turning it on records who

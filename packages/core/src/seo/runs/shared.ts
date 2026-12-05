@@ -11,7 +11,7 @@ import { chargeShownUsd } from "../money";
 
 export async function loadWorkspace(tx: Tx | Db, actor: Actor, workspaceId: string, permission: "geogrid:read" | "geogrid:manage" | "geogrid:cost") {
   const [ws] = await tx.select({ id: workspaces.id }).from(workspaces).where(and(eq(workspaces.id, workspaceId), eq(workspaces.orgId, actor.orgId)));
-  if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found");
+  if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
   authorize(actor, permission, { workspaceId });
 }
 

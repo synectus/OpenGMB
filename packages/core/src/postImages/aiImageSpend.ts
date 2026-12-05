@@ -33,11 +33,11 @@ export async function runImageGeneration(
   const now = new Date();
   const cost = aiImageCostMicroUsd();
   if ((await platformSpentMicroUsd(tx, now)) + cost > (await effectiveCapMicroUsd(tx, env))) {
-    throw new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: the platform's monthly AI limit is reached");
+    throw new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: the platform's monthly AI limit is reached", { reason: "ai_budget_exceeded" });
   }
   const clientCap = await workspaceCapMicroUsd(tx, workspaceId);
   if (clientCap !== null && (await workspaceSpentMicroUsd(tx, workspaceId, now)) + cost > clientCap) {
-    throw new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: this client's monthly AI limit is reached");
+    throw new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: this client's monthly AI limit is reached", { reason: "ai_budget_exceeded" });
   }
   const charged = aiImageChargeMicroUsd();
   await assertCredit(tx, actor.orgId, charged, now, env);

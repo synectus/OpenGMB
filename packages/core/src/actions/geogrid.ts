@@ -218,7 +218,7 @@ async function loadConfig(tx: Tx, actor: Actor, id: string): Promise<ConfigRow> 
     .where(and(eq(gridConfigs.id, id), eq(gridConfigs.orgId, actor.orgId), ne(gridConfigs.kind, "site_rank")));
   const scope = workspaceScope(actor);
   if (!c || (scope !== "all" && !scope.includes(c.workspaceId))) {
-    throw new AccessError("NOT_FOUND", "Geo-grid configuration not found");
+    throw new AccessError("NOT_FOUND", "Geo-grid configuration not found", { reason: "not_found_in_workspace", resource: "geo_grid_configuration" });
   }
   return c;
 }
@@ -228,7 +228,7 @@ async function loadRun(tx: Tx, actor: Actor, id: string) {
     .select()
     .from(gridRuns)
     .where(and(eq(gridRuns.id, id), eq(gridRuns.orgId, actor.orgId)));
-  if (!r) throw new AccessError("NOT_FOUND", "Geo-grid run not found");
+  if (!r) throw new AccessError("NOT_FOUND", "Geo-grid run not found", { reason: "not_found_in_workspace", resource: "geo_grid_run" });
   const config = await loadConfig(tx, actor, r.configId);
   return { run: r, config };
 }
@@ -398,7 +398,7 @@ export const geogridConfigsCreate = defineAction({
       .select()
       .from(locations)
       .where(and(eq(locations.id, input.locationId), eq(locations.orgId, actor.orgId)));
-    if (!loc) throw new AccessError("NOT_FOUND", "Location not found");
+    if (!loc) throw new AccessError("NOT_FOUND", "Location not found", { reason: "not_found_in_workspace", resource: "location" });
     authorize(actor, "geogrid:manage", { workspaceId: loc.workspaceId });
     if (loc.status !== "active") throw new CoreError("INVALID_INPUT", "Location is inactive");
     const values = {
@@ -688,7 +688,7 @@ export const geogridQuickScansCreate = defineAction({
       .select({ id: workspaces.id })
       .from(workspaces)
       .where(and(eq(workspaces.id, input.workspaceId), eq(workspaces.orgId, actor.orgId)));
-    if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found");
+    if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
     authorize(actor, "geogrid:manage", { workspaceId: ws.id });
     if (!PLACE_ID.test(input.placeId)) {
       throw new CoreError("INVALID_INPUT", "That does not look like a Google place id");

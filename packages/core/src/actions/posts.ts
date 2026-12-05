@@ -14,6 +14,7 @@ import { roleHasPermission } from "../permissions";
 import { postLanguageInput } from "../posts/language";
 import { syncGooglePosts } from "../posts/google-sync";
 import { googleOnlyPosts } from "../posts/scope";
+import { personMustApproveMessage } from "../external-effects";
 import { guardrailPreview } from "./previewUtil";
 import { defineAction, type ActionContext } from "../registry";
 import { clientForLocation, googleNames, loadLocation } from "../locationOps/access";
@@ -137,7 +138,7 @@ const postOut = z.object({
 });
 
 const iso = (d: Date | null) => d?.toISOString() ?? null;
-const NOT_FOUND = () => new AccessError("NOT_FOUND", "Post not found");
+const NOT_FOUND = () => new AccessError("NOT_FOUND", "Post not found", { reason: "not_found_in_workspace", resource: "post" });
 
 type TargetJoined = typeof postTargets.$inferSelect & { locationName: string };
 
@@ -286,7 +287,7 @@ export async function authorizeWorkspace(
     .select({ id: workspaces.id })
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), eq(workspaces.orgId, actor.orgId)));
-  if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found");
+  if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
 }
 
 /** Active locations of this workspace in the actor's org; anything else is INVALID_INPUT. */
@@ -446,7 +447,7 @@ export async function insertDraft(
 export const postsCreateDraft = defineAction({
   name: "posts.createDraft",
   description:
-    "Create a draft Google Business Profile post for one or more locations of a workspace. topicType STANDARD (summary, optional CTA and one image), EVENT (event title + start/end dates, times optional), OFFER (event plus optional couponCode, redeemOnlineUrl, termsConditions; Google ignores a CTA on offers) or ALERT (alertType COVID_19; Google has disabled new COVID_19 alerts). callToAction actionType BOOK, ORDER, SHOP, LEARN_MORE, SIGN_UP (all need an https url) or CALL (no url; uses the location's phone). media: one image by URL (uploads are not built yet). Do not put phone numbers in the summary. The draft is not sent anywhere: call posts.submit, which runs the guardrails. Content problems do not fail this call; posts.check shows them. language: the post's language, a BCP 47 code (en, es, fr, de, it, pt, nl, vi, zh, ko, ja, ar, hi, gu); omitted = the workspace's default post language (workspaces.list defaultPostLanguage). Sent to Google as languageCode. A bilingual post is two posts. scheduledFor (optional, ISO datetime with offset, not in the past) is the send time picked in Compose: it is only remembered on the draft and shown to the approver, nothing is sent until a person schedules the post in OpenGMB.",
+    "Create a draft Google Business Profile post for one or more locations of a workspace. topicType STANDARD (summary, optional CTA and one image), EVENT (event title + start/end dates, times optional), OFFER (event plus optional couponCode, redeemOnlineUrl, termsConditions; Google ignores a CTA on offers) or ALERT (alertType COVID_19; Google has disabled new COVID_19 alerts). callToAction actionType BOOK, ORDER, SHOP, LEARN_MORE, SIGN_UP (all need an https url) or CALL (no url; uses the location's phone). media: one image by URL (uploads are not built yet). Do not put phone numbers in the summary. The draft is not sent anywhere: call posts.submit, which runs the guardrails. Content problems do not fail this call; posts.check shows them. language: the post's language, a BCP 47 code (en, es, fr, de, it, pt, nl, vi, zh, ko, ja, ar, hi, gu); omitted = the workspace's default post language (workspaces.list defaultPostLanguage). Sent to Google as languageCode. A bilingual post is two posts. scheduledFor (optional, ISO datetime with offset, not in the past) is the send time picked in Compose: it is only remembered on the draft and shown to the approver, nothing is sent until a person approves the post in OpenGMB, which sends it at this time (or now when none is set).",
   input: createDraftInput,
   output: z.object({ post: postOut }),
   permission: "review:draft",
@@ -551,7 +552,7 @@ const submitOut = z.object({
    * warnings fired and acknowledgeWarnings was not true; the post stays draft. pending_approval:
    * submitted (posts always need a human approval).
    */
-  outcome: z.enum(["blocked", "needs_acknowledgement", "pending_approval"]),
+  outcome: z.enum(["blocked", "needs_acknowledgement", "pending_approval", "approved"]),
   code: z.string().nullable(),
   post: postOut,
   result: guardrailOut,
@@ -560,14 +561,26 @@ const submitOut = z.object({
 export const postsSubmit = defineAction({
   name: "posts.submit",
   description:
-    "Submit a draft post: runs the guardrails for every target location. Any block-severity violation sets status blocked and returns the violations (not an error). Warnings only: the post stays a draft with outcome needs_acknowledgement and code WARNINGS_REQUIRE_ACKNOWLEDGEMENT; call again with acknowledgeWarnings true. Otherwise the post becomes pending_approval: posts always need a person with approval rights (there is no auto-approve). Guardrails run again, per location, just before the post is sent to Google.",
-  input: z.object({ id: z.uuid(), acknowledgeWarnings: z.boolean().optional() }),
+    "Submit a draft post: runs the guardrails for every target location. Any block-severity violation sets status blocked and returns the violations (not an error). Warnings only: the post stays a draft with outcome needs_acknowledgement and code WARNINGS_REQUIRE_ACKNOWLEDGEMENT; call again with acknowledgeWarnings true. Otherwise the post becomes pending_approval: posts always need a person with approval rights (there is no auto-approve). With approveNow true (a person who may approve) it is approved and sent or scheduled in the same step, at the send time on the draft, else now. Guardrails run again, per location, just before the post is sent to Google.",
+  input: z.object({
+    id: z.uuid(),
+    acknowledgeWarnings: z.boolean().optional(),
+    /** Submit and approve in one step, for a person who may approve: nobody is asked to approve it. Refused to API tokens. */
+    approveNow: z.boolean().optional().describe("Submit and approve in one step: the post is approved and sent or scheduled right away (at the send time on the draft, else now). Needs approval rights; refused to API tokens."),
+  }),
   output: submitOut,
   permission: "review:draft",
   kind: "write",
   approval: "own_flow",
-  async handler({ tx, actor, audit }, input): Promise<z.input<typeof submitOut>> {
+  async handler(ctx, input): Promise<z.input<typeof submitOut>> {
+    const { tx, actor, audit } = ctx;
     const post = await loadPost(tx, actor, input.id, "review:draft");
+    if (input.approveNow) {
+      if (actor.surface === "mcp") {
+        throw new AccessError("FORBIDDEN", personMustApproveMessage("approval", "posts.submit with approveNow"), { reason: "person_must_approve", permission: "review:approve", resource: "post" });
+      }
+      authorize(actor, "review:approve", { workspaceId: post.workspaceId });
+    }
     if (post.status !== "draft") {
       throw new CoreError(
         "CONFLICT",
@@ -634,6 +647,11 @@ export const postsSubmit = defineAction({
       guardrail: result,
       extra: { warningsAcknowledged: hasWarnings },
     });
+    if (input.approveNow) {
+      // The caller approves their own post: no approval request goes out. The send time is the one on the draft.
+      const out = await approveAndSchedule(ctx, row, {});
+      return { outcome: "approved", code: null, post: out.post, result };
+    }
     await notifyApprovalRequested(tx, audit, {
       orgId: actor.orgId,
       workspaceId: row.workspaceId,
@@ -645,27 +663,82 @@ export const postsSubmit = defineAction({
   },
 });
 
+const scheduleInput = {
+  scheduledFor: z.iso.datetime({ offset: true }).optional(),
+  /** Send now even when the draft remembers a later time. Not with scheduledFor. */
+  sendNow: z.boolean().optional(),
+  recurrence: recurrenceInput.optional(),
+  locationIds: locationIdsInput.optional(),
+};
+
 export const postsApprove = defineAction({
   name: "posts.approve",
   description:
-    "Approve a post that is pending approval (pending_approval -> approved). Approving does not send it: call posts.schedule. Client approvers can approve posts in their own workspaces only.",
-  input: z.object({ id: z.uuid() }),
-  output: z.object({ post: postOut }),
+    "Approve a post that is pending approval and send or schedule it in the same step (pending_approval -> approved -> scheduled, or publishing when it is due now): approving posts it, there is no separate posts.schedule call for a new post. The send time is scheduledFor (ISO datetime with offset, not in the past), else the send time remembered on the draft in Compose, else now; a remembered time that has already passed means now. recurrence { freq weekly|monthly, interval (default 1), and until (inclusive, ISO) and/or count } repeats it (one of until or count is required; a draft cannot hold a recurrence, so it is passed here); locationIds optionally replaces the target locations. The worker runs the guardrails again for each location right before sending. Poll posts.get for per-location results. Client approvers can approve posts in their own workspaces only.",
+  input: z.object({ id: z.uuid(), ...scheduleInput }),
+  output: z.object({ post: postOut, sendQueued: z.boolean() }),
   permission: "review:approve",
   kind: "write",
   approval: "own_flow",
-  async handler({ tx, actor, audit }, input) {
+  async preview(_ctx, input) {
+    return {
+      summary: `Would approve this post and send or schedule it${input.sendNow ? " now" : input.scheduledFor ? ` for ${input.scheduledFor}` : " (now, or the send time on the draft)"}. Approving posts it. Nothing was written.`,
+      diff: { id: input.id, scheduledFor: input.scheduledFor ?? null, sendNow: input.sendNow ?? false },
+    };
+  },
+  async handler(ctx, input) {
+    const { tx, actor } = ctx;
     const post = await loadPost(tx, actor, input.id, "review:approve");
-    const row = await transitionPost(tx, {
+    return approveAndSchedule(ctx, post, input);
+  },
+});
+
+/** posts.approve and posts.schedule: sendNow and scheduledFor are exclusive, and a role that cannot draft changes nothing about the post. */
+function checkScheduleChoices(
+  actor: ActionContext["actor"],
+  input: { scheduledFor?: string; sendNow?: boolean; recurrence?: unknown; locationIds?: string[] },
+) {
+  if (input.sendNow && input.scheduledFor) {
+    throw new CoreError("INVALID_INPUT", "Pass sendNow or scheduledFor, not both");
+  }
+  // Only people who could set these on the draft may change them while approving; an approver
+  // who cannot draft (a client approver) approves the post as it was written.
+  if (
+    (input.sendNow || input.scheduledFor || input.recurrence || input.locationIds) &&
+    !roleHasPermission(actor.role, "review:draft")
+  ) {
+    throw new AccessError("FORBIDDEN", "Your role approves the post as written: it cannot change the time, repeat or locations", { reason: "role_not_allowed", resource: "post" });
+  }
+}
+
+/** pending_approval -> approved -> scheduled (or publishing when due), in the caller's transaction: posts.approve, and posts.submit with approveNow. */
+async function approveAndSchedule(
+  ctx: ActionContext,
+  post: PostRow,
+  input: {
+    scheduledFor?: string;
+    sendNow?: boolean;
+    recurrence?: z.infer<typeof recurrenceInput>;
+    locationIds?: string[];
+  },
+) {
+  const { tx, actor, audit } = ctx;
+    const now = new Date();
+    checkScheduleChoices(actor, input);
+    // A time remembered on the draft may have passed while it waited for approval: send now then.
+    const remembered =
+      post.scheduledFor && post.scheduledFor.getTime() >= now.getTime() - GRACE_MS ? post.scheduledFor : null;
+    const start = input.sendNow ? now : input.scheduledFor ? new Date(input.scheduledFor) : (remembered ?? now);
+    const approved = await transitionPost(tx, {
       post,
       to: "approved",
       action: "approved",
-      set: { approvedBy: actor.userId, approvedAt: new Date() },
+      set: { approvedBy: actor.userId, approvedAt: now },
       audit,
+      extra: { sendsOnApprove: true },
     });
-    return { post: await outFor(tx, actor, row) };
-  },
-});
+    return scheduleApproved(ctx, approved, start, input);
+}
 
 export const postsReject = defineAction({
   name: "posts.reject",
@@ -697,86 +770,103 @@ export const postsReject = defineAction({
 
 const GRACE_MS = 60_000;
 
+/**
+ * approved -> scheduled (or publishing when due now), in the caller's transaction: the shared body of
+ * posts.approve (new posts) and posts.schedule (legacy approved posts). `start` is already decided.
+ */
+async function scheduleApproved(
+  ctx: ActionContext,
+  post: PostRow,
+  start: Date,
+  input: { recurrence?: z.infer<typeof recurrenceInput>; locationIds?: string[] },
+) {
+  const { tx, actor, audit } = ctx;
+  const now = new Date();
+  if (start.getTime() < now.getTime() - GRACE_MS) {
+    throw new CoreError("INVALID_INPUT", "scheduledFor is in the past");
+  }
+  let recurrence: Recurrence | null = null;
+  if (input.recurrence) {
+    const r = input.recurrence;
+    if (r.until !== undefined && Date.parse(r.until) <= start.getTime()) {
+      throw new CoreError("INVALID_INPUT", "recurrence.until must be after scheduledFor");
+    }
+    recurrence = {
+      freq: r.freq,
+      interval: r.interval,
+      ...(r.until !== undefined ? { until: new Date(r.until).toISOString() } : {}),
+      ...(r.count !== undefined ? { count: r.count } : {}),
+      anchor: start.toISOString(),
+      timeZone: await workspaceTimeZone(tx, post.workspaceId),
+    };
+  }
+  if (input.locationIds) {
+    await replacePendingTargets(
+      tx,
+      post,
+      await validateLocations(tx, actor, post.workspaceId, input.locationIds),
+    );
+  }
+  if ((await pendingLocationIds(tx, post.id, post.occurrence)).length === 0) {
+    throw new CoreError("INVALID_INPUT", "Post has no locations");
+  }
+  let row = await transitionPost(tx, {
+    post,
+    to: "scheduled",
+    action: "scheduled",
+    set: {
+      scheduledFor: start,
+      recurrence,
+      occurrence: 0,
+      scheduledBy: actor.userId,
+      scheduledAt: now,
+    },
+    audit,
+    extra: {
+      scheduledFor: start.toISOString(),
+      recurring: recurrence !== null,
+      ...(recurrence
+        ? {
+            freq: recurrence.freq,
+            interval: recurrence.interval,
+            count: recurrence.count ?? null,
+          }
+        : {}),
+    },
+  });
+  const dueNow = start.getTime() <= now.getTime();
+  if (dueNow) row = await startPublishing(tx, { post: row, audit, trigger: "schedule_now" });
+  return { post: await outFor(tx, actor, row), sendQueued: dueNow };
+}
+
 export const postsSchedule = defineAction({
   name: "posts.schedule",
   description:
-    "Schedule an approved post. Google's native scheduling is not used: Synectus keeps the schedule and a worker sweeps every minute, sending posts that are due (so a send can be up to about a minute late). Omit scheduledFor to send now (the worker is queued in this call, nothing is sent to Google inside it). scheduledFor is an ISO datetime with offset (an instant), not in the past. recurrence { freq weekly|monthly, interval (default 1), and until (inclusive, ISO) and/or count (total sends including the first) } repeats it; one of until or count is required; a series keeps the same local clock time in the workspace's time zone (workspaces.list timeZone) across daylight-saving changes. locationIds optionally replaces the target locations. The worker runs the guardrails again for each location right before sending; one location failing does not stop the others. Poll posts.get for per-location results.",
+    "Schedule or send a post that is already approved (a legacy post approved before approving sent it, or a failed one: a new post is sent by posts.approve itself). Needs approval rights; a client approver cannot change the time, repeat or locations. Google's native scheduling is not used: Synectus keeps the schedule and a worker sweeps every minute, sending posts that are due (so a send can be up to about a minute late). Omit scheduledFor, or pass sendNow true, to send now (sendNow and scheduledFor together are refused; the worker is queued in this call, nothing is sent to Google inside it). scheduledFor is an ISO datetime with offset (an instant), not in the past. recurrence { freq weekly|monthly, interval (default 1), and until (inclusive, ISO) and/or count (total sends including the first) } repeats it; one of until or count is required; a series keeps the same local clock time in the workspace's time zone (workspaces.list timeZone) across daylight-saving changes. locationIds optionally replaces the target locations. The worker runs the guardrails again for each location right before sending; one location failing does not stop the others. Poll posts.get for per-location results.",
   input: z.object({
     id: z.uuid(),
     scheduledFor: z.iso.datetime({ offset: true }).optional(),
+    sendNow: z.boolean().optional(),
     recurrence: recurrenceInput.optional(),
     locationIds: locationIdsInput.optional(),
   }),
   output: z.object({ post: postOut, sendQueued: z.boolean() }),
-  permission: "review:publish",
+  permission: "review:approve",
   kind: "write",
   approval: "own_flow",
   async handler(ctx, input) {
-    const { tx, actor, audit } = ctx;
-    const post = await loadPost(tx, actor, input.id, "review:publish");
+    const { tx, actor } = ctx;
+    const post = await loadPost(tx, actor, input.id, "review:approve");
     if (post.status !== "approved") {
       throw new CoreError(
         "CONFLICT",
         `Only an approved post can be scheduled (this post is ${post.status})`,
       );
     }
+    checkScheduleChoices(ctx.actor, input);
     const now = new Date();
-    const start = input.scheduledFor ? new Date(input.scheduledFor) : now;
-    if (start.getTime() < now.getTime() - GRACE_MS) {
-      throw new CoreError("INVALID_INPUT", "scheduledFor is in the past");
-    }
-    let recurrence: Recurrence | null = null;
-    if (input.recurrence) {
-      const r = input.recurrence;
-      if (r.until !== undefined && Date.parse(r.until) <= start.getTime()) {
-        throw new CoreError("INVALID_INPUT", "recurrence.until must be after scheduledFor");
-      }
-      recurrence = {
-        freq: r.freq,
-        interval: r.interval,
-        ...(r.until !== undefined ? { until: new Date(r.until).toISOString() } : {}),
-        ...(r.count !== undefined ? { count: r.count } : {}),
-        anchor: start.toISOString(),
-        timeZone: await workspaceTimeZone(tx, post.workspaceId),
-      };
-    }
-    if (input.locationIds) {
-      await replacePendingTargets(
-        tx,
-        post,
-        await validateLocations(tx, actor, post.workspaceId, input.locationIds),
-      );
-    }
-    if ((await pendingLocationIds(tx, post.id, post.occurrence)).length === 0) {
-      throw new CoreError("INVALID_INPUT", "Post has no locations");
-    }
-    let row = await transitionPost(tx, {
-      post,
-      to: "scheduled",
-      action: "scheduled",
-      set: {
-        scheduledFor: start,
-        recurrence,
-        occurrence: 0,
-        scheduledBy: actor.userId,
-        scheduledAt: now,
-      },
-      audit,
-      extra: {
-        scheduledFor: start.toISOString(),
-        recurring: recurrence !== null,
-        ...(recurrence
-          ? {
-              freq: recurrence.freq,
-              interval: recurrence.interval,
-              count: recurrence.count ?? null,
-            }
-          : {}),
-      },
-    });
-    const dueNow = start.getTime() <= now.getTime();
-    if (dueNow) row = await startPublishing(tx, { post: row, audit, trigger: "schedule_now" });
-    return { post: await outFor(tx, actor, row), sendQueued: dueNow };
+    const start = input.sendNow || !input.scheduledFor ? now : new Date(input.scheduledFor);
+    return scheduleApproved(ctx, post, start, input);
   },
 });
 

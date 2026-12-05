@@ -167,6 +167,43 @@ Installed browsers can get an alert when a new review arrives or something waits
 
 Keep the key pair. Changing it later silently stops every device that subscribed with the old one.
 
+## 9. Error tracking (optional)
+
+Server and browser errors can be sent to a Sentry-compatible error server such as a self-hosted GlitchTip. It is off
+unless you set a DSN: without one the SDK is never loaded and nothing leaves your server.
+
+| Variable | Where | Meaning |
+|---|---|---|
+| `SENTRY_DSN` | runtime, web, worker and mcp | the project DSN for that service (one project each, or one shared) |
+| `SENTRY_ENVIRONMENT` | runtime, optional | label shown on events, default `production` |
+| `NEXT_PUBLIC_SENTRY_DSN` | **build time**, web only | the DSN the browser reports to (it is baked into the browser bundle). In `deploy/selfhost/.env`, `docker compose up -d --build` passes it to the image build; rebuild after changing it |
+| `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_URL` | **runtime**, web only, optional | upload source maps when the web container starts so browser stack traces show original files; `SENTRY_URL` is your error server's address. Not needed at build (see below) |
+| `SOURCE_COMMIT` | build time and runtime | the git commit, used as the release (7 to 40 hex characters, otherwise ignored) |
+| `SENTRY_TEST_EVENT` | runtime, temporary | any value: sends one test event at start. Remove it and restart afterwards |
+
+What is sent: the error type; for our typed errors a short code and, for refusals, a fixed reason (for example
+`AccessError: FORBIDDEN no_membership (permission=review:approve, resource=location)`, or `HTTP 401` for a failed AI
+provider call); for the engine's own errors (TypeError, ReferenceError, RangeError, SyntaxError, URIError) the message
+with quoted text, emails, links, paths, ids and long numbers removed, 200 characters at most (for example `Cannot read
+properties of undefined (reading 'name')`); the fixed text of a few errors we write ourselves (rate limits, start-up
+configuration); and the stack (file path, function, line; never the website's domain or a query string). Tags: `route`
+(the page's pattern such as `/reviews/[id]`, never the address), `action`, `service`, `surface`, `release`, and `org_id`
+and `user_id` as opaque ids (no email or name). What is never sent: other error messages, request bodies, cookies, headers,
+local variables, breadcrumbs, session data or traces. Every other error message is replaced with `<redacted>`. This is the
+same for every workspace.
+
+Source maps: when `NEXT_PUBLIC_SENTRY_DSN` is set at build, the image build adds a debug id to each browser script with
+[GlitchTip's CLI](https://glitchtip.com/documentation/cli) (`glitchtip-cli` v1.0.0, pinned by checksum in
+`deploy/selfhost/Dockerfile`; no token needed) and moves the `.map` files out of the public `.next/static` folder into
+`apps/web/.sourcemaps`, so the maps cannot be downloaded. When the web container starts through
+`deploy/selfhost/start.sh` (the one-image-per-app path: a platform that runs the image with no per-app command), it uploads that folder in the background if
+`SENTRY_AUTH_TOKEN`, `SENTRY_URL`, `SENTRY_ORG`, `SENTRY_PROJECT` and `SOURCE_COMMIT` are set at runtime, and logs one line:
+`[sentry] sourcemaps uploaded N files`, or the failure (never the token). An upload problem never stops the start.
+`docker compose` runs its own command and does not call `start.sh`, so it does not upload.
+
+What to look at: each service prints `[startup] <service>: sentry=on release=<commit> node=<version>` (or `sentry=off`)
+when it starts. Settings, System health shows a "Send a test error" button when the build has a DSN.
+
 ## Troubleshooting
 
 - The mcp and worker logs print `../../.env not found. Continuing without it.` at start. It is harmless: the apps read an optional `.env` file at the repository root, and the containers get their settings from the compose environment instead.

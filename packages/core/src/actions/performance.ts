@@ -115,7 +115,7 @@ export const performanceBackfill = defineAction({
       .where(and(eq(locations.id, input.locationId), eq(locations.orgId, actor.orgId)));
     const scope = workspaceScope(actor);
     if (!loc || (scope !== "all" && !scope.includes(loc.workspaceId))) {
-      throw new AccessError("NOT_FOUND", "Location not found");
+      throw new AccessError("NOT_FOUND", "Location not found", { reason: "not_found_in_workspace", resource: "location" });
     }
     authorize(actor, "report:manage", { workspaceId: loc.workspaceId });
     if (loc.status !== "active") throw new CoreError("CONFLICT", "Location is inactive");

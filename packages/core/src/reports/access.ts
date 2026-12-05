@@ -13,7 +13,7 @@ export async function loadDefinitionForActor(q: Reader, actor: Actor, id: string
     .where(and(eq(reportDefinitions.id, id), eq(reportDefinitions.orgId, actor.orgId)));
   const scope = workspaceScope(actor);
   if (!def || (scope !== "all" && !scope.includes(def.workspaceId))) {
-    throw new AccessError("NOT_FOUND", "Report definition not found");
+    throw new AccessError("NOT_FOUND", "Report definition not found", { reason: "not_found_in_workspace", resource: "report_definition" });
   }
   return def;
 }
@@ -42,7 +42,7 @@ export async function loadRunForActor(q: Reader, actor: Actor, runId: string) {
     .from(reportRuns)
     .leftJoin(users, eq(users.id, reportRuns.requestedBy))
     .where(and(eq(reportRuns.id, runId), eq(reportRuns.orgId, actor.orgId)));
-  if (!run) throw new AccessError("NOT_FOUND", "Report run not found");
+  if (!run) throw new AccessError("NOT_FOUND", "Report run not found", { reason: "not_found_in_workspace", resource: "report_run" });
   const def = await loadDefinitionForActor(q, actor, run.definitionId);
   return { run, def };
 }

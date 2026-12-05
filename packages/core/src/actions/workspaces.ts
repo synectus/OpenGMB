@@ -68,7 +68,7 @@ const loadClient = async (tx: Tx, orgId: string, workspaceId: string) => {
     .select()
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), eq(workspaces.orgId, orgId)));
-  if (!row) throw new AccessError("NOT_FOUND", "Client not found");
+  if (!row) throw new AccessError("NOT_FOUND", "Client not found", { reason: "not_found_in_workspace", resource: "client" });
   return row;
 };
 
@@ -167,7 +167,7 @@ export const workspacesSetPostLanguage = defineAction({
       .select()
       .from(workspaces)
       .where(and(eq(workspaces.id, input.workspaceId), eq(workspaces.orgId, actor.orgId)));
-    if (!before) throw new AccessError("NOT_FOUND", "Workspace not found");
+    if (!before) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
     const [row] = await tx
       .update(workspaces)
       .set({ defaultPostLanguage: input.language })
@@ -289,7 +289,7 @@ export const workspacesSetTimeSettings = defineAction({
       .select()
       .from(workspaces)
       .where(and(eq(workspaces.id, input.workspaceId), eq(workspaces.orgId, actor.orgId)));
-    if (!before) throw new AccessError("NOT_FOUND", "Workspace not found");
+    if (!before) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
     const [row] = await tx
       .update(workspaces)
       .set({

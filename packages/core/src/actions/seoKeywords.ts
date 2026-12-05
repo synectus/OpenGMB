@@ -34,7 +34,7 @@ type Query = z.output<typeof query>;
 
 async function loadWorkspace(tx: Tx | Db, actor: Actor, workspaceId: string, permission: "geogrid:read" | "geogrid:manage" | "geogrid:cost") {
   const [ws] = await tx.select({ id: workspaces.id }).from(workspaces).where(and(eq(workspaces.id, workspaceId), eq(workspaces.orgId, actor.orgId)));
-  if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found");
+  if (!ws) throw new AccessError("NOT_FOUND", "Workspace not found", { reason: "not_found_in_workspace", resource: "workspace" });
   authorize(actor, permission, { workspaceId });
 }
 
@@ -305,7 +305,7 @@ export const seoKeywordsGet = defineAction({
     });
     if (input.runId) {
       const [r] = await tx.select().from(seoKeywordResearchRuns).where(and(eq(seoKeywordResearchRuns.id, input.runId), eq(seoKeywordResearchRuns.orgId, actor.orgId)));
-      if (!r) throw new AccessError("NOT_FOUND", "Search not found");
+      if (!r) throw new AccessError("NOT_FOUND", "Search not found", { reason: "not_found_in_workspace", resource: "search" });
       authorize(actor, "geogrid:read", { workspaceId: r.workspaceId });
       const stored = (r.rows ?? []) as z.input<typeof rowOut>[];
       return { run: shape({ ...r, rowCount: stored.length }), rows: stored, history: [] };

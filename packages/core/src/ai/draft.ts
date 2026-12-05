@@ -1,15 +1,16 @@
 import { effectiveCapMicroUsd } from "../limits/ai-cap";
 import { z } from "zod";
 import { aiUsage, type Tx } from "@opengmb/db";
-import { assertCredit, debit, withMarkupMicro } from "../billing";
+import { assertCredit, CreditExhaustedError, debit, withMarkupMicro } from "../billing";
 import { AccessError, type Actor } from "../actor";
 import { AI_DEFAULTS } from "../config/ai-models";
 import { CoreError } from "../errors";
 import { runGuardrails, type GuardrailContext } from "../guardrails";
 import type { ActionAuditEntry } from "../registry";
-import { aiEnv, AI_NOT_SET_UP, getAiModel } from "./model";
+import { AiProviderError, aiEnvFresh, AI_NOT_SET_UP, getAiModel } from "./model";
 import { assertAiEnabled } from "./switch";
 import { costMicroUsd, estimateMaxCostMicroUsd } from "./money";
+import { AI_BLOCKS, extractFinal, reasoningLeak, stopBlock, type AiBlock } from "./clean-output";
 import { cleanEmDashes } from "./style";
 import {
   lockAiBudget,
@@ -74,6 +75,17 @@ export function truncateToLimit(text: string, max: number): string {
   return word.length > 0 ? word : head.trimEnd();
 }
 
+/** Why a length retry could not run, as a block. Rethrows what is not a budget, credit or provider failure. */
+export function retryFailure(e: unknown): AiBlock {
+  if (e instanceof AccessError && e.message.startsWith("AI_BUDGET_EXCEEDED")) return AI_BLOCKS.budget;
+  if (e instanceof CreditExhaustedError) return AI_BLOCKS.credit;
+  if (e instanceof AiProviderError) {
+    console.error(`[ai] length retry failed: provider status ${e.status}`); // status only: never the message
+    return AI_BLOCKS.stopped;
+  }
+  throw e;
+}
+
 /**
  * One metered, capped, guardrail-checked, audited model call. The cap check and the usage row happen
  * under the platform budget lock, so a bulk run (many calls in one transaction) stays sequential.
@@ -84,7 +96,7 @@ export async function runDraft(
   { tx, actor, audit }: { tx: Tx; actor: Actor; audit(entry: ActionAuditEntry): Promise<void> },
   p: DraftRun,
 ): Promise<DraftRunResult> {
-  const env = aiEnv();
+  const env = await aiEnvFresh();
   const model = getAiModel(env);
   if (!model) throw new CoreError("NOT_CONFIGURED", AI_NOT_SET_UP);
   await assertAiEnabled(tx, actor.orgId);
@@ -102,14 +114,14 @@ export async function runDraft(
       AI_DEFAULTS.maxOutputTokens,
     );
     if ((await platformSpentMicroUsd(tx, now)) + worst > (await effectiveCapMicroUsd(tx, env))) {
-      throw new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: the platform's monthly AI limit is reached");
+      throw new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: the platform's monthly AI limit is reached", { reason: "ai_budget_exceeded" });
     }
     const clientCap = await workspaceCapMicroUsd(tx, p.workspaceId);
     if (
       clientCap !== null &&
       (await workspaceSpentMicroUsd(tx, p.workspaceId, now)) + worst > clientCap
     ) {
-      throw new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: this client's monthly AI limit is reached");
+      throw new AccessError("FORBIDDEN", "AI_BUDGET_EXCEEDED: this client's monthly AI limit is reached", { reason: "ai_budget_exceeded" });
     }
     // Hosted billing: the account must cover the worst case plus markup. Lock order: platform budget (held), then this org.
     // ON2: the one free first draft is paid by the platform, never by the user's credit.
@@ -144,9 +156,19 @@ export async function runDraft(
     return { res, cost, usageId: usage!.id };
   }
 
-  const prepare = (raw: string) => {
-    const cleaned = cleanEmDashes(raw);
-    return p.finalize ? p.finalize(cleaned) : cleaned;
+  /**
+   * Only the final text may become a draft: the one tagged text, never the model's notes. A text that is reasoning, several
+   * drafts, untagged or cut off, or an answer the model declined, is refused as a "blocked" result, not thrown: the model
+   * call is already metered and must stay metered (an exception would roll the usage row back, and the arrival job would
+   * retry and pay again).
+   */
+  const prepare = (res: { text: string; stopReason?: string | null }): { text: string } | { block: AiBlock } => {
+    const stop = stopBlock(res.stopReason);
+    if (stop) return { block: stop };
+    const got = extractFinal(res.text);
+    if ("reject" in got || reasoningLeak(got.text)) return { block: AI_BLOCKS.notes };
+    const cleaned = cleanEmDashes(got.text);
+    return { text: p.finalize ? p.finalize(cleaned) : cleaned };
   };
 
   const first = await callOnce(p.system);
@@ -157,34 +179,48 @@ export async function runDraft(
   let outputTokens = res.outputTokens;
   let attempts = 1;
   let truncated = false;
-  let text = prepare(res.text);
-  if (p.maxChars !== undefined && chars(text) > p.maxChars) {
+  let prepared = prepare(res);
+  if (p.maxChars !== undefined && "text" in prepared && chars(prepared.text) > p.maxChars) {
     const target = Math.floor(p.maxChars * 0.8);
-    const second = await callOnce(
-      `${p.system}\nYour last answer was ${chars(text)} characters. The hard limit is ${p.maxChars}. Write a shorter text of at most ${target} characters.`,
-    );
-    attempts = 2;
-    res = second.res;
-    cost += second.cost;
-    usageId = second.usageId;
-    inputTokens += res.inputTokens;
-    outputTokens += res.outputTokens;
-    text = prepare(res.text);
-    if (chars(text) > p.maxChars) {
-      text = truncateToLimit(text, p.maxChars);
-      truncated = true;
+    // The first call is already metered in this transaction. If the retry cannot run (a cap, no credit, the provider is
+    // down), the error must not escape: it would roll that usage row back and the call would be free. The first answer was
+    // too long and is not used, so the result is blocked, with the reason (budget, credit or provider). Anything else is a
+    // bug or a broken transaction and is thrown.
+    let second: Awaited<ReturnType<typeof callOnce>> | null = null;
+    try {
+      second = await callOnce(
+        `${p.system}\nYour last answer was ${chars(prepared.text)} characters. The hard limit is ${p.maxChars}. Write a shorter text of at most ${target} characters.`,
+      );
+    } catch (e) {
+      prepared = { block: retryFailure(e) };
+    }
+    if (second) {
+      attempts = 2;
+      res = second.res;
+      cost += second.cost;
+      usageId = second.usageId;
+      inputTokens += res.inputTokens;
+      outputTokens += res.outputTokens;
+      prepared = prepare(res);
+      if ("text" in prepared && chars(prepared.text) > p.maxChars) {
+        prepared = { text: truncateToLimit(prepared.text, p.maxChars) };
+        truncated = true;
+      }
     }
   }
 
   // The text above was cleaned first, so what the guardrails check is exactly what a person would get.
-  const result = runGuardrails(await p.buildContext(text));
-  const blockedRuleIds = [
-    ...new Set(result.violations.filter((v) => v.severity === "block").map((v) => v.ruleId)),
-  ];
-  const warningRuleIds = [
-    ...new Set(result.violations.filter((v) => v.severity === "warn").map((v) => v.ruleId)),
-  ];
-  const status = result.ok ? ("ok" as const) : ("blocked" as const);
+  const text = "text" in prepared ? prepared.text : "";
+  const result = "text" in prepared ? runGuardrails(await p.buildContext(text)) : null;
+  const blockedRuleIds =
+    "block" in prepared
+      ? [prepared.block.id]
+      : [...new Set(result!.violations.filter((v) => v.severity === "block").map((v) => v.ruleId))];
+  const warningRuleIds = result
+    ? [...new Set(result.violations.filter((v) => v.severity === "warn").map((v) => v.ruleId))]
+    : [];
+  const ok = result ? result.ok : false;
+  const status = ok ? ("ok" as const) : ("blocked" as const);
 
   await audit({
     action: "ai.draft",
@@ -209,7 +245,7 @@ export async function runDraft(
 
   return {
     status,
-    draft: result.ok ? text : null,
+    draft: ok ? text : null,
     blockedRuleIds,
     warningRuleIds,
     model: modelId,

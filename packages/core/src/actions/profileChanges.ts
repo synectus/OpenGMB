@@ -66,7 +66,7 @@ const selectJoined = (tx: Tx) =>
     .leftJoin(users, eq(users.id, profileChanges.resolvedBy));
 
 const iso = (d: Date | null) => d?.toISOString() ?? null;
-const NOT_FOUND = () => new AccessError("NOT_FOUND", "Change not found");
+const NOT_FOUND = () => new AccessError("NOT_FOUND", "Change not found", { reason: "not_found_in_workspace", resource: "change" });
 /** A reverted change whose change set died can be reverted again. */
 const DEAD_SET = ["cancelled", "failed", "blocked"];
 
