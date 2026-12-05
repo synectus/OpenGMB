@@ -10,9 +10,13 @@ const es: Messages = {
     saved: "Guardado.",
     notLive: "No disponible",
     aiBlock: aiBlockText.es,
+    whyThisDraft: {
+      title: "Por qué este borrador",
+      hint: "Estas notas son solo para usted. No se guardan ni se publican.",
+    },
     aiNotice: {
       title: "Antes del primer borrador de IA",
-      body: "Los borradores de IA los escribe Claude, de Anthropic. Para escribir uno, OpenGMB envía el texto de la reseña, la puntuación y el nombre de pila del autor a Anthropic en Estados Unidos. Para publicaciones y descripciones envía los datos del negocio y cualquier idea que escriba. Anthropic no entrena sus modelos con ello y lo elimina en {days} días. Revise cada borrador antes de aprobarlo.",
+      body: "Los borradores de IA los escribe Claude, de Anthropic. Para escribir uno, OpenGMB envía el texto de la reseña, la puntuación y el nombre de pila del autor a Anthropic en Estados Unidos. En una reseña positiva puede enviar además el tipo de negocio, la ciudad y los servicios principales. Para publicaciones y descripciones envía los datos del negocio y cualquier idea que escriba. Anthropic no entrena sus modelos con ello y lo elimina en {days} días. Revise cada borrador antes de aprobarlo.",
       continue: "Continuar",
       cancel: "Cancelar",
     },

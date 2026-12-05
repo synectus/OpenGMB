@@ -9,9 +9,13 @@ const en = {
     saved: "Saved.",
     notLive: "Not live",
     aiBlock: aiBlockText.en,
+    whyThisDraft: {
+      title: "Why this draft",
+      hint: "These notes are for you only. They are not saved or published.",
+    },
     aiNotice: {
       title: "Before the first AI draft",
-      body: "AI drafts are written by Anthropic's Claude. To write one, OpenGMB sends the review text, star rating and the reviewer's first name to Anthropic in the United States. For posts and descriptions it sends the business details and any idea you type. Anthropic does not train its models on it and deletes it within {days} days. Check every draft before you approve it.",
+      body: "AI drafts are written by Anthropic's Claude. To write one, OpenGMB sends the review text, star rating and the reviewer's first name to Anthropic in the United States. For a positive review it may also send the business type, city and main services. For posts and descriptions it sends the business details and any idea you type. Anthropic does not train its models on it and deletes it within {days} days. Check every draft before you approve it.",
       continue: "Continue",
       cancel: "Cancel",
     },

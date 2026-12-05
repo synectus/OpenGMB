@@ -50,6 +50,28 @@ export function extractFinal(raw: string): { text: string } | { reject: string }
   return { reject: /<\/?final>/i.test(raw) ? "unclosed tag" : "no tag" };
 }
 
+/** FX14: notes the model wrote about its choices, kept apart from the draft. At most this many, each at most this long. */
+export const NOTES_MAX = 5;
+export const NOTE_CHARS = 240;
+const NOTES_TAG = /<notes>([\s\S]*?)<\/notes>/gi;
+
+/**
+ * The "why this draft" notes of a raw model answer: the lines of the last <notes> block that sits OUTSIDE every <final> tag.
+ * A <notes> tag inside <final> is not read here: it stays in the draft text, where `reasoningLeak` blocks it (AI.notes).
+ * No notes block means no notes, never an error: the draft stands on its own.
+ */
+export function extractNotes(raw: string): string[] {
+  const outside = raw.replace(TAG, " ");
+  const found = [...outside.matchAll(NOTES_TAG)];
+  if (found.length === 0) return [];
+  return found[found.length - 1]![1]!
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\s*(?:[-*\u2022]|\d+[.)])\s*/, "").trim())
+    .filter((l) => l !== "")
+    .slice(0, NOTES_MAX)
+    .map((l) => Array.from(l).slice(0, NOTE_CHARS).join(""));
+}
+
 const MARKERS: [RegExp, string][] = [
   [/(^|[\n.]\s*)(wait|hmm+|okay,? so)\b[,.:;!…-]/i, "self-talk"],
   [/\bthe review(er)? (is|has|gave|says|said|wrote|didn'?t)\b[^\n]*\?/i, "question about the review"],
@@ -62,14 +84,29 @@ const MARKERS: [RegExp, string][] = [
   [/\bexclamation marks?\b/i, "rule check"],
   [/\bsystem prompt\b/i, "rule check"],
   [/\b\d+\s*(-|to)\s*\d+ sentences\b/i, "rule check"],
-  [/<\/?(thinking|think|reasoning|scratchpad|analysis|draft|final)\b/i, "tag"],
+  [/<\/?(thinking|think|reasoning|scratchpad|analysis|draft|final|notes)\b/i, "tag"],
 ];
+
+const BULLET = /^[ \t]*[-*\u2022][ \t]+\S/;
+const NOTES_HEADING = /(^|\n)[ \t]*(notes?|why this draft|why)[ \t]*:/i;
+const squash = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
 
 /**
  * Why this text must not be saved as a draft (the model's reasoning, rule checks or notes), or null when it looks like one
  * finished text. Several alternative drafts are caught by extractFinal (exactly one <final> tag), not here.
  */
-export function reasoningLeak(text: string): string | null {
+export function reasoningLeak(text: string, notesAsked: false | { signOff?: string } = false): string | null {
   for (const [re, why] of MARKERS) if (re.test(text)) return why;
+  // FX14: when notes are asked for, a note written into the draft without tags looks like a bullet line or a "Notes:" heading.
+  // Two or more bullet lines, or a heading, is a notes list; one stray "- " line is not. A final line equal to the client's own
+  // sign-off (which may itself start with "- ") is not a note either.
+  if (notesAsked) {
+    if (NOTES_HEADING.test(text)) return "notes heading";
+    const lines = text.split("\n");
+    const sign = notesAsked.signOff ? squash(notesAsked.signOff) : "";
+    const last = lines.length - 1;
+    const bullets = lines.filter((l, i) => BULLET.test(l) && !(sign !== "" && i === last && squash(l) === sign)).length;
+    if (bullets >= 2) return "bullet line";
+  }
   return null;
 }

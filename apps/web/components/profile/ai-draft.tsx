@@ -7,6 +7,7 @@ import { useAiNotice } from "../ai-notice";
 import { runCall } from "../post-card";
 import { hintClass } from "./section";
 import { secondaryButtonClass } from "../ui";
+import { WhyThisDraft } from "../why-this-draft";
 
 type DraftData = {
   status: string;
@@ -17,6 +18,7 @@ type DraftData = {
   maxChars: number;
   keywordsConsidered?: string[];
   keywordsIncluded?: string[];
+  notes?: string[];
 };
 
 /**
@@ -40,12 +42,14 @@ export function AiDraftButton({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<{ tone: "info" | "bad"; text: string }[]>([]);
+  const [why, setWhy] = useState<string[]>([]);
 
   async function draft() {
     if (!(await notice.ready())) return;
     if (hasText && !window.confirm(t("editor.aiConfirmReplace"))) return;
     setBusy(true);
     setError(null);
+    setWhy([]);
     setNotes([{ tone: "info", text: t("editor.aiWorking") }]);
     const r = await runCall<DraftData>(call);
     setBusy(false);
@@ -64,6 +68,7 @@ export function AiDraftButton({
       ]);
     }
     onFill(d.draft);
+    setWhy(d.notes ?? []);
     const out = [{ tone: "info" as const, text: t("editor.aiFilled") }];
     if (d.truncated) out.push({ tone: "info", text: t("editor.aiTrimmed", { limit: d.maxChars }) });
     if (d.warningRuleIds.length > 0) {
@@ -97,6 +102,7 @@ export function AiDraftButton({
           </p>
         ))}
       </div>
+      <WhyThisDraft notes={why} />
       {error && (
         <p role="alert" className="text-xs text-bad">
           {error}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AI_BLOCKS, aiBlockMessage, extractFinal, reasoningLeak, stopBlock } from "./clean-output";
+import { AI_BLOCKS, aiBlockMessage, extractFinal, extractNotes, reasoningLeak, stopBlock } from "./clean-output";
 
 /** A reply where the model saved its reasoning as the answer (the 2026-11-24 production shape, rewritten with fictional details). */
 const REASONING_LEAK = `The reviewer is Sam? No, the review has no name given. So I cannot greet by name. Write reply.
@@ -77,5 +77,48 @@ describe("stopBlock", () => {
   it("has a plain line for every block id", () => {
     for (const b of Object.values(AI_BLOCKS)) expect(aiBlockMessage(b.id)).toBe(b.message);
     expect(aiBlockMessage("U4")).toBeNull();
+  });
+});
+
+describe("FX14 notes", () => {
+  it("reads the lines of a <notes> tag that follows <final>, without bullets, capped at 5", () => {
+    const raw = "<final>We fix cars in Houston.</final>\n<notes>\n- Used the city.\n* Kept free estimates.\n1. Left out prices.\n\n- four\n- five\n- six\n</notes>";
+    expect(extractNotes(raw)).toEqual(["Used the city.", "Kept free estimates.", "Left out prices.", "four", "five"]);
+  });
+  it("no notes tag means no notes", () => {
+    expect(extractNotes("<final>Plain.</final>")).toEqual([]);
+  });
+  it("a notes tag inside <final> is not read as notes and the text is a leak (AI.notes)", () => {
+    const raw = "<final>We fix cars.\n<notes>- Used the city.</notes></final>";
+    expect(extractNotes(raw)).toEqual([]);
+    const got = extractFinal(raw);
+    expect("text" in got && reasoningLeak(got.text)).toBe("tag");
+  });
+  it("canary: the same notes after </final> are read", () => {
+    expect(extractNotes("<final>x</final><notes>- one</notes>")).toEqual(["one"]);
+  });
+});
+
+describe("FX14 notes written into the draft without tags", () => {
+  it("two bullet lines, or a Notes: or Why: heading, are a leak when notes were asked for, and not otherwise", () => {
+    for (const t of [
+      "We fix cars.\n- Used the city.\n- Kept towing.", "We fix cars.\n* Used the city.\n* Kept towing.",
+      "We fix cars.\n\u2022 Used the city.\n\u2022 Kept towing.", "We fix cars.\nNotes: used the city.", "We fix cars.\nWhy: city first.",
+    ]) {
+      expect(reasoningLeak(t, {}), t).not.toBeNull();
+      expect(reasoningLeak(t), t).toBeNull();
+    }
+  });
+  it("one stray dash line in the body passes", () => {
+    expect(reasoningLeak("We fix cars.\n- Call us today.", {})).toBeNull();
+  });
+  it("a sign-off that starts with a dash passes, normalised, but two bullets plus it still block", () => {
+    expect(reasoningLeak("Glad you came.\n- The Team", { signOff: "- The Team" })).toBeNull();
+    expect(reasoningLeak("Glad you came.\n-   the   team", { signOff: "- The Team" })).toBeNull();
+    expect(reasoningLeak("Glad you came.\n- Used the city.\n- The Team", { signOff: "- The Team" })).toBeNull(); // one note + the sign-off
+    expect(reasoningLeak("Glad.\n- Used the city.\n- Kept towing.\n- The Team", { signOff: "- The Team" })).not.toBeNull();
+  });
+  it("canary: a plain two-sentence draft passes with notes asked for", () => {
+    expect(reasoningLeak("We fix cars in Houston. Call us for a free estimate.", {})).toBeNull();
   });
 });

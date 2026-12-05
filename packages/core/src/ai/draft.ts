@@ -10,7 +10,7 @@ import type { ActionAuditEntry } from "../registry";
 import { AiProviderError, aiEnvFresh, AI_NOT_SET_UP, getAiModel } from "./model";
 import { assertAiEnabled } from "./switch";
 import { costMicroUsd, estimateMaxCostMicroUsd } from "./money";
-import { AI_BLOCKS, extractFinal, reasoningLeak, stopBlock, type AiBlock } from "./clean-output";
+import { AI_BLOCKS, extractFinal, extractNotes, reasoningLeak, stopBlock, type AiBlock } from "./clean-output";
 import { cleanEmDashes } from "./style";
 import {
   lockAiBudget,
@@ -33,6 +33,12 @@ export const draftOut = z.object({
 });
 export type DraftResult = z.infer<typeof draftOut>;
 
+/** FX14: the draft actions that explain themselves. The notes are for the person reading the draft: never saved, never posted. */
+export const draftWithNotesOut = draftOut.extend({
+  /** 2 to 5 short notes on the choices behind the draft (what it used, kept or left out on purpose). Empty when blocked. */
+  notes: z.array(z.string()),
+});
+
 export type DraftRun = {
   workspaceId: string;
   purpose: DraftPurpose;
@@ -49,11 +55,19 @@ export type DraftRun = {
    * instruction; still over, the text is cut at a sentence boundary. Text over the limit is never returned.
    */
   maxChars?: number;
+  /** FX14: the prompt asks for notes after the draft. They are read from a <notes> tag outside <final> and returned as `notes`. */
+  notes?: boolean;
+  /** The client's own sign-off: a last line equal to it is never read as a note. */
+  signOff?: string;
+  /** The note that replaces the model's notes when the text had to be cut to fit (in the draft's language). */
+  truncationNote?: string;
   /** ON2: the platform pays this call: no credit check and no debit. Usage is still metered and capped. */
   waiveCharge?: boolean;
 };
 
 export type DraftRunResult = DraftResult & {
+  /** The model's notes on this draft; empty unless `notes` was asked for and the draft is ok. */
+  notes: string[];
   /** Model calls made: 2 when the first answer was over `maxChars`. */
   attempts: number;
   /** The text was cut to fit `maxChars` after the retry. */
@@ -162,13 +176,15 @@ export async function runDraft(
    * call is already metered and must stay metered (an exception would roll the usage row back, and the arrival job would
    * retry and pay again).
    */
-  const prepare = (res: { text: string; stopReason?: string | null }): { text: string } | { block: AiBlock } => {
+  const prepare = (res: { text: string; stopReason?: string | null }): { text: string; notes: string[] } | { block: AiBlock } => {
     const stop = stopBlock(res.stopReason);
     if (stop) return { block: stop };
     const got = extractFinal(res.text);
-    if ("reject" in got || reasoningLeak(got.text)) return { block: AI_BLOCKS.notes };
+    if ("reject" in got || reasoningLeak(got.text, p.notes ? { signOff: p.signOff ?? "" } : false)) return { block: AI_BLOCKS.notes };
     const cleaned = cleanEmDashes(got.text);
-    return { text: p.finalize ? p.finalize(cleaned) : cleaned };
+    // Notes are read from outside the <final> tag only, so a note written INTO the draft is still caught above.
+    const notes = p.notes ? extractNotes(res.text).map(cleanEmDashes).filter((n) => n !== "") : [];
+    return { text: p.finalize ? p.finalize(cleaned) : cleaned, notes };
   };
 
   const first = await callOnce(p.system);
@@ -189,7 +205,7 @@ export async function runDraft(
     let second: Awaited<ReturnType<typeof callOnce>> | null = null;
     try {
       second = await callOnce(
-        `${p.system}\nYour last answer was ${chars(prepared.text)} characters. The hard limit is ${p.maxChars}. Write a shorter text of at most ${target} characters.`,
+        `${p.system}\nYour last answer was ${chars(prepared.text)} characters. The hard limit is ${p.maxChars}. This replaces any earlier length target: write a shorter text of at most ${target} characters.`,
       );
     } catch (e) {
       prepared = { block: retryFailure(e) };
@@ -203,7 +219,8 @@ export async function runDraft(
       outputTokens += res.outputTokens;
       prepared = prepare(res);
       if ("text" in prepared && chars(prepared.text) > p.maxChars) {
-        prepared = { text: truncateToLimit(prepared.text, p.maxChars) };
+        // The notes were written for the longer text: drop them and say why the text is shorter.
+        prepared = { text: truncateToLimit(prepared.text, p.maxChars), notes: p.notes ? [p.truncationNote ?? `Shortened to fit the ${p.maxChars} character limit.`] : [] };
         truncated = true;
       }
     }
@@ -246,6 +263,7 @@ export async function runDraft(
   return {
     status,
     draft: ok ? text : null,
+    notes: ok && "notes" in prepared ? prepared.notes : [],
     blockedRuleIds,
     warningRuleIds,
     model: modelId,

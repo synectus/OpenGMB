@@ -162,12 +162,12 @@ export const aiVoiceGet = defineAction({
 export const aiVoiceUpdate = defineAction({
   name: "aiVoice.update",
   description:
-    "Set a client's AI brand voice; only the fields you pass change. tone: up to 200 characters (for example 'warm, plain, no jargon'). bannedWords: up to 50 words or phrases the drafts must not use. signOff: up to 200 characters, added at the end of every draft. language: up to 40 characters, a language name or code; empty means the language of the source text. These feed the AI prompt; the guardrails still check every output. Needs review:draft (owner, admin, manager).",
+    "Set a client's AI brand voice; only the fields you pass change. tone: up to 200 characters (for example 'warm, plain, no jargon'). bannedWords: up to 50 words or phrases the drafts must not use. signOff: up to 200 characters on one line (no line breaks), added at the end of every draft. language: up to 40 characters, a language name or code; empty means the language of the source text. These feed the AI prompt; the guardrails still check every output. Needs review:draft (owner, admin, manager).",
   input: z.object({
     workspaceId: z.uuid(),
     tone: z.string().trim().max(200).optional(),
     bannedWords: z.array(z.string().trim().min(1).max(60)).max(50).optional(),
-    signOff: z.string().trim().max(200).optional(),
+    signOff: z.string().trim().max(200).refine((v) => !/[\r\n]/.test(v), "The sign-off must be one line").optional(),
     language: z.string().trim().max(40).optional(),
   }),
   output: voiceOut,

@@ -4,6 +4,8 @@ import {
   aiUsage,
   auditLog,
   createDb,
+  locations,
+  profileSnapshots,
   replyTemplates,
   reviewReplies,
   reviews,
@@ -84,7 +86,7 @@ async function mkReview(
   return r!;
 }
 
-type Draft = { status: string; draft: string | null; blockedRuleIds: string[]; warningRuleIds: string[] };
+type Draft = { status: string; draft: string | null; blockedRuleIds: string[]; warningRuleIds: string[]; notes: string[] };
 const draftReply = (reviewId: string, extra: Record<string, unknown> = {}, actor = org.manager) =>
   run<Draft>(actor, "ai.draftReply", { reviewId, ...extra });
 type Bulk = {
@@ -437,5 +439,208 @@ describe("FX5: the count of waiting replies with notes", () => {
     expect(c.flaggedIds).toContain(id);
     expect(c.flagged).toBe(c.flaggedIds.length);
     expect(c.inspected).toBeGreaterThanOrEqual(c.flagged);
+  });
+});
+
+
+describe("FX14: reviews replies that name staff, the service and the city, with notes", () => {
+  const free = (displayName: string) => ({ freeFormServiceItem: { category: "categories/gcid:auto_body_shop", label: { displayName } } });
+  const NOTES = "<final>Rudy and the team will be glad to read this. Glad the dent repair went well.</final><notes>\n- Thanked Rudy by name.\n- Mentioned the dent repair.\n</notes>";
+  let shop: Awaited<ReturnType<Org["mkLoc"]>>;
+  beforeAll(async () => {
+    shop = await org.mkLoc(org.a, { title: "Lone Star Collision" });
+    await db.insert(profileSnapshots).values({
+      orgId: org.orgId,
+      locationId: shop.row.id,
+      source: "nightly",
+      hash: "fx14-reply",
+      data: {
+        fields: {
+          categories: { primaryCategory: { name: "categories/gcid:auto_body_shop" }, additionalCategories: [] },
+          serviceItems: [free("Collision repair"), free("ADAS calibration")],
+          storefrontAddress: { regionCode: "US", locality: "Houston" },
+        },
+        attributes: {},
+      },
+    });
+  });
+  const review = (o: Parameters<typeof mkReview>[0] = {}) => mkReview({ locationId: shop.row.id, ...o });
+  const setHealthcare = (profile: "healthcare" | "legal") =>
+    db
+      .insert(workspaceReplySettings)
+      .values({ orgId: org.orgId, workspaceId: org.b, profile, packs: [profile === "healthcare" ? "hipaa" : "legal_ethics"] })
+      .onConflictDoUpdate({ target: workspaceReplySettings.workspaceId, set: { profile, packs: [profile === "healthcare" ? "hipaa" : "legal_ethics"] } });
+
+  it("a 5 star review: staff thanks, the mentioned service, city or service once, and the business details are in the source", async () => {
+    useModel(fake([NOTES]));
+    const r = await review({ rating: 5, comment: "Rudy fixed the dent in my door and it looks new." });
+    const d = await draftReply(r.id);
+    expect(d.status).toBe("ok");
+    expect(d.notes).toEqual(["Thanked Rudy by name.", "Mentioned the dent repair."]);
+    const sys = calls[0]!.system;
+    expect(sys).toContain("thank that person by that first name");
+    expect(sys).toContain("mention it by name");
+    expect(sys).toContain("name the business's main service or its city once");
+    expect(sys).toContain("do not begin every reply with Thanks or Thank you");
+    expect(sys).not.toContain("staff names or any other personal detail");
+    expect(sys).toContain("between <notes> and </notes>");
+    expect(calls[0]!.user).toContain("Business type: auto body shop");
+    expect(calls[0]!.user).toContain("City: Houston");
+    expect(calls[0]!.user).toContain("Main services: Collision repair; ADAS calibration");
+  });
+
+  it("a 5 star review with no text stays short and fits the business type", async () => {
+    useModel(fake(["Glad we could help."]));
+    const d = await draftReply((await review({ rating: 5, comment: null })).id);
+    expect(d.status).toBe("ok");
+    expect(calls[0]!.system).toContain("The reviewer left no written text: write one or two short sentences that fit this type of business");
+    expect(calls[0]!.user).toContain("Business type: auto body shop");
+  });
+
+  it("the latest replies' openings are passed so this one opens differently", async () => {
+    await review({ rating: 5, comment: "Great.", reply: "Thank you so much for the kind words." });
+    useModel(fake(["Glad to hear it."]));
+    await draftReply((await review({ rating: 5, comment: "Quick job." })).id);
+    expect(calls[0]!.system).toContain('"Thank"');
+    expect(calls[0]!.system).not.toContain("Thank you so");
+    expect(calls[0]!.system).toContain("Open differently");
+  });
+
+  it("no name from a recent reply reaches the prompt: only greeting words are passed on", async () => {
+    for (const reply of ["Rudy and the team will read this.", "John! Thanks for coming in.", "Sarah thank you so much.", "John, thanks for coming in.", "Wonderful to hear from you."]) {
+      await review({ rating: 5, comment: "Fine.", reply });
+    }
+    useModel(fake(["Glad to hear it."]));
+    await draftReply((await review({ rating: 5, comment: "Quick job." })).id);
+    const line = calls[0]!.system.split("\n").find((l) => l.startsWith("This business's latest replies began")) ?? "";
+    const words = [...line.matchAll(/"(\w+)"/g)].map((m) => m[1]);
+    expect(words.length).toBeGreaterThan(0); // canary: the line is there
+    for (const w of words) expect(["Thanks", "Thank", "Wonderful"]).toContain(w);
+    for (const name of ["Rudy", "John", "Sarah"]) expect(calls[0]!.system).not.toContain(name);
+  });
+
+  it("only ai.draftReply asks for notes: bulk drafting does not, so it does not pay for them", async () => {
+    useModel(fake(["Glad you came."]));
+    await bulk([(await review({ rating: 5, comment: "Nice." })).id]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.system).not.toContain("<notes>");
+  });
+
+  it("auto paths (bulk, draft-on-arrival, first draft) never thank staff: the prompt forbids names, the interactive one allows them", async () => {
+    useModel(fake(["Glad you came."]));
+    const rev = await review({ rating: 5, comment: "Rudy was great." });
+    await bulk([rev.id]);
+    expect(calls[0]!.system).toContain("Do not name any member of staff or anyone else the review mentions");
+    expect(calls[0]!.system).not.toContain("thank that person by that first name");
+    expect(calls[0]!.system).toContain("staff names or any other personal detail");
+    await draftReply((await review({ rating: 5, comment: "Rudy was great." })).id);
+    expect(calls[1]!.system).toContain("thank that person by that first name");
+    expect(calls[1]!.system).not.toContain("staff names or any other personal detail");
+  });
+
+  it.each([1, 2, 3])("a %i star review names no city, service or staff and sends no business details", async (rating) => {
+    useModel(fake(["We are sorry about this. Please call us."]));
+    const d = await draftReply((await review({ rating, comment: "Rudy was slow." })).id);
+    expect(d.status).toBe("ok");
+    expect(calls[0]!.system).toContain("Do not name the city or the business's services, and do not name any member of staff");
+    expect(calls[0]!.system).not.toContain("thank that person by that first name");
+    expect(calls[0]!.user).not.toContain("City:");
+    expect(calls[0]!.user).not.toContain("Business type:");
+  });
+
+  it("a healthcare workspace (HIPAA pack) gets no staff, city or service rule and no business details", async () => {
+    await setHealthcare("healthcare");
+    const hc = await org.mkLoc(org.b);
+    await db.insert(profileSnapshots).values({
+      orgId: org.orgId, locationId: hc.row.id, source: "nightly", hash: "fx14-hc",
+      data: { fields: { categories: { primaryCategory: { name: "categories/gcid:dentist" }, additionalCategories: [] }, storefrontAddress: { regionCode: "US", locality: "Springfield" } }, attributes: {} },
+    });
+    useModel(fake(["We appreciate your kind words."]));
+    const d = await draftReply((await mkReview({ workspaceId: org.b, locationId: hc.row.id, rating: 5, comment: "Dr. Lee and Maria were great." })).id);
+    expect(d.status).toBe("ok");
+    expect(calls[0]!.system).toContain("healthcare or legal field. Do not name the city, a service, a treatment or a case type");
+    expect(calls[0]!.system).toContain("staff names or any other personal detail");
+    expect(calls[0]!.system).not.toContain("thank that person by that first name");
+    expect(calls[0]!.user).not.toContain("Springfield");
+    expect(calls[0]!.user).not.toContain("dentist");
+  });
+
+  it("a legal workspace (legal ethics pack) is restricted the same way", async () => {
+    await setHealthcare("legal");
+    const lg = await org.mkLoc(org.b);
+    useModel(fake(["We appreciate your kind words."]));
+    await draftReply((await mkReview({ workspaceId: org.b, locationId: lg.row.id, rating: 5, comment: "Great." })).id);
+    expect(calls[0]!.system).toContain("healthcare or legal field");
+    expect(calls[0]!.user).not.toContain("City:");
+  });
+
+  it("a staff name written into the draft on a healthcare workspace is still blocked by H2.staff", async () => {
+    await setHealthcare("healthcare");
+    await db.update(workspaceReplySettings).set({ staffNames: ["Rudy"] }).where(eq(workspaceReplySettings.workspaceId, org.b));
+    const hc = await org.mkLoc(org.b);
+    useModel(fake(["Thank you, Rudy, for looking after our client."]));
+    const d = await draftReply((await mkReview({ workspaceId: org.b, locationId: hc.row.id, rating: 5, comment: "Great." })).id);
+    expect(d.blockedRuleIds).toContain("H2.staff");
+    expect(d.notes).toEqual([]);
+  });
+
+  it("notes inside the reply are blocked (AI.notes); a blocked reply has no notes", async () => {
+    useModel(fake(["<final>Glad you came.\n<notes>- Used the city.</notes></final>"]));
+    const d = await draftReply((await review({ rating: 5 })).id);
+    expect(d).toMatchObject({ status: "blocked", draft: null, blockedRuleIds: ["AI.notes"], notes: [] });
+  });
+
+  it("a healthcare Google category with no pack and no flag is restricted: no staff, treatment, city or openings", async () => {
+    await db.delete(workspaceReplySettings).where(eq(workspaceReplySettings.workspaceId, org.b));
+    const dentist = await org.mkLoc(org.b, { primaryCategory: "categories/gcid:dentist" });
+    await db.insert(profileSnapshots).values({
+      orgId: org.orgId, locationId: dentist.row.id, source: "nightly", hash: "fx14-dentist",
+      data: { fields: { serviceItems: [free("Root canal")], storefrontAddress: { regionCode: "US", locality: "Springfield" } }, attributes: {} },
+    });
+    await mkReview({ workspaceId: org.b, locationId: dentist.row.id, rating: 5, comment: "Hi", reply: "Thanks so much." });
+    useModel(fake(["We appreciate your kind words."]));
+    await draftReply((await mkReview({ workspaceId: org.b, locationId: dentist.row.id, rating: 5, comment: "Maria was gentle with my root canal." })).id);
+    const sys = calls[0]!.system;
+    expect(sys).toContain("healthcare or legal field");
+    expect(sys).toContain("staff names or any other personal detail");
+    expect(sys).not.toContain("thank that person by that first name");
+    expect(sys).not.toContain("latest replies began");
+    expect(sys).toContain("Do not address the reviewer by name");
+    expect(calls[0]!.user).not.toMatch(/Root canal|Springfield|Business type/);
+    // bulk is restricted too
+    await bulk([(await mkReview({ workspaceId: org.b, locationId: dentist.row.id, rating: 5, comment: "Great." })).id]);
+    expect(calls[1]!.system).toContain("healthcare or legal field");
+    await db.update(locations).set({ status: "inactive" }).where(eq(locations.id, dentist.row.id));
+  });
+
+  it("the workspace's HIPAA covered entity flag alone restricts a general-looking location", async () => {
+    await db.update(workspaces).set({ hipaaCoveredEntity: true }).where(eq(workspaces.id, org.b));
+    try {
+      const gen = await org.mkLoc(org.b);
+      useModel(fake(["We appreciate your kind words."]));
+      await draftReply((await mkReview({ workspaceId: org.b, locationId: gen.row.id, rating: 5, comment: "Rudy was great." })).id);
+      expect(calls[0]!.system).toContain("healthcare or legal field");
+      expect(calls[0]!.system).not.toContain("thank that person by that first name");
+      expect(calls[0]!.user).not.toContain("City:");
+    } finally {
+      await db.update(workspaces).set({ hipaaCoveredEntity: false }).where(eq(workspaces.id, org.b));
+    }
+  });
+
+  it("a sign-off that starts with a dash does not make a clean reply a leak", async () => {
+    await run(org.manager, "aiVoice.update", { workspaceId: org.a, signOff: "- The Lone Star Team" });
+    try {
+      useModel(fake(["Glad you came in.\n- The Lone Star Team"]));
+      const d = await draftReply((await review({ rating: 5, comment: "Quick job." })).id);
+      expect(d).toMatchObject({ status: "ok" });
+      expect(d.draft).toContain("The Lone Star Team");
+    } finally {
+      await run(org.manager, "aiVoice.update", { workspaceId: org.a, signOff: "" });
+    }
+  });
+
+  it("a sign-off with a line break is refused when it is set, so a bullet sign-off cannot block every draft", async () => {
+    expect(await codeOf(run(org.manager, "aiVoice.update", { workspaceId: org.a, signOff: "- Thanks\n- The Team" }))).toBe("INVALID_INPUT");
+    expect(await codeOf(run(org.manager, "aiVoice.update", { workspaceId: org.a, signOff: "Thanks\r\nThe Team" }))).toBe("INVALID_INPUT");
   });
 });

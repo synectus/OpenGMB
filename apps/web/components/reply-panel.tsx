@@ -22,6 +22,7 @@ import { buttonClass } from "./ui";
 import { actionErrorCode } from "../lib/failure-labels";
 import { ProblemNotice } from "./problem-notice";
 import { postNow } from "../lib/post-now";
+import { WhyThisDraft } from "./why-this-draft";
 
 export type Violation = {
   ruleId: string;
@@ -152,6 +153,7 @@ export function ReplyPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<Note | null>(null);
+  const [whyNotes, setWhyNotes] = useState<string[]>([]);
 
   const shown = checked ?? open?.guardrail ?? null;
   const hasWarnings = (shown?.violations ?? []).some((v) => v.severity === "warn");
@@ -172,6 +174,7 @@ export function ReplyPanel({
     }
     const next = r.data as ReplyData;
     setData(next);
+    setWhyNotes([]); // the notes belong to the draft just made; a reloaded panel shows none
     const o = next.revisions.find((x) => OPEN.includes(x.status));
     setBody(o?.body ?? "");
     return next;
@@ -244,6 +247,7 @@ export function ReplyPanel({
     if (!(await notice.ready())) return;
     setBusy(true);
     setError(null);
+    setWhyNotes([]);
     setNote({ tone: "info", text: tr("reply.aiWorking") });
     const r = await ai_draftReply({ reviewId });
     if (!r.ok) {
@@ -252,7 +256,7 @@ export function ReplyPanel({
       setError(actionErrorCode(r.error));
       return;
     }
-    const d = r.data as { status: string; draft: string | null; blockedRuleIds: string[] };
+    const d = r.data as { status: string; draft: string | null; blockedRuleIds: string[]; notes?: string[] };
     if (d.status !== "ok" || d.draft === null) {
       setBusy(false);
       const aiKey = aiBlockKey(d.blockedRuleIds);
@@ -266,6 +270,7 @@ export function ReplyPanel({
     }
     setComposing(true);
     setBody(d.draft);
+    setWhyNotes(d.notes ?? []);
     // Run the check at once so any warning (for example banned wording) is on screen before saving.
     const c = await reviewReplies_check({ reviewId, body: d.draft });
     setChecked(c.ok ? (c.data as GuardrailResult) : null);
@@ -611,7 +616,10 @@ export function ReplyPanel({
               <button
                 type="button"
                 className="inline-flex min-h-9 items-center px-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                onClick={() => setComposing(false)}
+                onClick={() => {
+                  setComposing(false);
+                  setWhyNotes([]);
+                }}
               >
                 {tr("reply.cancel")}
               </button>
@@ -619,6 +627,7 @@ export function ReplyPanel({
           </div>
         </>
       )}
+      {(open || composing) && <WhyThisDraft notes={whyNotes} />}
       {error && <ProblemNotice code={error} ctx="reply" onRetry={() => void reload()} busy={busy} />}
       {note && (
         <p
