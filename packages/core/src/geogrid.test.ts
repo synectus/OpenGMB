@@ -452,7 +452,7 @@ describe("run flow", () => {
       runs: { id: string; status: string }[];
     };
     expect(hist.runs.map((r) => r.status).sort()).toEqual(["done", "failed"]);
-  });
+  }, 30_000); // no real waits: 0.4 s alone, but hundreds of sequential database round trips; passed the 5 s default under full-suite load
 
   it("places relevance: collects immediately, free, labelled not Maps rank", async () => {
     const o = await makeOrg();
