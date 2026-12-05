@@ -15,9 +15,11 @@ import {
   type AgentsT,
   type ProposalFilter,
 } from "../../lib/agents";
+import { endSentence, failureProblem } from "../../lib/failure-labels";
 import type { TimeFormat } from "../../lib/time-format";
 import { getTimeFormat } from "../../lib/time-format-server";
 import { PillLinks, StatusBadge, TableWrap, tdClass, thClass } from "../page-parts";
+import { useProblemText } from "../use-problem-text";
 import { EmptyState, ErrorText } from "../ui";
 import { ProposalActions } from "./proposal-actions";
 
@@ -124,7 +126,8 @@ function ProposalDetail({ p, now, writesLive, tf }: { p: Proposal; now: number; 
   const t = useTranslations("agents");
   const tp: AgentsT = (key, values) => t(`proposals.${key}`, values);
   const policy = policyLine(p.preview, tp);
-  const err = proposalError(p.error);
+  const problemOf = useProblemText();
+  const err = proposalError(p.error, (c) => endSentence(problemOf(failureProblem(c))));
   return (
     <section
       aria-label={tp("selected")}

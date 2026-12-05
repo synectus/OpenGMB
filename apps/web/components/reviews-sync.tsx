@@ -3,7 +3,8 @@ import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { reviews_sync, reviews_syncStatus } from "../app/_generated/actions";
-import { buttonClass, ErrorText } from "./ui";
+import { ProblemNotice } from "./problem-notice";
+import { buttonClass } from "./ui";
 
 type SyncStatus = {
   id: string;
@@ -37,7 +38,7 @@ export function SyncNow({
     const r = await reviews_sync({ workspaceId });
     if (!r.ok) {
       setBusy(false);
-      setError(`${r.error.code}: ${r.error.message}`);
+      setError(r.error.code);
       return;
     }
     const syncIds = (r.data as { syncs: { syncId: string }[] }).syncs.map((s) => s.syncId);
@@ -45,7 +46,7 @@ export function SyncNow({
       await new Promise((res) => setTimeout(res, POLL_MS));
       const st = await reviews_syncStatus({ syncIds });
       if (!st.ok) {
-        setError(`${st.error.code}: ${st.error.message}`);
+        setError(st.error.code);
         break;
       }
       const list = (st.data as { syncs: SyncStatus[] }).syncs;
@@ -63,7 +64,7 @@ export function SyncNow({
           {busy ? t("sync.syncing") : t("sync.syncNow", { name: workspaceName })}
         </button>
       </div>
-      <ErrorText message={error} />
+      {error && <ProblemNotice code={error} ctx="sync" onRetry={start} busy={busy} />}
       {syncs.length > 0 && (
         <ul className="text-sm text-muted-foreground" aria-live="polite">
           {syncs.map((s) => (
@@ -72,12 +73,13 @@ export function SyncNow({
               {s.status === "pending"
                 ? t("sync.waiting")
                 : s.status === "failed"
-                  ? t("sync.failed", { error: s.error ?? t("sync.unknown") })
+                  ? null
                   : t("sync.counts", {
                       fetched: s.counts?.fetched ?? 0,
                       inserted: s.counts?.inserted ?? 0,
                       updated: s.counts?.updated ?? 0,
                     })}
+              {s.status === "failed" && <ProblemNotice code={s.error ?? "unexpected_error"} ctx="sync" onRetry={start} busy={busy} />}
             </li>
           ))}
         </ul>

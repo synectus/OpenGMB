@@ -1,7 +1,7 @@
 // Pure helpers for /agents. Client-safe: no server imports.
 import { fieldLabel } from "./approvals";
 import { guardrailLabel } from "./labels";
-import { failureLabel } from "./failure-labels";
+import { endSentence, failureLabel, isActionCode, isKnownFailure } from "./failure-labels";
 import type { TimeFormat } from "./time-format";
 
 /** A next-intl translator scoped to the "agents" namespace (keys are not type checked). */
@@ -116,12 +116,15 @@ export function madeLabel(createdAt: string, now: number, tf: TimeFormat): strin
 }
 
 /** A failed proposal's stored "CODE: message"; older rows hold only a message. */
-export function proposalError(error: string | null): { code: string; message: string } | null {
+export function proposalError(
+  error: string | null,
+  /** The sentence in the reader's language for a failure code, or null to keep the stored message (the component passes it). */
+  localize?: (code: string) => string | null,
+): { code: string; message: string } | null {
   if (!error) return null;
   const m = /^([A-Za-z_]+): ([\s\S]*)$/.exec(error);
   if (!m) return { code: "failed", message: error };
-  const label = failureLabel(m[1]!);
-  return { code: m[1]!, message: label === m[1] ? m[2]! : `${label}.` };
+  return { code: m[1]!, message: isKnownFailure(m[1]!) && !isActionCode(m[1]!) ? (localize?.(m[1]!) ?? endSentence(failureLabel(m[1]!))) : m[2]! };
 }
 
 const ROLE_ORDER = ["owner", "admin", "manager", "client_approver", "client_viewer"] as const;

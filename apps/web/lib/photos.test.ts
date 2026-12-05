@@ -148,7 +148,7 @@ describe("pending operations", () => {
         op({ kind: "delete", status: "failed", error: "google_writes_disabled", payload: { mediaName: "m1" } }),
         [photo({ name: "m1", category: "INTERIOR" })],
       ),
-    ).toBe("Remove interior photo: failed (Google writes are turned off on this server)");
+    ).toBe("Remove interior photo: failed (Posting to Google is paused on our side. Nothing was sent.)");
   });
   it("a delete whose photo is gone says photo", () => {
     expect(opText(op({ kind: "delete", payload: { mediaName: "gone" } }), [])).toBe("Remove photo: queued");
@@ -172,9 +172,9 @@ describe("pending operations", () => {
   });
   it("failureLine adds the label when there is one", () => {
     expect(failureLine("google_writes_disabled")).toBe(
-      "google_writes_disabled: Google writes are turned off on this server",
+      "Posting to Google is paused on our side. Nothing was sent.",
     );
-    expect(failureLine("google_http_400")).toBe("google_http_400");
+    expect(failureLine("zz_unknown_code")).toBe("Something went wrong (ref zz_unknown_code)");
   });
 });
 

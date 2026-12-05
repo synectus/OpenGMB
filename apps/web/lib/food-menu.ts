@@ -3,7 +3,7 @@
 // menu, section or item (nutrition, ingredients, allergens, cuisines ...) is carried through
 // untouched, because saving replaces the whole menu at Google.
 import type { FoodMenuInput } from "@opengmb/core";
-import { failureLabel } from "./failure-labels";
+import { endSentence, failureLabel, isKnownFailure } from "./failure-labels";
 import { humanise } from "./labels";
 
 export type Menu = FoodMenuInput;
@@ -131,7 +131,7 @@ export function menuProblem(menus: Menu[]): string | null {
 
 export const foodMenuOpText = "Saving the menu: waiting for Google";
 export function foodMenuFailure(error: string | null): string {
-  return error === "google_writes_disabled"
-    ? `${failureLabel(error)}.`
+  return error && isKnownFailure(error)
+    ? endSentence(failureLabel(error))
     : `Google did not accept it${error ? ` (${humanise(error).toLowerCase()})` : ""}`;
 }

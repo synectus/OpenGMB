@@ -84,7 +84,7 @@ describe("job and location text", () => {
     const base = { status: "active", needsRelink: false, reviewsLastStatus: null, reviewsLastSyncedAt: null, workspaceId: "w" };
     expect(reviewsCell({ ...base, needsRelink: true }, utcTf)).toBe("Not linked to Google");
     expect(reviewsCell({ ...base, status: "inactive" }, utcTf)).toBe("Inactive, not synced");
-    expect(reviewsCell({ ...base, reviewsLastStatus: "pending" }, utcTf)).toBe("Waiting for the worker");
+    expect(reviewsCell({ ...base, reviewsLastStatus: "pending" }, utcTf)).toBe("Checking Google for new reviews");
     expect(reviewsCell({ ...base, reviewsLastSyncedAt: "2026-10-18T10:15:00.000Z" }, utcTf)).toBe("2026-10-18 10:15");
     expect(reviewsCell({ ...base, reviewsLastSyncedAt: "2026-10-18T10:15:00.000Z" }, istTf)).toBe("18/10/2026 15:45");
     expect(reviewsCell(base, utcTf)).toBe("Never");

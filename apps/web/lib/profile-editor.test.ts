@@ -323,17 +323,19 @@ describe("preview rows", () => {
 
 describe("reason and link texts", () => {
   it("labels known reason codes and leaves others as they are", () => {
-    expect(reasonText("conflict")).toBe("Changed on Google since the preview; nothing was written.");
-    expect(reasonText("google_writes_disabled")).toBe("Google writes are turned off on this server.");
-    expect(reasonText("google_http_400")).toBe("Google http 400");
+    expect(reasonText("conflict")).toBe("This was changed on Google after it was prepared, so nothing was sent.");
+    expect(reasonText("google_writes_disabled")).toBe("Posting to Google is paused on our side. Nothing was sent.");
+    expect(reasonText("google_http_400")).toBe("Google would not accept this as written.");
+    expect(reasonText("zz_unknown_code")).toBe("Zz unknown code");
   });
 
   it("names place action types and link failures", () => {
     expect(placeActionLabel("ONLINE_APPOINTMENT")).toBe("Online appointment");
     expect(linkFailure("google_writes_disabled")).toBe(
-      "Google writes are turned off on this server.",
+      "Posting to Google is paused on our side. Nothing was sent.",
     );
-    expect(linkFailure("google_http_400")).toBe("Google did not accept it (google http 400)");
+    expect(linkFailure("google_http_400")).toBe("Google would not accept this as written.");
+    expect(linkFailure("zz_unknown_code")).toBe("Google did not accept it (zz unknown code)");
   });
 });
 

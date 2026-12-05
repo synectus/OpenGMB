@@ -2,7 +2,8 @@
 import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 import { zonedWallToUtc } from "@opengmb/core/time";
-import { failureLabel } from "../lib/failure-labels";
+import { failureProblem } from "../lib/failure-labels";
+import { useProblemText } from "./use-problem-text";
 import { locationLabel } from "../lib/locations";
 import {
   categoryChip,
@@ -103,6 +104,7 @@ export function PhotoUpload({
 }) {
   const t = useTranslations("locationHub.upload");
   const tm = useTranslations("locationHub.media");
+  const problemOf = useProblemText();
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -210,7 +212,7 @@ export function PhotoUpload({
     }
   };
   const resultText = (x: LocationResult) => {
-    const label = x.status === "failed" ? failureLabel(x.error ?? "failed") : t(`result.${x.status}`);
+    const label = x.status === "failed" ? problemOf(failureProblem(x.error ?? "unexpected_error")) : t(`result.${x.status}`);
     return `${names.get(x.locationId) ?? tm("thisLocation")}: ${label}`;
   };
   const toSend = sendable(queue, limits);

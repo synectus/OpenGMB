@@ -1,7 +1,7 @@
 "use client";
 import { useAiNotice } from "./ai-notice";
 import { Check } from "lucide-react";
-import { guardrailLabel, statusLabel } from "../lib/labels";
+import { aiBlockKey, guardrailLabel, statusLabel } from "../lib/labels";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
@@ -18,8 +18,10 @@ import {
   reviewReplies_updateDraft,
   replyTemplates_render,
 } from "../app/_generated/actions";
-import { buttonClass, ErrorText } from "./ui";
-import { failureLabel } from "../lib/failure-labels";
+import { buttonClass } from "./ui";
+import { actionErrorCode } from "../lib/failure-labels";
+import { ProblemNotice } from "./problem-notice";
+import { postNow } from "../lib/post-now";
 
 export type Violation = {
   ruleId: string;
@@ -52,6 +54,8 @@ export type ReplyData = {
     hasGoogleReply: boolean;
     openRevisionId: string | null;
     canDraft: boolean;
+    /** May approve replies, so one click can submit and approve (post) a draft. */
+    canApprove: boolean;
     canDeletePublished: boolean;
   };
 };
@@ -133,6 +137,7 @@ export function ReplyPanel({
   templates?: TemplateOption[];
 }) {
   const tr = useTranslations("reviews");
+  const tc = useTranslations("common");
   const notice = useAiNotice();
   const router = useRouter();
   const [data, setData] = useState(initial);
@@ -162,7 +167,7 @@ export function ReplyPanel({
   async function reload(): Promise<ReplyData | null> {
     const r = await reviewReplies_list({ reviewId });
     if (!r.ok) {
-      setError(`${r.error.code}: ${r.error.message}`);
+      setError(actionErrorCode(r.error));
       return null;
     }
     const next = r.data as ReplyData;
@@ -184,7 +189,7 @@ export function ReplyPanel({
     const r = await fn();
     if (!r.ok) {
       setBusy(false);
-      setError(`${r.error.code}: ${r.error.message}`);
+      setError(actionErrorCode(r.error));
       return null;
     }
     const out = r.data as T;
@@ -208,7 +213,7 @@ export function ReplyPanel({
     setError(null);
     const r = await reviewReplies_check({ reviewId, body });
     setBusy(false);
-    if (!r.ok) setError(`${r.error.code}: ${r.error.message}`);
+    if (!r.ok) setError(actionErrorCode(r.error));
     else setChecked(r.data as GuardrailResult);
   }
 
@@ -220,7 +225,7 @@ export function ReplyPanel({
     const r = await replyTemplates_render({ templateId, reviewId });
     setBusy(false);
     if (!r.ok) {
-      setError(`${r.error.code}: ${r.error.message}`);
+      setError(actionErrorCode(r.error));
       return;
     }
     if (
@@ -244,15 +249,18 @@ export function ReplyPanel({
     if (!r.ok) {
       setBusy(false);
       setNote(null);
-      setError(`${r.error.code}: ${r.error.message}`);
+      setError(actionErrorCode(r.error));
       return;
     }
     const d = r.data as { status: string; draft: string | null; blockedRuleIds: string[] };
     if (d.status !== "ok" || d.draft === null) {
       setBusy(false);
+      const aiKey = aiBlockKey(d.blockedRuleIds);
       setNote({
         tone: "bad",
-        text: tr("reply.aiBlocked", { rules: d.blockedRuleIds.map((id) => guardrailLabel(id)).join(", ") }),
+        text: aiKey
+          ? tc(`aiBlock.${aiKey}`)
+          : tr("reply.aiBlocked", { rules: d.blockedRuleIds.map((id) => guardrailLabel(id)).join(", ") }),
       });
       return;
     }
@@ -300,16 +308,85 @@ export function ReplyPanel({
     } else if (refreshOnChange) router.refresh();
   }
 
+  /** Wait for the worker to settle a queued reply: posted, or failed (the panel then shows why and Try again). */
+  async function settle() {
+    setBusy(true);
+    setNote({ tone: "info", text: tr("reply.publishingWait") });
+    await poll((d) => !d.revisions.some((r) => r.publishPending));
+    setNote(null);
+  }
+
+  /** Retry a failed reply, or post a reply approved before approving posted. */
   async function publish() {
     if (!open) return;
     const out = await act<{ queued: boolean }>(() =>
       reviewReplies_publish({ id: open.id, acknowledgeWarnings: ack }),
     );
     if (!out) return;
+    await settle();
+  }
+
+  /** A failed reply that cannot be posted: send it back to a draft so it leaves the failed list. Nothing is sent to Google. */
+  async function removeFromQueue() {
+    if (!open) return;
     setBusy(true);
-    setNote({ tone: "info", text: tr("reply.publishingWait") });
-    await poll((d) => !d.revisions.some((r) => r.publishPending));
+    setError(null);
+    const r = await reviewReplies_reject({ id: open.id, reason: tr("reply.removedReason") });
+    if (!r.ok) {
+      setBusy(false);
+      // A refusal here is Google possibly having the reply already (the server checks), not a generic conflict.
+      setError(r.error.code === "CONFLICT" && !/already being posted/i.test(r.error.message) ? "send_back_unconfirmed" : actionErrorCode(r.error));
+      return;
+    }
+    await reload();
+    setBusy(false);
+  }
+
+  /** Approving posts: queue it, then wait for Google. */
+  async function approve() {
+    if (!open) return;
+    const out = await act<{ reply: Reply }>(() => reviewReplies_approve({ id: open.id }));
+    if (!out) return;
+    await settle();
+  }
+
+  /** One click for someone who may approve: save, submit and approve (which posts). */
+  async function postReply() {
+    if (!open) return;
+    if (dirty) {
+      const saved = await act(() => reviewReplies_updateDraft({ id: open.id, body }));
+      if (!saved) return;
+    }
+    setBusy(true);
+    setError(null);
     setNote(null);
+    const r = await postNow({
+      submit: () => reviewReplies_submit({ id: open.id, acknowledgeWarnings: ack, approveNow: true }),
+    });
+    if (r.kind === "error") {
+      setBusy(false);
+      setError(actionErrorCode(r.error));
+      await reload();
+      return;
+    }
+    await reload();
+    if (r.kind === "stopped") {
+      const out = r.submit as unknown as { outcome: string; result: GuardrailResult };
+      setChecked(out.result);
+      setNote(
+        out.outcome === "needs_acknowledgement"
+          ? { tone: "warn", text: tr("reply.needsAck") }
+          : { tone: "bad", text: tr("reply.blockedNote") },
+      );
+      setBusy(false);
+      return;
+    }
+    if (r.kind === "waiting") {
+      setBusy(false);
+      if (refreshOnChange) router.refresh();
+      return;
+    }
+    await settle();
   }
 
   async function remove() {
@@ -409,8 +486,18 @@ export function ReplyPanel({
               {open.status === "draft" && open.rejectReason
                 ? ` ${tr("reply.rejected", { reason: open.rejectReason })}`
                 : ""}
-              {open.failureReason ? ` (${failureLabel(open.failureReason)})` : ""}
             </p>
+          )}
+          {open?.status === "failed" && (
+            <ProblemNotice
+              code={open.failureReason ?? "unexpected_error"}
+              ctx="reply"
+              busy={busy}
+              onRetry={open.can.publish ? publish : undefined}
+              onAlsoRetry={open.can.publish ? publish : undefined}
+              onRemove={open.can.reject ? removeFromQueue : undefined}
+              onEdit={open.can.reject ? removeFromQueue : undefined}
+            />
           )}
           <label className="flex flex-col gap-1.5 text-[13px] font-semibold">
             {tr("reply.replyText")}
@@ -480,21 +567,21 @@ export function ReplyPanel({
               </button>
             )}
             {open?.can.submit && (
-              <button type="button" className={buttonClass} disabled={busy} onClick={submit}>
-                {tr("reply.submit")}
-              </button>
-            )}
-            {open?.can.approve && (
               <button
                 type="button"
                 className={buttonClass}
                 disabled={busy}
-                onClick={() => act(() => reviewReplies_approve({ id: open.id }))}
+                onClick={data.review.canApprove ? postReply : submit}
               >
+                {data.review.canApprove ? tr("reply.postReply") : tr("reply.submit")}
+              </button>
+            )}
+            {open?.can.approve && (
+              <button type="button" className={buttonClass} disabled={busy} onClick={approve}>
                 {tr("reply.approve")}
               </button>
             )}
-            {open?.can.reject && (
+            {open?.can.reject && open.status !== "failed" && (
               <>
                 <input
                   aria-label={tr("reply.rejectReason")}
@@ -515,9 +602,9 @@ export function ReplyPanel({
                 </button>
               </>
             )}
-            {open?.can.publish && !open.publishPending && (
+            {open?.can.publish && !open.publishPending && open.status !== "failed" && (
               <button type="button" className={buttonClass} disabled={busy} onClick={publish}>
-                {open.status === "failed" ? tr("reply.retryPublish") : tr("reply.publish")}
+                {tr("reply.publish")}
               </button>
             )}
             {composing && !open && (
@@ -532,7 +619,7 @@ export function ReplyPanel({
           </div>
         </>
       )}
-      <ErrorText message={error} />
+      {error && <ProblemNotice code={error} ctx="reply" onRetry={() => void reload()} busy={busy} />}
       {note && (
         <p
           className={`rounded-lg px-3 py-2 text-sm font-semibold ${NOTE_TONE[note.tone]}`}

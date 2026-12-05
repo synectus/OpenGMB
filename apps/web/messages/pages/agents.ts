@@ -6,7 +6,7 @@ export default namespace({
     description: "Bring your own AI. Connect Claude or another agent over MCP, then review what it proposes.",
     viewsLabel: "AI agents views",
     views: {
-      connect: "Connect your AI",
+      connect: "Connect your own AI (optional)",
       proposals: "Proposals",
       resources: "MCP resources",
     },
@@ -135,7 +135,7 @@ export default namespace({
       "अपना एआई इस्तेमाल करें। Claude या कोई और एजेंट MCP से जोड़ें, फिर देखें कि वह क्या सुझाता है।",
     viewsLabel: "एआई एजेंट के व्यू",
     views: {
-      connect: "अपना एआई जोड़ें",
+      connect: "अपना खुद का AI जोड़ें (वैकल्पिक)",
       proposals: "प्रस्ताव",
       resources: "MCP संसाधन",
     },
@@ -263,7 +263,7 @@ export default namespace({
     description: "Trae tu propia IA. Conecta Claude u otro agente por MCP y revisa lo que propone.",
     viewsLabel: "Vistas de agentes de IA",
     views: {
-      connect: "Conecta tu IA",
+      connect: "Conecta tu propia IA (opcional)",
       proposals: "Propuestas",
       resources: "Recursos MCP",
     },

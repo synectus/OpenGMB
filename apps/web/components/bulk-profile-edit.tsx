@@ -437,7 +437,7 @@ export function BulkProfileEdit({
                     <td className={`${td} font-semibold`}>{r.name}</td>
                     <td className={td}>
                       {r.error ? (
-                        <span className="text-bad"><span className="font-mono">{r.error}</span>: {failureLabel(r.error)}</span>
+                        <span className="text-bad">{failureLabel(r.error)}</span>
                       ) : r.result === "no change" ? t("alreadyMatches") : r.changes}
                     </td>
                     <td className={`${td} font-mono text-xs`}>{r.mask}</td>

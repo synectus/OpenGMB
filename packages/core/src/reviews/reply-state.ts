@@ -26,9 +26,10 @@ export const OPEN_STATUSES = [
  *   draft            -> blocked (submit, guardrail block) | pending_approval | approved (auto)
  *   blocked          -> draft (edit)
  *   pending_approval -> approved (approve) | draft (reject)
- *   approved         -> published | failed | blocked (publish job; guardrails run again)
+ *   approved         -> draft (legacy only: sent back before it was ever queued; reviewReplies.reject)
+ *                       | published | failed | blocked (publish job; guardrails run again)
  *                       | conflict (publish job found Google's reply changed since the draft)
- *   failed           -> approved (publish retry)
+ *   failed           -> approved (publish retry) | draft (sent back: it leaves the failed list, e.g. the review no longer exists on Google; reviewReplies.reject)
  *   published        -> superseded (a newer revision published) | deleted (Google reply removed)
  *   conflict         -> (terminal, NOT an open status: resolve by opening a new revision, which
  *                       snapshots Google's current reply as its base)
@@ -37,13 +38,36 @@ export const TRANSITIONS: Record<ReplyStatus, readonly ReplyStatus[]> = {
   draft: ["blocked", "pending_approval", "approved"],
   blocked: ["draft"],
   pending_approval: ["approved", "draft"],
-  approved: ["published", "failed", "blocked", "conflict"],
-  failed: ["approved"],
+  approved: ["published", "failed", "blocked", "conflict", "draft"],
+  failed: ["approved", "draft"],
   published: ["superseded", "deleted"],
   superseded: [],
   deleted: [],
   conflict: [],
 };
+
+/**
+ * OM2: failure codes that prove the reply never reached Google, so a failed reply with one of them can be sent
+ * back to draft without asking Google. Any other code (publish_lost, unexpected_error, rate limits, 5xx, ...) may
+ * have posted: sending those back needs the synced review to show no reply (see reviewReplies.reject).
+ */
+export function replyFailureProvesNotSent(code: string | null): boolean {
+  if (!code) return false;
+  return (
+    code.startsWith("guardrail_blocked:") ||
+    [
+      "google_http_404",
+      "google_http_400",
+      "google_http_403",
+      "review_missing",
+      "location_inactive",
+      "location_not_linked_to_google",
+      "connection_removed",
+      "google_writes_disabled",
+      "warnings_require_acknowledgement",
+    ].includes(code)
+  );
+}
 
 export type AuditFn = (entry: ActionAuditEntry) => Promise<void>;
 
@@ -149,12 +173,13 @@ export type ReplyCapabilities = {
 export function replyCapabilities(actor: Actor, status: ReplyStatus): ReplyCapabilities {
   const draft = roleHasPermission(actor.role, "review:draft");
   const approve = roleHasPermission(actor.role, "review:approve");
-  const publish = roleHasPermission(actor.role, "review:publish");
   return {
     canEdit: draft && (status === "draft" || status === "blocked"),
     canSubmit: draft && status === "draft",
     canApprove: approve && status === "pending_approval",
-    canReject: approve && status === "pending_approval",
-    canPublish: publish && (status === "approved" || status === "failed"),
+    // OM2: a failed reply can be sent back too; reviewReplies.reject checks it is safe (replyFailureProvesNotSent).
+    canReject: approve && (status === "pending_approval" || status === "failed"),
+    // OM1: "retry" (failed) or a legacy approved reply never queued; whoever approves may do it.
+    canPublish: approve && (status === "approved" || status === "failed"),
   };
 }

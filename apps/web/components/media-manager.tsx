@@ -5,7 +5,8 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 import type { mediaCustomerList, mediaList } from "@opengmb/core";
 import { media_add, media_batch, media_cancelScheduled, media_delete, media_list } from "../app/_generated/actions";
-import { failureLabel } from "../lib/failure-labels";
+import { endSentence, failureProblem } from "../lib/failure-labels";
+import { useProblemText } from "./use-problem-text";
 import { isMissingTimestamp } from "../lib/labels";
 import {
   categoryChip,
@@ -95,6 +96,7 @@ export function MediaManager({
 }) {
   const router = useRouter();
   const t = useTranslations("locationHub.media");
+  const problemOf = useProblemText();
   const tf = useTimeFormat();
   const [filter, setFilter] = useState("all");
   const [order, setOrder] = useState<SortOrder>("newest");
@@ -142,7 +144,7 @@ export function MediaManager({
       o.status === "scheduled" && o.scheduledFor
         ? t("opScheduledFor", { at: tf.dateTime(o.scheduledFor, workspaceId) })
         : t(`opStatus.${o.status === "pending" ? "queued" : o.status}`);
-    return `${t(o.kind === "delete" ? "opLineRemove" : "opLineAdd", { what, status })}${o.error ? ` (${failureLabel(o.error)})` : ""}`;
+    return `${t(o.kind === "delete" ? "opLineRemove" : "opLineAdd", { what, status })}${o.error ? ` (${problemOf(failureProblem(o.error))})` : ""}`;
   };
   const pills = categoryPills(items);
   const shown = sortPhotos(filterPhotos(items, filter), order);
@@ -260,7 +262,7 @@ export function MediaManager({
                         {t("cancel")}
                       </button>
                     ))}
-                  {o.error && failureLabel(o.error) !== o.error && <span className="block text-xs">{failureLabel(o.error)}.</span>}
+                  {o.error && <span className="block text-xs">{endSentence(problemOf(failureProblem(o.error)))}</span>}
                 </li>
               ))}
             </ul>

@@ -130,10 +130,9 @@ export function opSettlement(op: { status: OpLike["status"] } | undefined): Sett
   }
 }
 
-/** `code: label` when the code has a human label, else the code alone. */
+/** The plain sentence; a code with none reads "Something went wrong (ref <code>)". */
 export function failureLine(code: string): string {
-  const label = failureLabel(code);
-  return label === code ? code : `${code}: ${label}`;
+  return failureLabel(code);
 }
 
 const MB = 1024 * 1024;

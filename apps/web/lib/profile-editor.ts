@@ -1,7 +1,7 @@
 // Pure logic for the profile editor (/locations/[id]/profile): the form, what changed, the exact
 // `fields` sent to profile.preview / profile.propose, when Propose is allowed, the preview rows and
 // reason texts. Client-safe: nothing from @opengmb/core at runtime.
-import { failureLabel } from "./failure-labels";
+import { endSentence, failureLabel, isKnownFailure } from "./failure-labels";
 import { attributeLabel, categoryLabel, humanise } from "./labels";
 import { changedAttributes } from "./profile-pickers";
 
@@ -802,8 +802,7 @@ export function previewRows(
 
 /** `conflict: Changed on Google ...` for codes `failureLabel` knows; any other code as it is. */
 export function reasonText(code: string): string {
-  const label = failureLabel(code);
-  return label !== code ? `${label}.` : humanise(code);
+  return isKnownFailure(code) ? endSentence(failureLabel(code)) : humanise(code);
 }
 
 const PLACE_ACTION_NAMES: Record<string, string> = {
@@ -822,7 +821,7 @@ export const linkOpText = (kind: "add" | "update" | "delete") =>
   `${{ add: "Adding link", update: "Updating link", delete: "Removing link" }[kind]}: waiting for Google`;
 
 export function linkFailure(error: string | null): string {
-  return error === "google_writes_disabled"
-    ? `${failureLabel(error)}.`
+  return error && isKnownFailure(error)
+    ? endSentence(failureLabel(error))
     : `Google did not accept it${error ? ` (${humanise(error).toLowerCase()})` : ""}`;
 }

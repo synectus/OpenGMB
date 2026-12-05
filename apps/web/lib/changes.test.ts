@@ -114,7 +114,7 @@ describe("lines", () => {
   });
   it("revert line and tone", () => {
     expect(revertLine("pending_approval")).toBe("Revert change set: pending approval");
-    expect(revertLine("queued")).toBe("Revert change set: queued · Waiting for the worker");
+    expect(revertLine("queued")).toBe("Revert change set: queued · Sending to Google, up to a minute");
     expect(revertTone("failed")).toBe("bad");
     expect(revertTone("approved")).toBe("good");
     expect(revertTone("queued")).toBe("info");

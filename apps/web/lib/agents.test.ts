@@ -128,8 +128,13 @@ describe("proposalError", () => {
     expect(proposalError("NOT_FOUND: Group not found")).toEqual({ code: "NOT_FOUND", message: "Group not found" });
     expect(proposalError("google_writes_disabled: Google write x refused")).toEqual({
       code: "google_writes_disabled",
-      message: "Google writes are turned off on this server.",
+      message: "Posting to Google is paused on our side. Nothing was sent.",
     });
+  });
+
+  it("localizes a known failure code when the component supplies the sentence; a core error code keeps its own message", () => {
+    expect(proposalError("google_writes_disabled: x", () => "Hindi sentence.")).toEqual({ code: "google_writes_disabled", message: "Hindi sentence." });
+    expect(proposalError("NOT_FOUND: Group not found", () => "Hindi sentence.")).toEqual({ code: "NOT_FOUND", message: "Group not found" });
   });
 
   it("rows written before CODE: message keep their text under a generic code", () => {

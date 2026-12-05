@@ -44,7 +44,7 @@ export function SyncLocationButton({ workspaceId, locationId }: { workspaceId: s
       </button>
       {busy && (
         <p role="status" className="text-xs text-muted-foreground">
-          Waiting for the worker
+          Checking Google for new reviews, up to a minute
         </p>
       )}
       <ErrorText message={error} />

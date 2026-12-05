@@ -63,6 +63,6 @@ export function reviewsCell(
 ): string {
   if (l.needsRelink) return "Not linked to Google";
   if (l.status !== "active") return "Inactive, not synced";
-  if (l.reviewsLastStatus === "pending") return "Waiting for the worker";
+  if (l.reviewsLastStatus === "pending") return "Checking Google for new reviews";
   return l.reviewsLastSyncedAt ? tf.dateTime(l.reviewsLastSyncedAt, l.workspaceId) : "Never";
 }

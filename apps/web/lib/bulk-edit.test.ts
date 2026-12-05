@@ -219,7 +219,7 @@ describe("change set history", () => {
       { locationName: "B", status: "no_change", error: null, appliedAt: null, changes: [] },
     ] }));
     expect(rows).toEqual([
-      { location: "Rivermoor Orchard Hwy", status: "failed", code: "location_inactive", reason: "This location is inactive", fields: "Website" },
+      { location: "Rivermoor Orchard Hwy", status: "failed", code: "location_inactive", reason: "This location is switched off in OpenGMB, so nothing was sent.", fields: "Website" },
     ]);
   });
 });

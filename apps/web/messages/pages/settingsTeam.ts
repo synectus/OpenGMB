@@ -64,10 +64,10 @@ export default namespace({
       revokedOn: "Revoked {date}",
       never: "Never",
       revokeNote: "Revoke asks you to confirm. Anything using the token stops working.",
-      connectLabel: "Connect your AI",
+      connectLabel: "Connect your own AI (optional)",
       connectText:
         "A new token is the first step of connecting Claude or another agent. The next steps are on the AI agents page.",
-      connectLink: "Connect your AI",
+      connectLink: "Connect your own AI (optional)",
     },
     createToken: {
       formLabel: "New token",
@@ -186,10 +186,10 @@ export default namespace({
       revokedOn: "{date} को रद्द किया",
       never: "कभी नहीं",
       revokeNote: "रद्द करने से पहले पुष्टि मांगी जाती है। टोकन इस्तेमाल करने वाली हर चीज़ काम करना बंद कर देगी।",
-      connectLabel: "अपना AI जोड़ें",
+      connectLabel: "अपना खुद का AI जोड़ें (वैकल्पिक)",
       connectText:
         "नया टोकन Claude या किसी दूसरे एजेंट को जोड़ने का पहला कदम है। अगले कदम AI एजेंट पेज पर हैं।",
-      connectLink: "अपना AI जोड़ें",
+      connectLink: "अपना खुद का AI जोड़ें (वैकल्पिक)",
     },
     createToken: {
       formLabel: "नया टोकन",
@@ -308,10 +308,10 @@ export default namespace({
       revokedOn: "Revocado {date}",
       never: "Nunca",
       revokeNote: "Revocar pide confirmación. Todo lo que use el token deja de funcionar.",
-      connectLabel: "Conecta tu IA",
+      connectLabel: "Conecta tu propia IA (opcional)",
       connectText:
         "Un token nuevo es el primer paso para conectar Claude u otro agente. Los siguientes pasos están en la página de agentes de IA.",
-      connectLink: "Conecta tu IA",
+      connectLink: "Conecta tu propia IA (opcional)",
     },
     createToken: {
       formLabel: "Nuevo token",

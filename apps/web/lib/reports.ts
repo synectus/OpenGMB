@@ -24,7 +24,7 @@ export const REPORTS_EN = {
   triggerManualBy: "manual · {name}",
   triggerManual: "manual",
   triggerSchedule: "schedule",
-  waitQueued: "Waiting for the worker",
+  waitQueued: "Starting, this takes up to a minute",
   waitRunning: "Building the PDF",
   errPdfTooLarge: "PDF over the {mb} MB size cap",
   errRenderFailed: "The PDF could not be built. Generate it again.",

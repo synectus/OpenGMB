@@ -7,7 +7,7 @@ import { SettingsShell } from "../../../../components/settings/settings-shell";
 import { EmptyState, ErrorText, Panel, linkClass, secondaryButtonClass } from "../../../../components/ui";
 import { actorContextFor, getDb } from "../../../../lib/auth";
 import { requireUser } from "../../../../lib/guard";
-import { failureLabel } from "../../../../lib/failure-labels";
+import { failureLabel, isKnownFailure } from "../../../../lib/failure-labels";
 import { liveStatus } from "../../../../lib/live-status";
 import { pushFacts } from "../../../../lib/push-facts";
 import { getTimeFormat } from "../../../../lib/time-format-server";
@@ -185,7 +185,7 @@ export default async function SystemStatusPage() {
                             {l.reviewsLastStatus === "failed" && l.reviewsLastError && (
                               <p className="text-xs text-bad">
                                 {t("status.lastAttemptFailed")} <code className="font-mono">{l.reviewsLastError}</code>
-                                {failureLabel(l.reviewsLastError) !== l.reviewsLastError && <span className="block">{failureLabel(l.reviewsLastError)}</span>}
+                                {isKnownFailure(l.reviewsLastError) && <span className="block">{failureLabel(l.reviewsLastError)}</span>}
                               </p>
                             )}
                           </td>

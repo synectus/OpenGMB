@@ -4,6 +4,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { PgBoss } from "pg-boss";
 import {
   auditLog,
+  notifications,
   createDb,
   googleIdempotencyKeys,
   locations,
@@ -11,6 +12,7 @@ import {
   organizations,
   reviewReplies,
   reviews,
+  reviewSyncs,
   users,
   workspaces,
 } from "@opengmb/db";
@@ -30,6 +32,7 @@ import {
   REPLY_PUBLISH_QUEUE,
 } from "./reviews/reply-jobs";
 import type { WorkspaceReplySettings } from "./reviews/workspace-settings";
+import { sweepStuckReplies } from "./reviews/stuck-replies";
 
 // Test seam for R4/G4 settings: the reply flow reads settings only through getWorkspaceReplySettings,
 // so tests stub that one function per workspace and leave workspace-settings.ts untouched.
@@ -249,15 +252,12 @@ describe("reply flow", () => {
     const approved = await run<{ reply: Reply }>(org.approverA, "reviewReplies.approve", {
       id: reply.id,
     });
+    // OM1: approving posts. A client approver's approve queues the publish in the same step.
     expect(approved.reply.status).toBe("approved");
-    expect(approved.reply.can.publish).toBe(false); // client_approver: capability flag says no
+    expect(approved.reply.publishPending).toBe(true);
+    expect(approved.reply.can.publish).toBe(true); // retry is held by whoever may approve
 
     const before = writes("updateReply");
-    const pub = await run<{ queued: boolean; reply: Reply }>(org.manager, "reviewReplies.publish", {
-      id: reply.id,
-    });
-    expect(pub.queued).toBe(true);
-    expect(pub.reply.publishPending).toBe(true);
     expect(writes("updateReply")).toBe(before); // the action never calls Google
     expect(await jobsFor(REPLY_PUBLISH_QUEUE, "replyId", reply.id)).toBe(1);
     expect((await rowOf(reply.id)).status).toBe("approved");
@@ -282,13 +282,13 @@ describe("reply flow", () => {
         "review_reply.published",
       ]),
     );
+    expect(audits.filter((a) => a.action === "review_reply.publish_requested")).toHaveLength(1);
     expect(audits.find((a) => a.action === "review_reply.published")!.surface).toBe("worker");
   });
 
   it("re-running the publish job does not call Google again (settled, and after a lost write)", async () => {
     const rev = await org.mkReview(loc);
     const { id } = await approvedReply(org, rev.id);
-    await run(org.owner, "reviewReplies.publish", { id });
     const before = writes("updateReply");
     expect(await processReplyPublish(db, id, { client })).toBe("published");
     expect(await processReplyPublish(db, id, { client })).toBeNull(); // settled: nothing to do
@@ -333,7 +333,6 @@ describe("reply flow", () => {
     const { id, body } = await approvedReply(org, rev.id);
     // Someone replies with the same text to another review of this location in the Google UI.
     await org.mkReview(loc, { reply: body });
-    await run(org.owner, "reviewReplies.publish", { id });
     const before = writes("updateReply");
     expect(await processReplyPublish(db, id, { client })).toBe("blocked");
     expect(writes("updateReply")).toBe(before);
@@ -414,13 +413,11 @@ describe("reply flow", () => {
   it("edit published: revision 2 publishes and revision 1 is superseded", async () => {
     const rev = await org.mkReview(loc);
     const first = await approvedReply(org, rev.id);
-    await run(org.owner, "reviewReplies.publish", { id: first.id });
     await processReplyPublish(db, first.id, { client });
 
     const second = await approvedReply(org, rev.id, `Updated wording ${uniq()}.`);
     const row2 = await rowOf(second.id);
     expect(row2.revision).toBe(2);
-    await run(org.owner, "reviewReplies.publish", { id: second.id });
     expect(await processReplyPublish(db, second.id, { client })).toBe("published");
     expect((await rowOf(first.id)).status).toBe("superseded");
     expect((await rowOf(second.id)).status).toBe("published");
@@ -435,7 +432,6 @@ describe("reply flow", () => {
   it("delete published: Google reply removed, reviews.reply_comment null, revision deleted", async () => {
     const rev = await org.mkReview(loc);
     const { id } = await approvedReply(org, rev.id);
-    await run(org.owner, "reviewReplies.publish", { id });
     await processReplyPublish(db, id, { client });
 
     const before = writes("deleteReply");
@@ -460,7 +456,6 @@ describe("reply flow", () => {
   it("Google 400 fails the reply with no retry; publish retries a failed reply", async () => {
     const rev = await org.mkReview(loc);
     const { id } = await approvedReply(org, rev.id);
-    await run(org.owner, "reviewReplies.publish", { id });
     mock.failNext(1, () => new GoogleApiError(400, { error: "bad" }), "updateReply");
     const before = writes("updateReply");
     expect(await processReplyPublish(db, id, { client })).toBe("failed");
@@ -487,7 +482,6 @@ describe("reply flow", () => {
     const rev = await org.mkReview(loc, { comment: reviewText });
     const bodyText = `BODYTEXT-${uniq()}`;
     const { id } = await approvedReply(org, rev.id, bodyText);
-    await run(org.owner, "reviewReplies.publish", { id });
     await processReplyPublish(db, id, { client });
     // plus a blocked draft carrying a URL and the marker
     const rev2 = await org.mkReview(loc, { comment: reviewText });
@@ -560,7 +554,7 @@ describe("approval rules via decideApproval", () => {
     expect(a1.reply).toMatchObject({ status: "approved", autoApprovedMinStars: null });
 
     // The star rule approves a 5★ reply with nobody's approval.
-    settingsFor.set(org.a, { autoApproveMinStars: 5 });
+    settingsFor.set(org.a, { autoApproveMinStars: 5, autoPublish: true });
     const r2 = await org.mkReview(loc, { rating: 5 });
     const d2 = await run<{ reply: Reply }>(org.owner, "reviewReplies.createDraft", {
       reviewId: r2.id,
@@ -579,7 +573,7 @@ describe("approval rules via decideApproval", () => {
   it("records the rule's own number: a 5★ review approved under a 4★ rule reports 4", async () => {
     const org = await makeOrg();
     const loc = await org.mkLoc(org.a);
-    settingsFor.set(org.a, { autoApproveMinStars: 4 });
+    settingsFor.set(org.a, { autoApproveMinStars: 4, autoPublish: true });
     const r = await org.mkReview(loc, { rating: 5 });
     const d = await run<{ reply: Reply }>(org.owner, "reviewReplies.createDraft", {
       reviewId: r.id,
@@ -588,7 +582,7 @@ describe("approval rules via decideApproval", () => {
     const sub = await run<SubmitOut>(org.owner, "reviewReplies.submit", { id: d.reply.id });
     expect(sub.reply).toMatchObject({ status: "approved", autoApprovedMinStars: 4 });
     // changing the setting afterwards does not rewrite history
-    settingsFor.set(org.a, { autoApproveMinStars: 5 });
+    settingsFor.set(org.a, { autoApproveMinStars: 5, autoPublish: true });
     const listed = await run<{ revisions: Reply[] }>(org.owner, "reviewReplies.list", {
       reviewId: r.id,
     });
@@ -599,7 +593,7 @@ describe("approval rules via decideApproval", () => {
   it("a row that was auto-approved and is later submitted by hand does not keep the label", async () => {
     const org = await makeOrg();
     const loc = await org.mkLoc(org.a);
-    settingsFor.set(org.a, { autoApproveMinStars: 5 });
+    settingsFor.set(org.a, { autoApproveMinStars: 5, autoPublish: true });
     const r = await org.mkReview(loc, { rating: 5 });
     const d = await run<{ reply: Reply }>(org.owner, "reviewReplies.createDraft", {
       reviewId: r.id,
@@ -675,8 +669,9 @@ describe("roles and scope", () => {
     await run(org.approverA, "reviewReplies.approve", { id: a });
     expect((await rowOf(a)).status).toBe("approved");
 
-    // approvers cannot publish, draft, submit or delete
-    expect(await codeOf(run(org.approverA, "reviewReplies.publish", { id: a }))).toBe("FORBIDDEN");
+    // approving posted it; approvers may retry (publish), but cannot draft, submit or delete
+    expect((await rowOf(a)).publishRequestedAt).not.toBeNull();
+    expect(await codeOf(run(org.approverA, "reviewReplies.publish", { id: a }))).toBe("CONFLICT"); // already being posted
     expect(
       await codeOf(
         run(org.approverA, "reviewReplies.createDraft", { reviewId: revA.id, body: "x" }),
@@ -767,7 +762,6 @@ describe("publish-time conflict check (0a)", () => {
   });
   const calls = (method: string) => mock.calls.filter((c) => c.method === method).length;
   const publishJob = async (id: string) => {
-    await run(org.owner, "reviewReplies.publish", { id });
     return processReplyPublish(db, id, { client });
   };
   const googleReply = async (name: string) =>
@@ -790,7 +784,6 @@ describe("publish-time conflict check (0a)", () => {
   it("base matches Google: re-fetches the review first, then publishes", async () => {
     const rev = await org.mkReview(loc);
     const { id } = await approvedReply(org, rev.id);
-    await run(org.owner, "reviewReplies.publish", { id });
     const gets = calls("getReview");
     const writesBefore = calls("updateReply");
     expect(await processReplyPublish(db, id, { client })).toBe("published");
@@ -815,7 +808,6 @@ describe("publish-time conflict check (0a)", () => {
     const { id, body } = await approvedReply(org, rev.id);
     const uiEdit = `Edited in the Google UI ${uniq()}`;
     mock.updateReview(rev.googleReviewName, { reply: uiEdit });
-    await run(org.owner, "reviewReplies.publish", { id });
     const before = calls("updateReply");
     expect(await processReplyPublish(db, id, { client })).toBe("conflict");
     expect(calls("updateReply")).toBe(before);
@@ -856,7 +848,6 @@ describe("publish-time conflict check (0a)", () => {
       reply: same,
       updateTime: new Date(Date.now() + 60_000).toISOString(),
     });
-    await run(org.owner, "reviewReplies.publish", { id });
     const before = calls("updateReply");
     expect(await processReplyPublish(db, id, { client })).toBe("conflict");
     expect(calls("updateReply")).toBe(before);
@@ -866,7 +857,6 @@ describe("publish-time conflict check (0a)", () => {
     const rev = await org.mkReview(loc);
     const { id } = await approvedReply(org, rev.id);
     mock.updateReview(rev.googleReviewName, { reply: `Added in UI ${uniq()}` });
-    await run(org.owner, "reviewReplies.publish", { id });
     const before = calls("updateReply");
     expect(await processReplyPublish(db, id, { client })).toBe("conflict");
     expect(calls("updateReply")).toBe(before);
@@ -877,7 +867,6 @@ describe("publish-time conflict check (0a)", () => {
     const rev = await org.mkReview(loc, { reply: `Original ${uniq()}` });
     const { id } = await approvedReply(org, rev.id);
     mock.updateReview(rev.googleReviewName, { reply: null });
-    await run(org.owner, "reviewReplies.publish", { id });
     const before = calls("updateReply");
     expect(await processReplyPublish(db, id, { client })).toBe("conflict");
     expect(calls("updateReply")).toBe(before);
@@ -900,7 +889,6 @@ describe("publish-time conflict check (0a)", () => {
     const { id, body } = await approvedReply(org, rev.id);
     // Google applied our write (whitespace differs) but we never recorded it.
     mock.updateReview(rev.googleReviewName, { reply: `  ${body}\n` });
-    await run(org.owner, "reviewReplies.publish", { id });
     const before = calls("updateReply");
     expect(await processReplyPublish(db, id, { client })).toBe("published");
     expect(calls("updateReply")).toBe(before);
@@ -918,7 +906,6 @@ describe("publish-time conflict check (0a)", () => {
   it("a getReview failure fails the reply (4xx) without writing; a transient error is rethrown", async () => {
     const rev = await org.mkReview(loc);
     const { id } = await approvedReply(org, rev.id);
-    await run(org.owner, "reviewReplies.publish", { id });
     const before = calls("updateReply");
     mock.failNext(1, () => new GoogleApiError(404, { error: "gone" }), "getReview");
     expect(await processReplyPublish(db, id, { client })).toBe("failed");
@@ -927,7 +914,6 @@ describe("publish-time conflict check (0a)", () => {
 
     const rev2 = await org.mkReview(loc);
     const b = await approvedReply(org, rev2.id);
-    await run(org.owner, "reviewReplies.publish", { id: b.id });
     mock.failNext(1, () => new Error("socket hang up"), "getReview");
     await expect(processReplyPublish(db, b.id, { client })).rejects.toThrow("socket hang up");
     expect((await rowOf(b.id)).status).toBe("approved");
@@ -939,7 +925,6 @@ describe("publish-time conflict check (0a)", () => {
     const readOnly = new ThrottledGoogleClient(new ReadOnlyGoogleClient(mock), db);
     const rev = await org.mkReview(loc);
     const { id } = await approvedReply(org, rev.id);
-    await run(org.owner, "reviewReplies.publish", { id });
     expect(await processReplyPublish(db, id, { client: readOnly })).toBe("failed");
     expect(await rowOf(id)).toMatchObject({
       status: "failed",
@@ -1074,8 +1059,7 @@ describe("H2 warn mode through the reply flow (0b)", () => {
       acknowledgeWarnings: true,
     });
     expect(second.outcome).toBe("pending_approval");
-    await run(org.manager, "reviewReplies.approve", { id: reply.id });
-    await run(org.owner, "reviewReplies.publish", { id: reply.id, acknowledgeWarnings: true });
+    await run(org.manager, "reviewReplies.approve", { id: reply.id }); // approving queues the post; the warnings were acknowledged at submit
     expect(await processReplyPublish(db, reply.id, { client })).toBe("published");
   });
 
@@ -1085,7 +1069,6 @@ describe("H2 warn mode through the reply flow (0b)", () => {
     const rev = await org.mkReview(loc);
     const a = await approvedReply(org, rev.id, named());
     useHipaa("warn");
-    await run(org.owner, "reviewReplies.publish", { id: a.id });
     const before = writes("updateReply");
     expect(await processReplyPublish(db, a.id, { client })).toBe("failed");
     expect(await rowOf(a.id)).toMatchObject({
@@ -1100,7 +1083,207 @@ describe("H2 warn mode through the reply flow (0b)", () => {
     const rev2 = await org.mkReview(loc);
     const b = await approvedReply(org, rev2.id, named());
     useHipaa("block");
-    await run(org.owner, "reviewReplies.publish", { id: b.id, acknowledgeWarnings: true });
     expect(await processReplyPublish(db, b.id, { client })).toBe("blocked");
+  });
+});
+
+describe("OM1: approving posts", () => {
+  let org: Org;
+  let loc: Awaited<ReturnType<Org["mkLoc"]>>;
+  beforeAll(async () => {
+    org = await makeOrg();
+    loc = await org.mkLoc(org.a);
+  });
+  const pending = async (reviewId: string) => {
+    const { reply } = await run<{ reply: Reply }>(org.owner, "reviewReplies.createDraft", {
+      reviewId,
+      body: `Thank you, ${uniq()}.`,
+    });
+    await run(org.owner, "reviewReplies.submit", { id: reply.id });
+    return reply.id;
+  };
+
+  it("one approve queues exactly one publish job and audits approved and publish_requested", async () => {
+    const rev = await org.mkReview(loc);
+    const id = await pending(rev.id);
+    const r = await run<{ reply: Reply }>(org.owner, "reviewReplies.approve", { id });
+    expect(r.reply).toMatchObject({ status: "approved", publishPending: true });
+    expect((await rowOf(id)).publishRequestedBy).toBe(org.owner.userId);
+    expect(await jobsFor(REPLY_PUBLISH_QUEUE, "replyId", id)).toBe(1);
+    expect(await processReplyPublish(db, id, { client })).toBe("published");
+    const audits = await db
+      .select({ action: auditLog.action })
+      .from(auditLog)
+      .where(and(eq(auditLog.orgId, org.orgId), eq(auditLog.entityId, id)));
+    const names = audits.map((a) => a.action);
+    expect(names).toEqual(expect.arrayContaining(["review_reply.approved", "review_reply.publish_requested"]));
+    expect(names.filter((n) => n === "review_reply.publish_requested")).toHaveLength(1);
+  });
+
+  it("a client approver's approve posts, and a failed reply is retried by an approver", async () => {
+    const rev = await org.mkReview(loc);
+    const id = await pending(rev.id);
+    await run(org.approverA, "reviewReplies.approve", { id });
+    mock.failNext(1, () => new GoogleApiError(400, { error: "bad" }), "updateReply");
+    expect(await processReplyPublish(db, id, { client })).toBe("failed");
+    const retry = await run<{ reply: Reply }>(org.approverA, "reviewReplies.publish", { id });
+    expect(retry.reply).toMatchObject({ status: "approved", publishPending: true, failureReason: null });
+    expect(await processReplyPublish(db, id, { client })).toBe("published");
+  });
+
+  it("OM2: a failed reply (google_http_404, the review is gone) is sent back to draft and leaves the failed list; Google is not called", async () => {
+    const rev = await org.mkReview(loc);
+    const { id } = await approvedReply(org, rev.id);
+    mock.failNext(1, () => new GoogleApiError(404, { error: "gone" }), "getReview");
+    expect(await processReplyPublish(db, id, { client })).toBe("failed");
+    const calls = (method: string) => mock.calls.filter((c) => c.method === method).length;
+    const before = calls("updateReply");
+    const back = await run<{ reply: Reply }>(org.approverA, "reviewReplies.reject", { id, reason: "Taken off the failed list" });
+    expect(back.reply.status).toBe("draft");
+    expect(await rowOf(id)).toMatchObject({ status: "draft", failureReason: null, approvedBy: null, publishRequestedAt: null });
+    expect(calls("updateReply")).toBe(before);
+    const failedQueue = await run<{ items: { reply: Reply }[] }>(org.approverA, "reviewReplies.listQueue", { status: "failed" });
+    expect(failedQueue.items.some((i) => i.reply.id === id)).toBe(false);
+    // The audit row says it was a failed reply and why it was safe.
+    const [aud] = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.entityId, id), eq(auditLog.action, "review_reply.rejected")));
+    expect(aud!.after).toMatchObject({ wasFailed: true, failureReason: "google_http_404", sentBackBecause: "failure_code" });
+    // Only a person who may approve can do it, and the list says so.
+    const rev2 = await org.mkReview(loc);
+    const b = await approvedReply(org, rev2.id);
+    mock.failNext(1, () => new GoogleApiError(404, { error: "gone" }), "getReview");
+    expect(await processReplyPublish(db, b.id, { client })).toBe("failed");
+    expect(await codeOf(run(org.viewerA, "reviewReplies.reject", { id: b.id, reason: "no" }))).toBeTruthy();
+    const listed = await run<{ revisions: Reply[] }>(org.approverA, "reviewReplies.list", { reviewId: rev2.id });
+    expect(listed.revisions[0]!.can).toMatchObject({ reject: true, publish: true });
+  });
+
+  it("OM2: a failed reply whose send may have reached Google (publish_lost, unexpected_error) is sent back only after a completed review sync that shows no reply, even a sync that changed nothing", async () => {
+    const mk = async (reason: string) => {
+      const rev = await org.mkReview(loc);
+      const { id } = await approvedReply(org, rev.id);
+      // It failed a minute ago. The review row itself was last touched long before (a sync that changes nothing never touches it).
+      await db.update(reviewReplies).set({ status: "failed", failureReason: reason, updatedAt: new Date(Date.now() - 60_000) }).where(eq(reviewReplies.id, id));
+      await db.update(reviews).set({ replyComment: null, syncedAt: new Date(Date.now() - 86_400_000) }).where(eq(reviews.id, rev.id));
+      return { id, reviewId: rev.id };
+    };
+    const ago = (ms: number) => new Date(Date.now() - ms);
+    const sync = (v: { createdAt: Date; finishedAt: Date; status?: "done" | "failed"; truncated?: boolean }) =>
+      db.insert(reviewSyncs).values({ orgId: loc.orgId, locationId: loc.id, status: v.status ?? "done", createdAt: v.createdAt, finishedAt: v.finishedAt, counts: { fetched: 0, inserted: 0, updated: 0, truncated: v.truncated ?? false } }).returning();
+    const send = () => run(org.approverA, "reviewReplies.reject", { id: a.id, reason: "drop" });
+    const a = await mk("publish_lost");
+    // The last completed sync is older than the failure: nothing proves Google has no reply.
+    await sync({ createdAt: ago(7_200_000), finishedAt: ago(3_600_000) });
+    expect(await codeOf(send())).toBe("CONFLICT");
+    // A sync REQUESTED before the failure but FINISHED after it (its fetch may have run during the publish) does not count.
+    await sync({ createdAt: ago(120_000), finishedAt: new Date() });
+    expect(await codeOf(send())).toBe("CONFLICT");
+    // A sync that failed, or was truncated (did not see every review), does not count.
+    await sync({ createdAt: ago(10_000), finishedAt: new Date(), status: "failed" });
+    await sync({ createdAt: ago(10_000), finishedAt: new Date(), truncated: true });
+    expect(await codeOf(send())).toBe("CONFLICT");
+    // A complete sync requested after the failure that found a reply on Google: do not drop it.
+    await sync({ createdAt: ago(5_000), finishedAt: new Date() });
+    await db.update(reviews).set({ replyComment: "Already there" }).where(eq(reviews.id, a.reviewId));
+    expect(await codeOf(send())).toBe("CONFLICT");
+    // The same sync with no reply on the review (it changed nothing, so the row was not touched): safe.
+    await db.update(reviews).set({ replyComment: null }).where(eq(reviews.id, a.reviewId));
+    await send();
+    expect((await rowOf(a.id)).status).toBe("draft");
+    const [aud] = await db.select().from(auditLog).where(and(eq(auditLog.entityId, a.id), eq(auditLog.action, "review_reply.rejected")));
+    expect(aud!.after).toMatchObject({ wasFailed: true, failureReason: "publish_lost", sentBackBecause: "synced_review_has_no_reply" });
+  });
+
+  it("legacy: an approved reply that was never queued is posted by publish, or sent back to draft; a queued one cannot be sent back", async () => {
+    const mkLegacy = async () => {
+      const rev = await org.mkReview(loc);
+      const id = await pending(rev.id);
+      await db.update(reviewReplies).set({ status: "approved", approvedBy: org.manager.userId, approvedAt: new Date() }).where(eq(reviewReplies.id, id));
+      return id;
+    };
+    const a = await mkLegacy();
+    expect((await run<{ revisions: Reply[] }>(org.approverA, "reviewReplies.list", { reviewId: (await rowOf(a)).reviewId })).revisions[0]).toMatchObject({ publishPending: false });
+    const back = await run<{ reply: Reply }>(org.approverA, "reviewReplies.reject", { id: a, reason: "Sent back before posting" });
+    expect(back.reply.status).toBe("draft");
+    expect(await rowOf(a)).toMatchObject({ approvedBy: null, approvedAt: null });
+
+    const b = await mkLegacy();
+    const posted = await run<{ reply: Reply }>(org.approverA, "reviewReplies.publish", { id: b });
+    expect(posted.reply.publishPending).toBe(true);
+    expect(await codeOf(run(org.approverA, "reviewReplies.reject", { id: b, reason: "too late" }))).toBe("CONFLICT");
+    expect(await processReplyPublish(db, b, { client })).toBe("published");
+  });
+
+  it("submit with approveNow posts in one step and asks nobody to approve; a token and a client approver are refused", async () => {
+    const mine = async () => (await db.select().from(notifications).where(eq(notifications.orgId, org.orgId))).length;
+    const rev = await org.mkReview(loc);
+    const { reply } = await run<{ reply: Reply }>(org.owner, "reviewReplies.createDraft", { reviewId: rev.id, body: `Thank you, ${uniq()}.` });
+    const token = { ...org.owner, surface: "mcp" as const, actorType: "api_token" as const };
+    expect(await codeOf(run(token, "reviewReplies.submit", { id: reply.id, approveNow: true }))).toBe("FORBIDDEN");
+    expect((await rowOf(reply.id)).status).toBe("draft");
+    const before = await mine();
+    const out = await run<SubmitOut>(org.owner, "reviewReplies.submit", { id: reply.id, approveNow: true });
+    expect(out).toMatchObject({ outcome: "approved", publishQueued: true });
+    expect(out.reply.publishPending).toBe(true);
+    expect(await mine()).toBe(before); // the client approver was not emailed or notified
+    expect(await jobsFor(REPLY_PUBLISH_QUEUE, "replyId", reply.id)).toBe(1);
+    const names = (await db.select({ action: auditLog.action }).from(auditLog).where(and(eq(auditLog.orgId, org.orgId), eq(auditLog.entityId, reply.id)))).map((a) => a.action);
+    expect(names).toEqual(expect.arrayContaining(["review_reply.submitted", "review_reply.approved", "review_reply.publish_requested"]));
+    // a plain submit still notifies the approver (the canary: the count moves)
+    const rev2 = await org.mkReview(loc);
+    const d2 = await run<{ reply: Reply }>(org.owner, "reviewReplies.createDraft", { reviewId: rev2.id, body: `Thanks, ${uniq()}.` });
+    await run(org.owner, "reviewReplies.submit", { id: d2.reply.id });
+    expect(await mine()).toBeGreaterThan(before);
+    // someone who cannot approve may not ask for approveNow (viewer cannot draft at all)
+    const rev3 = await org.mkReview(loc);
+    const d3 = await run<{ reply: Reply }>(org.owner, "reviewReplies.createDraft", { reviewId: rev3.id, body: `Thanks, ${uniq()}.` });
+    expect(await codeOf(run(org.approverA, "reviewReplies.submit", { id: d3.reply.id, approveNow: true }))).toBe("FORBIDDEN");
+  });
+
+  it("deleting a published reply stays with owner, admin and manager", async () => {
+    const rev = await org.mkReview(loc);
+    const id = await pending(rev.id);
+    await run(org.approverA, "reviewReplies.approve", { id });
+    await processReplyPublish(db, id, { client });
+    expect(await codeOf(run(org.approverA, "reviewReplies.deletePublished", { reviewId: rev.id }))).toBe("FORBIDDEN");
+    expect(await codeOf(run(org.manager, "reviewReplies.deletePublished", { reviewId: rev.id }))).toBe("no error");
+  });
+
+  it("workspaceSettings: a star rule means automatic posting; autoPublish false without a rule turns the rule off", async () => {
+    const on = await run<{ autoApproveMinStars: number | null; autoPublish: boolean }>(org.owner, "workspaceSettings.update", { workspaceId: org.a, autoApproveMinStars: 5 });
+    expect(on).toMatchObject({ autoApproveMinStars: 5, autoPublish: true });
+    const off = await run<{ autoApproveMinStars: number | null; autoPublish: boolean }>(org.owner, "workspaceSettings.update", { workspaceId: org.a, autoPublish: false });
+    expect(off).toMatchObject({ autoApproveMinStars: null, autoPublish: false });
+    expect(await codeOf(run(org.owner, "workspaceSettings.update", { workspaceId: org.a, autoApproveMinStars: 4, autoPublish: false }))).toBe("INVALID_INPUT");
+    expect(await run<{ autoApproveMinStars: number | null }>(org.owner, "workspaceSettings.get", { workspaceId: org.a })).toMatchObject({ autoApproveMinStars: null });
+    const stray = await run<{ autoApproveMinStars: number | null; autoPublish: boolean }>(org.owner, "workspaceSettings.update", { workspaceId: org.a, autoPublish: true });
+    expect(stray).toMatchObject({ autoApproveMinStars: null, autoPublish: false });
+  });
+});
+
+describe("OM1: a queued reply whose job vanished", () => {
+  it("is failed after the stuck window so it can be retried; one with a live job or a recent request is left alone", async () => {
+    const org = await makeOrg();
+    const loc = await org.mkLoc(org.a);
+    const mk = async () => {
+      const rev = await org.mkReview(loc);
+      return (await approvedReply(org, rev.id)).id; // approving queued a job
+    };
+    const lost = await mk();
+    const alive = await mk();
+    const recent = await mk();
+    const old = new Date(Date.now() - 7 * 3_600_000);
+    for (const id of [lost, alive]) await db.update(reviewReplies).set({ publishRequestedAt: old }).where(eq(reviewReplies.id, id));
+    await sql`delete from pgboss.job where name = ${REPLY_PUBLISH_QUEUE} and data->>'replyId' = ${lost}`; // the job vanished
+    const failed = await sweepStuckReplies(db, {});
+    expect(failed).toBeGreaterThanOrEqual(1);
+    expect(await rowOf(lost)).toMatchObject({ status: "failed", failureReason: "publish_lost" });
+    expect((await rowOf(alive)).status).toBe("approved"); // its job is still waiting
+    expect((await rowOf(recent)).status).toBe("approved"); // not old enough
+    // and it can be retried
+    const retry = await run<{ reply: Reply }>(org.manager, "reviewReplies.publish", { id: lost });
+    expect(retry.reply.publishPending).toBe(true);
   });
 });

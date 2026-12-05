@@ -46,7 +46,7 @@ describe("row texts", () => {
     expect(triggerText({ trigger: "schedule", requestedByName: null })).toBe("schedule");
     expect(triggerText({ trigger: "manual", requestedByName: "Priya" })).toBe("manual · Priya");
     expect(triggerText({ trigger: "manual", requestedByName: null })).toBe("manual");
-    expect(statusWait("queued")).toBe("Waiting for the worker");
+    expect(statusWait("queued")).toBe("Starting, this takes up to a minute");
     expect(statusWait("running")).toBe("Building the PDF");
     expect(statusWait("done")).toBeNull();
     expect(runErrorText("pdf_too_large", MB5)).toBe("pdf_too_large: PDF over the 5 MB size cap");

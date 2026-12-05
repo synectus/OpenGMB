@@ -88,7 +88,7 @@ export function resolvedLine(
 }
 
 export const revertLine = (status: string) =>
-  `Revert change set: ${statusWords(status)}${status === "queued" ? " · Waiting for the worker" : ""}`;
+  `Revert change set: ${statusWords(status)}${status === "queued" ? " · Sending to Google, up to a minute" : ""}`;
 
 const REVERT_TONE: Record<string, Tone> = {
   pending_approval: "warn",

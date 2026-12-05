@@ -160,13 +160,15 @@ describe("targetRows", () => {
         target({ status: "published", googlePostName: "g/1", publishedAt: "2026-10-06T14:00:05.000Z" }),
         target({ id: "t2", locationId: "l2", status: "pending" }),
         target({ id: "t3", locationId: "l3", status: "failed", error: "connection_removed" }),
+        target({ id: "t4", locationId: "l4", status: "failed", error: "zz_new_code" }),
       ],
     });
     const rows = targetRows(p, utc);
-    expect(rows.map((r) => r.status)).toEqual(["published", "publishing", "failed"]);
+    expect(rows[3]!.reason).toBe("Something went wrong (ref zz_new_code)"); // never the bare code
+    expect(rows.map((r) => r.status)).toEqual(["published", "publishing", "failed", "failed"]);
     expect(rows[0]!.occurrence).toBe("1 · 2026-10-06 14:00");
     expect(rows[0]!.googleHref).toBe("/posts?view=google&loc=l1");
-    expect(rows[2]!.reason).toBe("Reconnect Google in Settings");
+    expect(rows[2]!.reason).toBe("The Google connection was removed, so nothing was sent.");
     expect(rows[1]!.googleHref).toBeNull();
   });
 });
@@ -234,7 +236,7 @@ describe("cardState: every state on the PostStates board", () => {
   });
   it("12 publishing", () => {
     expect(ok(post({ status: "publishing" })).note).toEqual({
-      text: "Sending: waiting for the worker.",
+      text: "Sending to Google. This takes up to a minute.",
       tone: "info",
     });
   });
@@ -310,7 +312,7 @@ describe("describeSchedule", () => {
       "Sends 2026-11-07 15:00 UTC to 3 locations. A send can be up to a minute late.",
     );
     expect(describeSchedule(tEn, { ...base, mode: "now" }, utc)).toBe(
-      "Sends as soon as the worker picks it up, to 3 locations. A send can be up to a minute late.",
+      "Sends within a minute, to 3 locations. A send can be up to a minute late.",
     );
     expect(describeSchedule(tEn, { ...base, at: "" }, utc)).toBeNull();
   });
@@ -428,7 +430,7 @@ describe("scheduleInput (the composer's fields to the action input)", () => {
     });
   });
   it("now needs no time; a missing start or end date is an error", () => {
-    expect(scheduleInput(tEn, { ...f, mode: "now", at: "" }, "p1", "UTC")).toEqual({ input: { id: "p1" } });
+    expect(scheduleInput(tEn, { ...f, mode: "now", at: "" }, "p1", "UTC")).toEqual({ input: { id: "p1", sendNow: true } });
     expect(scheduleInput(tEn, { ...f, at: "" }, "p1", "UTC")).toEqual({ error: "Pick a start date and time." });
     expect(scheduleInput(tEn, { ...f, mode: "recurring", ends: "until" }, "p1", "UTC")).toEqual({ error: "Pick an end date." });
   });

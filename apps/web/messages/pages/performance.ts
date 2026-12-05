@@ -81,7 +81,7 @@ export default namespace({
     // components/performance-refresh.tsx
     refresh: "Refresh from Google",
     fetching: "Fetching from Google...",
-    waiting: "Waiting for the worker. The page updates when {months} months are loaded.",
+    waiting: "Loading {months} months of data from Google. The page updates when it is ready.",
     refreshFailed: "Refresh failed: {detail}",
     // components/line-chart.tsx
     chartDescription: "{label} per day from {from} to {to}: {total} in total, busiest day {peakDate} with {peakValue}.",
@@ -197,7 +197,7 @@ export default namespace({
     inactive: "निष्क्रिय",
     refresh: "Google से रिफ़्रेश करें",
     fetching: "Google से लाया जा रहा है...",
-    waiting: "वर्कर का इंतज़ार है। {months} महीनों का डेटा आने पर पेज अपडेट हो जाएगा।",
+    waiting: "Google से {months} महीनों का डेटा लोड हो रहा है। तैयार होने पर पेज अपडेट हो जाएगा।",
     refreshFailed: "रिफ़्रेश नहीं हो सका: {detail}",
     chartDescription: "{from} से {to} तक प्रतिदिन {label}: कुल {total}, सबसे व्यस्त दिन {peakDate} ({peakValue})।",
     chartDashed: "बिंदीदार रेखा पिछली अवधि है।",
@@ -312,7 +312,7 @@ export default namespace({
     inactive: "Inactiva",
     refresh: "Actualizar desde Google",
     fetching: "Obteniendo de Google...",
-    waiting: "Esperando al proceso en segundo plano. La página se actualiza cuando se carguen {months} meses.",
+    waiting: "Cargando {months} meses de datos de Google. La página se actualiza cuando esté lista.",
     refreshFailed: "No se pudo actualizar: {detail}",
     chartDescription: "{label} por día del {from} al {to}: {total} en total, día con más actividad {peakDate} con {peakValue}.",
     chartDashed: "La línea discontinua es el periodo anterior.",
