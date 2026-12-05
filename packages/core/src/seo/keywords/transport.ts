@@ -1,11 +1,12 @@
-import { DFS_ERROR_CLASSES } from "../../config/geogrid";
+import { DATAFORSEO_ENDPOINTS, DFS_ERROR_CLASSES } from "../../config/geogrid";
 import { SEO_ENDPOINTS, SEO_KEYWORDS, SEO_PRICES } from "../../config/seo";
 import { DfsAccountError, DfsHttpError, DfsRetryableError } from "../../geogrid/drivers/errors";
 import { dataForSeoBaseUrl, platformDataForSeoCredentials } from "../../geogrid/drivers/source";
 import type { DfsCredentials } from "../../geogrid/drivers/fixtures";
 import type { LabsItem } from "../ported/openseo/labs-items";
 import { parseSerpTaskGet } from "../../geogrid/drivers/dataforseo";
-import { serpFixtureItems, type DfsTaskGetResponse } from "../../geogrid/drivers/fixtures";
+import { serpLivePages } from "../runs/estimate";
+import { fixtureGotoConvert, serpFixtureItems, type DfsTaskGetResponse } from "../../geogrid/drivers/fixtures";
 import type { RankedResult } from "../../geogrid/drivers/types";
 import { fixtureDomainOverview, fixtureRankedKeywords, fixtureRelevantPages } from "../sites/fixtures";
 import { fixtureCompetitorsDomain, fixtureDomainIntersection } from "../competitors/fixtures";
@@ -43,6 +44,8 @@ export type SeoRunTransport = KeywordTransport & {
     depth: number;
     target?: { name: string; domain: string | null };
   }): Promise<{ results: RankedResult[]; costUsd: number }>;
+  /** FX4: the provider's free goto_url_converter (see DataForSeoTransport.gotoConvert). Left out by a transport that must not call it. */
+  gotoConvert?(urls: string[]): Promise<{ result: unknown; costUsd?: number }>;
   /** One Labs Live call about a domain (SEO5). Never asks for clickstream data (it doubles the price). */
   labsDomain(kind: LabsDomainKind, q: LabsDomainQuery): Promise<{ result: unknown; costUsd: number }>;
   /** SEO6: Labs competitors_domain, Live. `result` is `tasks[0].result[0]`, parsed by seo/competitors/map.ts. */
@@ -71,14 +74,14 @@ export function liveKeywordTransport(opts: { fetch?: typeof fetch; credentials?:
   const doFetch = opts.fetch ?? globalThis.fetch;
   const credentials = opts.credentials ?? platformDataForSeoCredentials;
 
-  async function call(path: string, body: unknown | null): Promise<{ task: NonNullable<Envelope["tasks"]>[number]; cost: number | null }> {
+  async function call(path: string, body: unknown | null, timeoutMs: number = SEO_KEYWORDS.timeoutMs): Promise<{ task: NonNullable<Envelope["tasks"]>[number]; cost: number | null }> {
     const creds = await credentials();
     if (!creds) throw new Error("DataForSEO login and password are not set");
     const res = await doFetch(`${dataForSeoBaseUrl()}${path}`, {
       method: body === null ? "GET" : "POST",
       headers: { authorization: `Basic ${Buffer.from(`${creds.login}:${creds.password}`).toString("base64")}`, "content-type": "application/json" },
       ...(body === null ? {} : { body: JSON.stringify([body]) }),
-      signal: AbortSignal.timeout(SEO_KEYWORDS.timeoutMs),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const json = (await res.json().catch(() => null)) as Envelope | null;
     if (res.status === 401 || res.status === 402) throw new DfsAccountError(res.status, json?.status_message ?? "");
@@ -130,11 +133,19 @@ export function liveKeywordTransport(opts: { fetch?: typeof fetch; credentials?:
         language_code: q.languageCode,
         device: q.device,
         depth: q.depth,
+        // FX4: Google serves scrapers altered ("poisoned") pages that leave out sites that really rank; the provider repairs them for one more page.
+        resolve_poisoned_results: true,
       });
       // call() has checked the task code is 20000; parseSerpTaskGet reads the same envelope as the rank tracker's task_get.
       const results = parseSerpTaskGet({ tasks: [{ id: "live", status_code: OK, status_message: "Ok.", cost: cost ?? 0, result: task.result as never }] } as unknown as DfsTaskGetResponse);
       // No reported cost: count the configured price (per page of 10) so platform-cap accounting is never skipped.
-      return { results, costUsd: cost ?? SEO_PRICES.serpLive.perPageUsd * Math.ceil(q.depth / SEO_PRICES.serpLive.resultsPerPage) };
+      return { results, costUsd: cost ?? SEO_PRICES.serpLive.perPageUsd * serpLivePages(q.depth) };
+    },
+    async gotoConvert(urls) {
+      // Free, one call, no retry, a short timeout of its own (FX4).
+      const { gotoConverter } = DATAFORSEO_ENDPOINTS;
+      const { task, cost } = await call(gotoConverter.path, { goto_urls: urls }, Math.min(SEO_KEYWORDS.timeoutMs, gotoConverter.timeoutMs));
+      return { result: task.result, costUsd: cost ?? 0 };
     },
     async labsDomain(kind, q) {
       const path = kind === "overview" ? SEO_ENDPOINTS.labsDomainOverview : kind === "ranked_keywords" ? SEO_ENDPOINTS.labsRankedKeywords : SEO_ENDPOINTS.labsRelevantPages;
@@ -192,6 +203,7 @@ export function liveKeywordTransport(opts: { fetch?: typeof fetch; credentials?:
 export function fixtureKeywordTransport(): SeoRunTransport {
   return {
     fixture: true,
+    gotoConvert: fixtureGotoConvert,
     async labs(kind, q) {
       const { seed, items } = fixtureLabsItems(kind, q.seed, q.limit);
       return { items: [...(seed ? [seed] : []), ...items], costUsd: 0 };

@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { DATAFORSEO_ENDPOINTS } from "../../config/geogrid";
 import { DfsAccountError, DfsHttpError, DfsRetryableError } from "./errors";
 import { liveDataForSeoTransport } from "./live-dataforseo";
 import { rankSource } from "./source";
@@ -125,5 +126,38 @@ describe("rankSource", () => {
     ).toBe("sandbox");
     expect(rankSource({ DATAFORSEO_LOGIN: "l" })).toBe("fixture");
     expect(rankSource({ DATAFORSEO_LOGIN: "l", DATAFORSEO_PASSWORD: "p", DATAFORSEO_API_BASE: "https://evil.example" })).toBe("live");
+  });
+});
+
+describe("FX4: gotoConvert on the live rank transport", () => {
+  const body = (task: object, top = 20000) => JSON.stringify({ status_code: top, tasks: [task] });
+  const make = (fetchImpl: typeof fetch) => liveDataForSeoTransport({ baseUrl: "https://api.example.test", credentials: async () => ({ login: "own@x.test", password: "pw" }), fetch: fetchImpl, timeoutMs: 30_000 });
+  it("posts [{ goto_urls }] to the converter path with the given credentials and returns result and cost", async () => {
+    const seen: { url: string; headers: Record<string, string>; body: unknown; signal: AbortSignal | null | undefined }[] = [];
+    const t = make((async (url: string, init: RequestInit) => {
+      seen.push({ url: String(url), headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)), signal: init.signal });
+      return new Response(body({ status_code: 20000, cost: 0, result: [{ goto: "g", url: "https://a.example/" }] }));
+    }) as unknown as typeof fetch);
+    const r = await t.gotoConvert!(["g"]);
+    expect(seen[0]!.url).toBe("https://api.example.test/v3/appendix/goto_url_converter");
+    expect(seen[0]!.body).toEqual([{ goto_urls: ["g"] }]);
+    expect(seen[0]!.headers.authorization).toBe(`Basic ${Buffer.from("own@x.test:pw").toString("base64")}`);
+    expect(seen[0]!.signal).toBeInstanceOf(AbortSignal); // the 3 second timeout is applied
+    expect(r).toEqual({ result: [{ goto: "g", url: "https://a.example/" }], costUsd: 0 });
+  });
+  it("an envelope code other than 20000 throws; so does a task code other than 20000; HTTP 402 is an account error", async () => {
+    await expect(make((async () => new Response(body({ status_code: 20000, result: [] }, 50000))) as unknown as typeof fetch).gotoConvert!(["g"])).rejects.toThrow();
+    await expect(make((async () => new Response(body({ status_code: 40501, result: null }))) as unknown as typeof fetch).gotoConvert!(["g"])).rejects.toThrow();
+    await expect(make((async () => new Response("{}", { status: 402 })) as unknown as typeof fetch).gotoConvert!(["g"])).rejects.toBeInstanceOf(DfsAccountError);
+  });
+  it("the timeout is the converter's own short one, not the transport's 30 seconds", async () => {
+    expect(DATAFORSEO_ENDPOINTS.gotoConverter.timeoutMs).toBe(3_000);
+    const spy = vi.spyOn(AbortSignal, "timeout");
+    try {
+      await make((async () => new Response(body({ status_code: 20000, result: [] }))) as unknown as typeof fetch).gotoConvert!(["g"]);
+      expect(spy).toHaveBeenCalledWith(3_000);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

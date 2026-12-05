@@ -40,7 +40,7 @@ export function liveDataForSeoTransport(opts: LiveDataForSeoOptions): DataForSeo
   const doFetch = opts.fetch ?? globalThis.fetch;
   const timeoutMs = opts.timeoutMs ?? 30_000;
 
-  async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; json: unknown }> {
+  async function call(method: "GET" | "POST", path: string, body?: unknown, ms = timeoutMs): Promise<{ status: number; json: unknown }> {
     const creds = await opts.credentials();
     if (!creds) throw new Error("DataForSEO login and password are not set");
     const res = await doFetch(`${opts.baseUrl}${path}`, {
@@ -50,7 +50,7 @@ export function liveDataForSeoTransport(opts: LiveDataForSeoOptions): DataForSeo
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(ms),
     });
     const json = await res.json().catch(() => null);
     return { status: res.status, json };
@@ -85,6 +85,16 @@ export function liveDataForSeoTransport(opts: LiveDataForSeoOptions): DataForSeo
     async taskPost(items, product: DfsProduct = "maps"): Promise<DfsTaskPostResponse> {
       const path = product === "organic" ? DATAFORSEO_ENDPOINTS.serpTaskPost : DATAFORSEO_ENDPOINTS.taskPost;
       return checked(await call("POST", path, items)) as DfsTaskPostResponse;
+    },
+    async gotoConvert(urls) {
+      // Free, no retry, a short timeout of its own: a slow converter must not hold up a collect.
+      const { gotoConverter } = DATAFORSEO_ENDPOINTS;
+      const json = checked(await call("POST", gotoConverter.path, [{ goto_urls: urls }], Math.min(timeoutMs, gotoConverter.timeoutMs))) as {
+        tasks?: { status_code?: number; cost?: number; result?: unknown }[];
+      } | null;
+      const task = json?.tasks?.[0];
+      if (!task || task.status_code !== 20000) throw new DfsHttpError(task?.status_code ?? 0);
+      return { result: task.result, costUsd: typeof task.cost === "number" ? task.cost : 0 };
     },
     async taskGet(id, product: DfsProduct = "maps"): Promise<DfsTaskGetResponse> {
       const path = product === "organic" ? DATAFORSEO_ENDPOINTS.serpTaskGet : DATAFORSEO_ENDPOINTS.taskGet;

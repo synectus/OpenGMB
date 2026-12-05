@@ -26,9 +26,17 @@ export const SEO_PRICES = {
     /** Google Organic SERP API, Live mode: USD per SERP page of 10 results (depth above 10 adds one page per 10). */
     perPageUsd: 0.002,
     resultsPerPage: 10,
+    /**
+     * FX4: the Live results check sends resolve_poisoned_results, which "adds a fixed charge equivalent to one extra SERP page per task, whether or
+     * not altered results are detected" (provider announcement 2026-11-17; task_post docs: "the cost of the task is increased by the price of one
+     * SERP page"). The pricing page lists Live at $0.002 per SERP and each extra page at the same price (read 2026-11-22), so a check is
+     * ceil(depth / 10) + this many pages: an upper bound, never an undercharge.
+     */
+    poisonedExtraPages: 1,
+    poisonedSourceUrl: "https://docs.dataforseo.com/v3/serp/google/organic/task_post/",
     sourceUrl: "https://dataforseo.com/pricing/serp/google-organic-serp-api",
     docsUrl: "https://docs.dataforseo.com/v3/serp/google/organic/live/advanced/",
-    verifiedOn: "2026-11-13",
+    verifiedOn: "2026-11-22",
   },
 } as const;
 

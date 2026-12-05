@@ -105,6 +105,31 @@ export const DATAFORSEO_ENDPOINTS = {
   /** Keyword rank (K4), verified 2026-10-24: https://docs.dataforseo.com/v3/serp/google/organic/task_post/ and .../organic/task_get/advanced/ */
   serpTaskPost: "/v3/serp/google/organic/task_post",
   serpTaskGet: "/v3/serp/google/organic/task_get/advanced/", // + task id
+  /**
+   * FX4: turns google.com/goto links into the real page. Free (not billed), at most `maxLinks` per request. Path, request and answer shape as
+   * used by the public reference project and relayed in the provider's 2026-11-17 announcement; the docs page itself could not be fetched
+   * on 2026-11-22 (404 at /v3/appendix/goto_url_converter/), so this is marked unverified until read from the docs.
+   */
+  gotoConverter: {
+    /**
+     * Switch for the whole goto converter step (FX4 part A), read by goto-converter.ts. Set it to false to turn part A off if the production
+     * log shows the endpoint missing (`goto_converter_failed kind=http`) or throttled (`kind=timeout`): results are then exactly FX3's.
+     * This is a compile-time constant, not a setting: turning it off needs a commit and a deploy of the worker.
+     */
+    enabled: true,
+    path: "/v3/appendix/goto_url_converter",
+    maxLinks: 100,
+    /**
+     * Short on purpose: the rank collect queue and the SEO runs queue each run one job at a time and are shared by every customer, and the provider
+     * says Google throttles link resolution (up to 40 to 120 seconds per link). A wait of 10 seconds per task would queue other customers' results
+     * behind it, so a slow converter is given up on after 3 seconds (the breadcrumb result stands).
+     */
+    timeoutMs: 3_000,
+    /** After this many failed or timed-out calls in a row the converter is skipped for `breakerMinutes` (per worker process). */
+    breakerFailures: 3,
+    breakerMinutes: 15,
+    billed: false, status: "unverified" as const, verifiedOn: "2026-11-22", sourceUrl: "https://docs.dataforseo.com/v3/appendix/",
+  },
   userData: "/v3/appendix/user_data",
   maxTasksPerPost: 100,
   maxTagChars: 255,

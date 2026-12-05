@@ -204,8 +204,38 @@ describe("SEO2 paid run job", () => {
     expect(value.own).toMatchObject({ organicRank: 1, organicUrl: null });
     expect(value.items.filter((i) => i.kind === "organic").map((i) => i.domain)).toEqual(["synectus.example", "other.example", null]);
     const organic = lines.filter((l) => l.includes("organic_collected"));
-    expect(organic).toEqual([`[seo-runs] run ${run.id} organic_collected items=3 wrapped=3 no_domain=1 google_domain=0 target_found=true from_web=0`]);
+    expect(organic).toEqual([`[seo-runs] run ${run.id} organic_collected items=3 wrapped=3 no_domain=1 google_domain=0 goto_asked=3 goto_resolved=0 target_found=true from_web=0`]);
     expect(organic[0]).not.toMatch(/synectus|plumber/);
+  });
+
+  it("5c. FX4: all items wrapped (the production shape): resolved ones get real websites and pages, the client behind a text breadcrumb is found; unresolved ones keep FX3's result; a failing converter changes nothing else", async () => {
+    const item = (rank: number, breadcrumb: string) => ({ type: "organic", rank_group: rank, rank_absolute: rank, title: `R${rank}`, domain: "google.com", url: `https://www.google.com/goto?url=CAES${rank}`, breadcrumb });
+    const results = () => parseSerpTaskGet({ version: "x", status_code: 20000, status_message: "Ok.", tasks_count: 1, tasks: [{ id: "t", status_code: 20000, status_message: "m", cost: 0, result: [{ keyword: "synectus", type: "organic", items_count: 3, items: [item(1, "230+ comments"), item(2, "https://www.other.example › x"), item(3, "2 years ago")] }] }] } as unknown as DfsTaskGetResponse);
+    const run = async (gotoConvert: SeoRunTransport["gotoConvert"]) => {
+      const { run: r } = await mkSerpAt({ lat: 30.27, lng: -97.74 });
+      await db.update(seoRuns).set({ targetDomain: "synectus.example" }).where(eq(seoRuns.id, r.id));
+      const transport: SeoRunTransport = { ...fixtureKeywordTransport(), serpLive: async () => ({ results: results(), costUsd: 0 }), gotoConvert };
+      const calls: string[][] = [];
+      const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+      try {
+        expect(await runSeoJob(db, r.id, { transport: { ...transport, gotoConvert: gotoConvert && (async (u) => (calls.push(u), gotoConvert(u))) } })).toEqual({ outcome: "done" });
+      } finally {
+        spy.mockRestore();
+      }
+      const done = await reload(r.id);
+      return { done, calls, value: done.result as { items: { rank: number; domain: string | null; url: string | null }[]; own: { organicRank: number | null; organicUrl: string | null } } };
+    };
+    const ok = await run(async (urls) => ({ result: urls.filter((u) => u.endsWith("CAES1") || u.endsWith("CAES2")).map((goto) => ({ goto, url: goto.endsWith("CAES1") ? "https://www.synectus.example/about?srsltid=x" : "https://other.example/real" })) }));
+    expect(ok.calls).toHaveLength(1);
+    expect(ok.value.own).toMatchObject({ organicRank: 1, organicUrl: "https://www.synectus.example/about" });
+    expect(ok.value.items.map((i) => [i.rank, i.domain, i.url])).toEqual([[1, "synectus.example", "https://www.synectus.example/about"], [2, "other.example", "https://other.example/real"], [3, null, null]]);
+    expect(JSON.stringify(ok.done.result)).not.toContain("google.com/goto");
+    const down = await run(async () => { throw new Error("converter down"); });
+    expect(down.calls).toHaveLength(1); // asked once, never retried
+    expect(down.value.own).toMatchObject({ organicRank: null, organicUrl: null });
+    expect(down.value.items.map((i) => [i.domain, i.url])).toEqual([[null, null], ["other.example", null], [null, null]]);
+    expect(down.done.status).toBe("done");
+    expect(Number(down.done.chargedUsd)).toBe(Number(ok.done.chargedUsd));
   });
 
   it("5b. a run requested for a location is searched around its centre and stores the coordinate; with the centre gone it fails at charge 0 and never searches the country", async () => {

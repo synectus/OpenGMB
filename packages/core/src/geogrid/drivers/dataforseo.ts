@@ -16,6 +16,7 @@ import {
   type DfsTag,
   type DfsTaskGetResponse,
 } from "./fixtures";
+import { resolveWrappedResults } from "./goto-converter";
 import { isGoogleRedirect, itemDomain } from "./google-redirect";
 import { DfsAccountError, DfsNotReadyError } from "./errors";
 import type { GridDriver, RankedResult, SubmitResult } from "./types";
@@ -77,7 +78,8 @@ export function parseSerpTaskGet(res: DfsTaskGetResponse): RankedResult[] {
         rating: i.rating?.value ?? null,
         reviewCount: i.rating?.votes_count ?? null,
         domain: itemDomain(i),
-        url: i.url ?? null,
+        url: isGoogleRedirect(i.url) ? null : (i.url ?? null),
+        ...(isGoogleRedirect(i.url) ? { wrapped: true as const, wrappedUrl: i.url! } : {}),
       });
     } else if (i.type === "organic") {
       out.push({
@@ -91,7 +93,7 @@ export function parseSerpTaskGet(res: DfsTaskGetResponse): RankedResult[] {
         domain: itemDomain(i),
         // A redirect link is not the ranking page, and the breadcrumb names only the site: no url is better than a wrapped one.
         url: isGoogleRedirect(i.url) ? null : (i.url ?? null),
-        ...(isGoogleRedirect(i.url) ? { wrapped: true as const } : {}),
+        ...(isGoogleRedirect(i.url) ? { wrapped: true as const, wrappedUrl: i.url! } : {}),
         ...(i.checks?.includes("from_web") ? { fromWeb: true as const } : {}),
       });
     }
@@ -116,6 +118,8 @@ export function createDataForSeoDriver(
   transport: DataForSeoTransport = fixtureDataForSeoTransport(),
   speed: GridSpeed = "standard",
   product: DfsProduct = "maps",
+  /** FX4: false never asks the goto converter (the sandbox host). Default: ask when the transport can. */
+  gotoConverter = true,
 ): GridDriver {
   const serp = product === "organic";
   const unit = serp ? GEOGRID_SPEEDS[speed].perTaskUsd * GEOGRID_SERP.pages : GEOGRID_SPEEDS[speed].perTaskUsd;
@@ -194,7 +198,9 @@ export function createDataForSeoDriver(
     },
     async collect(task) {
       const res = await transport.taskGet(task.ref, product);
-      return serp ? parseSerpTaskGet(res) : parseDataForSeoTaskGet(res);
+      if (!serp) return parseDataForSeoTaskGet(res);
+      // Outside any database transaction (the caller collects first), on the account the task was bought with (the transport's).
+      return resolveWrappedResults(parseSerpTaskGet(res), gotoConverter ? transport.gotoConvert?.bind(transport) : undefined, "geogrid");
     },
   };
 }

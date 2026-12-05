@@ -3,9 +3,12 @@ import { SEO_COMPETITORS, SEO_PLANNER, SEO_PRICES, SEO_SERP, SEO_SITES } from ".
 import { SERP_PARSER_VERSION } from "../../geogrid/drivers/google-redirect";
 import { normalizeSeed } from "../keywords/estimate";
 
-/** DataForSEO cost upper bound (USD, before markup) of one SERP view: one page per 10 results of depth. */
+/** Pages one Live results check is priced at: one per 10 results of depth, plus the page resolve_poisoned_results adds (FX4). */
+export const serpLivePages = (depth: number) => Math.ceil(depth / SEO_PRICES.serpLive.resultsPerPage) + SEO_PRICES.serpLive.poisonedExtraPages;
+
+/** DataForSEO cost upper bound (USD, before markup) of one SERP view: serpLivePages pages. */
 export function serpEstimateUsd(): number {
-  return SEO_PRICES.serpLive.perPageUsd * Math.ceil(SEO_SERP.depth / SEO_PRICES.serpLive.resultsPerPage);
+  return SEO_PRICES.serpLive.perPageUsd * serpLivePages(SEO_SERP.depth);
 }
 
 /** Upper bound of a list refresh: one Labs overview task returning every keyword, plus one Ads task for a city list. */

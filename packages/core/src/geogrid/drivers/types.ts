@@ -42,6 +42,11 @@ export type RankedResult = {
   url?: string | null;
   /** Organic only, set only when true: the link was a Google redirect (the domain comes from the breadcrumb, or is null). */
   wrapped?: true;
+  /** Internal, organic only: the redirect link the parser could not unwrap. Read by the goto resolver and removed before anything is stored. */
+  wrappedUrl?: string;
+  /** Organic only, set only when true: the link was sent to the goto converter / the converter returned the real page. */
+  gotoAsked?: true;
+  gotoResolved?: true;
   /** Organic only, set only when true: the provider restored this result from a poisoned page (checks contains "from_web"). */
   fromWeb?: true;
 };

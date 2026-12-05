@@ -192,7 +192,7 @@ describe("K4: daily positions", () => {
     const organic = lines.filter((l) => l.includes("organic_collected"));
     expect(organic).toHaveLength(runIds.length);
     for (const l of organic) {
-      expect(l).toMatch(/^\[geogrid\] run [0-9a-f-]{36} organic_collected items=\d+ wrapped=1 no_domain=0 google_domain=0 target_found=(true|false) from_web=0$/);
+      expect(l).toMatch(/^\[geogrid\] run [0-9a-f-]{36} organic_collected items=\d+ wrapped=1 no_domain=0 google_domain=0 goto_asked=1 goto_resolved=1 target_found=(true|false) from_web=0$/);
       expect(l).not.toMatch(/dentist|acme/i);
     }
   });

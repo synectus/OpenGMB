@@ -3,9 +3,9 @@ import { normalizeSiteDomain } from "../../seo/sites/domain";
 /**
  * Version of what parseSerpTaskGet produces (the parsed shape and the rules that decide which site a result is credited to).
  * It is part of the live results cache key (serpCacheKey): RAISE IT whenever the parsed shape or the crediting rules change,
- * so results stored by an older parser are never served from the 24 hour cache. 2 = FX3 (redirect-wrapped links unwrapped).
+ * so results stored by an older parser are never served from the 24 hour cache. 2 = FX3 (redirect-wrapped links unwrapped). 3 = FX4 (links resolved by the goto converter; the Live check repairs altered pages).
  */
-export const SERP_PARSER_VERSION = 2;
+export const SERP_PARSER_VERSION = 3;
 
 const GOOGLE_HOST = /^(www\.)?google\.((com?|org)\.)?[a-z]{2,3}$/;
 
@@ -54,12 +54,12 @@ export function itemDomain(item: { domain?: string | null; url?: string | null; 
  */
 export function organicCollectLine(
   runId: string,
-  results: { kind?: string; domain?: string | null; wrapped?: true; fromWeb?: true }[],
+  results: { kind?: string; domain?: string | null; wrapped?: true; fromWeb?: true; gotoAsked?: true; gotoResolved?: true }[],
   targetFound: boolean,
   scope: "geogrid" | "seo-runs" = "geogrid",
 ): string {
   const organic = results.filter((r) => r.kind === "organic");
-  return `[${scope}] run ${runId} organic_collected items=${organic.length} wrapped=${organic.filter((r) => r.wrapped).length} no_domain=${organic.filter((r) => !r.domain).length} google_domain=${organic.filter((r) => isGoogleHost(r.domain)).length} target_found=${targetFound} from_web=${organic.filter((r) => r.fromWeb).length}`;
+  return `[${scope}] run ${runId} organic_collected items=${organic.length} wrapped=${organic.filter((r) => r.wrapped).length} no_domain=${organic.filter((r) => !r.domain).length} google_domain=${organic.filter((r) => isGoogleHost(r.domain)).length} goto_asked=${organic.filter((r) => r.gotoAsked).length} goto_resolved=${organic.filter((r) => r.gotoResolved).length} target_found=${targetFound} from_web=${organic.filter((r) => r.fromWeb).length}`;
 }
 
 /** A ranking page to show or return: a stored redirect link (rows saved before FX3) is not a page, so it is hidden. */

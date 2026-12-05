@@ -86,7 +86,7 @@ export function createDriverRegistry(deps: DriverDeps = {}) {
       const ds = opts.dataSource ?? source();
       const speed = opts.speed ?? "standard";
       // A BYO run talks to DataForSEO as the customer.
-      if (opts.credentials) return createDataForSeoDriver(byoTransport(opts.credentials, ds), speed, product);
+      if (opts.credentials) return createDataForSeoDriver(byoTransport(opts.credentials, ds), speed, product, ds !== "sandbox");
       if (ds === "fixture") return (product === "organic" ? fixtureSerp : fixtureRank)[speed];
       const key = `${product}:${ds}:${speed}`;
       let d = liveRank.get(key);
@@ -94,7 +94,7 @@ export function createDriverRegistry(deps: DriverDeps = {}) {
         const baseUrl = hostFor(ds);
         const transport = deps.liveDataForSeo?.(baseUrl);
         if (!transport) throw new Error("No live DataForSEO transport is configured");
-        d = createDataForSeoDriver(transport, speed, product);
+        d = createDataForSeoDriver(transport, speed, product, ds !== "sandbox");
         liveRank.set(key, d);
       }
       return d;

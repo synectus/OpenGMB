@@ -259,6 +259,11 @@ export interface DataForSeoTransport {
   taskGet(id: string, product?: DfsProduct): Promise<DfsTaskGetResponse>;
   /** Live: GET /v3/appendix/user_data with Basic auth; 20000 = the credentials work. */
   checkCredentials?(): Promise<DfsCredentialCheck>;
+  /**
+   * FX4: the provider's free goto_url_converter. `result` is the answer's list of { goto, url } (validated by the caller), `costUsd` what the
+   * provider reported (should be 0). Left out by a transport that must never call it (sandbox, test stubs).
+   */
+  gotoConvert?(urls: string[]): Promise<{ result: unknown; costUsd?: number }>;
 }
 
 /**
@@ -300,8 +305,24 @@ const decodeId = (id: string): FixtureTaskId | null => {
 /** Request tag format used by the fixture to know the grid centre and target; harmless live. */
 export type DfsTag = { c: [number, number]; n: string; p: string | null; d?: string | null };
 
+/** Offline converter: the fixture's wrapped link carries its real page in the url parameter, which resolves with a tracking parameter on it. */
+export async function fixtureGotoConvert(urls: string[]): Promise<{ result: unknown; costUsd: number }> {
+  return {
+    result: urls.map((goto) => {
+      try {
+        const real = new URL(goto).searchParams.get("url");
+        return { goto, url: real && /^https?:\/\//.test(real) ? `${real}${real.includes("?") ? "&" : "?"}srsltid=AfmFixture` : null };
+      } catch {
+        return { goto, url: null };
+      }
+    }),
+    costUsd: 0,
+  };
+}
+
 export function fixtureDataForSeoTransport(): DataForSeoTransport {
   return {
+    gotoConvert: fixtureGotoConvert,
     async checkCredentials() {
       return { ok: true, message: "Ok. (fixture)", balanceUsd: 1 };
     },

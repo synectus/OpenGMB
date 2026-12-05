@@ -4,6 +4,7 @@ import { PgBoss } from "pg-boss";
 import { createDb, dfsGeoLocations, seoRuns } from "@opengmb/db";
 import type { Actor } from "./actor";
 import { executeToolCall } from "./executor";
+import { serpEstimateUsd } from "./seo/runs/estimate";
 import { MockGoogleClient } from "./google/mock-client";
 import { SEO_RUNS_QUEUE, runSeoJob } from "./seo/runs/run";
 import { codeOf, makeKit } from "./testkit";
@@ -118,6 +119,25 @@ describe("SEO2 Google results", () => {
     const g = await kit.run<Got>(org.manager, "seo.serp.get", { runId: s.runId });
     expect(JSON.stringify(g.run!.result)).not.toContain("goto");
     expect(g.run!.result!.own).toMatchObject({ organicRank: 1, organicUrl: null });
+  });
+
+  it("3d. FX4: the price shown, the reservation and the run's provider estimate are the same two pages ($0.002 x 2)", async () => {
+    vi.stubEnv("DATAFORSEO_LOGIN", "login");
+    vi.stubEnv("DATAFORSEO_PASSWORD", "password");
+    try {
+      const org = await kit.makeOrg();
+      const q = (await kit.run<Got>(org.manager, "seo.serp.get", { workspaceId: org.a, quote: { keyword: "plumber", countryIso: "US" } })).quote!;
+      expect(q.providerUsd).toBeCloseTo(serpEstimateUsd(), 8);
+      expect(q.providerUsd).toBeCloseTo(0.004, 8);
+      expect(await kit.run(org.manager, "seo.serp.check", base(org.a, { maxChargeUsd: q.chargedUsd - 0.01 })).catch((e: Error) => e.message)).toMatch(/The price is now \$/);
+      const s = await kit.run<Started>(org.manager, "seo.serp.check", base(org.a, { maxChargeUsd: q.chargedUsd }));
+      const [row] = await db.select().from(seoRuns).where(eq(seoRuns.id, s.runId));
+      expect(Number(row!.providerEstimateUsd)).toBeCloseTo(q.providerUsd, 6);
+      expect(Number(row!.estimateChargeUsd)).toBeCloseTo(q.chargedUsd, 4);
+      expect(s.chargedUsd).toBeCloseTo(q.chargedUsd, 4);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("4. a location of another workspace is NOT_FOUND; a location with no map centre is refused for the price and for the check, and nothing is queued", async () => {

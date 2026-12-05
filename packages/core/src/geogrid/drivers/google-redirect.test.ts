@@ -95,7 +95,7 @@ describe("organicCollectLine", () => {
       response([wrapped(1, "https://secret-client.example"), wrapped(2, "text only"), { type: "organic", rank_group: 3, rank_absolute: 3, title: "T", domain: "c.example", url: "https://c.example/", checks: ["from_web"] }, { type: "local_pack", rank_group: 1, rank_absolute: 1, title: "P", domain: null, url: null, cid: null, rating: null }]),
     );
     const line = organicCollectLine("run-1", r, true);
-    expect(line).toBe("[geogrid] run run-1 organic_collected items=3 wrapped=2 no_domain=1 google_domain=0 target_found=true from_web=1");
+    expect(line).toBe("[geogrid] run run-1 organic_collected items=3 wrapped=2 no_domain=1 google_domain=0 goto_asked=0 goto_resolved=0 target_found=true from_web=1");
     expect(line).not.toMatch(/secret-client|c\.example/);
   });
 });
@@ -118,7 +118,7 @@ describe("google_domain in the log line (L2)", () => {
         wrapped(4, "https://d.example"),
       ]),
     );
-    expect(organicCollectLine("r", r, false)).toBe("[geogrid] run r organic_collected items=4 wrapped=1 no_domain=0 google_domain=2 target_found=false from_web=0");
+    expect(organicCollectLine("r", r, false)).toBe("[geogrid] run r organic_collected items=4 wrapped=1 no_domain=0 google_domain=2 goto_asked=0 goto_resolved=0 target_found=false from_web=0");
     expect(organicCollectLine("r", r, true, "seo-runs")).toMatch(/^\[seo-runs\] run r organic_collected items=4 /);
     expect(["google.com", "www.google.com.au", "google.de"].every(isGoogleHost)).toBe(true);
     expect(["support.google.com", "notgoogle.com", "google.com.evil.example", null, ""].some((d) => isGoogleHost(d))).toBe(false);

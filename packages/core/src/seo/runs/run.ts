@@ -4,6 +4,7 @@ import { usdToMicro } from "../../ai/money";
 import { debit } from "../../billing";
 import { DFS_COUNTRY_LOCATIONS } from "../../config/dfs-locations";
 import { GEOGRID_SERP } from "../../config/geogrid";
+import { resolveWrappedResults } from "../../geogrid/drivers/goto-converter";
 import { organicCollectLine } from "../../geogrid/drivers/google-redirect";
 import { SEO_PRICES, SEO_RUNS, SEO_SERP } from "../../config/seo";
 import { getGridBilling, roundUpUsd } from "../../geogrid/cost";
@@ -158,7 +159,9 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
       });
       providerTotal += r.costUsd;
       // One page: the local pack (at most 3) and the top 10 organic results.
-      const items = r.results.filter((x) => (x.kind === "local_pack" ? x.rank <= 3 : x.kind === "organic" ? x.rank <= SEO_SERP.depth : false));
+      // FX4: the wrapped links of the items kept are resolved once, here, before the match (no database transaction is open; the sandbox never asks).
+      const kept = r.results.filter((x) => (x.kind === "local_pack" ? x.rank <= 3 : x.kind === "organic" ? x.rank <= SEO_SERP.depth : false));
+      const items = await resolveWrappedResults(kept, run.dataSource === "sandbox" ? undefined : transport.gotoConvert?.bind(transport), "seo-runs");
       if (items.length === 0) error = "no_results";
       else {
         const hasTarget = !!(run.targetName || run.targetDomain);
@@ -166,7 +169,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
         const own = hasTarget ? resolvePointResult(items, { name: run.targetName || "\u0000", placeId: null, domain: run.targetDomain }) : null;
         const value: SerpResult = { items, own: own ? { localPackRank: own.rank, organicRank: own.organicRank ?? null, organicUrl: own.organicUrl ?? null } : null, searched };
         result = value;
-        serpLine = organicCollectLine(runId, r.results, value.own?.organicRank != null, "seo-runs");
+        serpLine = organicCollectLine(runId, items, value.own?.organicRank != null, "seo-runs");
       }
     } catch (e) {
       error = note(e);

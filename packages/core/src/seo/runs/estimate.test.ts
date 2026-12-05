@@ -2,11 +2,15 @@ import { describe, expect, it } from "vitest";
 import { SEO_COMPETITORS, SEO_PRICES, SEO_SERP, SEO_SITES } from "../../config/seo";
 import { chargeShownUsd } from "../money";
 import { SERP_PARSER_VERSION } from "../../geogrid/drivers/google-redirect";
-import { gapCacheKey, gapEstimateUsd, suggestCacheKey, suggestEstimateUsd, domainCacheKey, domainEstimateUsd, listCacheKey, listEstimateUsd, plannerCacheKey, plannerEstimateUsd, serpCacheKey, serpEstimateUsd } from "./estimate";
+import { gapCacheKey, gapEstimateUsd, suggestCacheKey, suggestEstimateUsd, domainCacheKey, domainEstimateUsd, listCacheKey, listEstimateUsd, plannerCacheKey, plannerEstimateUsd, serpCacheKey, serpEstimateUsd, serpLivePages } from "./estimate";
 
 describe("SEO2 estimates", () => {
-  it("SERP: one page price per 10 results of depth", () => {
-    expect(serpEstimateUsd()).toBeCloseTo(SEO_PRICES.serpLive.perPageUsd * Math.ceil(SEO_SERP.depth / 10), 6);
+  it("SERP (FX4): one page per 10 results of depth plus the page resolve_poisoned_results adds; $0.002 x 2 = $0.004", () => {
+    expect(serpLivePages(SEO_SERP.depth)).toBe(Math.ceil(SEO_SERP.depth / 10) + SEO_PRICES.serpLive.poisonedExtraPages);
+    expect(serpEstimateUsd()).toBeCloseTo(SEO_PRICES.serpLive.perPageUsd * serpLivePages(SEO_SERP.depth), 8);
+    expect(serpEstimateUsd()).toBeCloseTo(0.004, 8);
+    expect(SEO_PRICES.serpLive.poisonedSourceUrl).toMatch(/^https:\/\/docs\.dataforseo\.com\//);
+    expect(SEO_PRICES.serpLive.verifiedOn).toBe("2026-11-22");
   });
   it("serpLive carries a source URL and a verified-on date", () => {
     expect(SEO_PRICES.serpLive.sourceUrl).toMatch(/^https:\/\/dataforseo\.com\/pricing\//);
