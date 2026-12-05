@@ -19,7 +19,7 @@ import {
   type Tx,
 } from "@opengmb/db";
 import { AccessError, authorize, workspaceScope, type Actor } from "../actor";
-import { GEOGRID_DEFAULTS, GEOGRID_PRICING, GEOGRID_SPEEDS, taskPriceUsd, GRID_SPEEDS, type GridSpeed } from "../config/geogrid";
+import { GEOGRID_DEFAULTS, GEOGRID_PRICING, GEOGRID_SERP, GEOGRID_SPEEDS, taskPriceUsd, GRID_SPEEDS, type GridSpeed } from "../config/geogrid";
 import { CoreError } from "../errors";
 import { competitorTable, runSummary, type Competitor } from "../geogrid/analytics";
 import { diffProfiles, weeklyRefreshEstimateUsd, type StoredProfile } from "../competitors/profiles";
@@ -541,7 +541,7 @@ export const geogridConfigsDelete = defineAction({
 export const geogridPreview = defineAction({
   name: "geogrid.preview",
   description:
-    "Cost preview before running (driverId 'dataforseo_serp' prices keyword rank checks: gridSize 1, one Google search per keyword, up to 25 keywords, two SERP pages each): estimate = points (gridSize squared) x keywordCount x the driver's per-task price x (1 + the org's markup). Pass speed ('standard' or 'fast', default the org's default speed) to price one speed; `speeds` always lists every speed side by side (standard: normal queue, about 5 min, $0.0006/task; fast: DataForSEO high priority, about 1 min, $0.0012/task). Returns the estimate, this UTC month's spend so far (queued and running runs count at their estimate), the monthly budget, what remains, and wouldExceed. The relevance check (places_relevance) is free and not Maps rank. Needs geogrid:cost (owner, admin, manager; hidden from client roles).",
+    "Cost preview before running (driverId 'dataforseo_serp' prices keyword rank checks: gridSize 1, one Google search per keyword, up to 25 keywords, " + GEOGRID_SERP.pages + " SERP pages each: the top " + GEOGRID_SERP.depth + " results plus one page for repairing poisoned Google pages): estimate = points (gridSize squared) x keywordCount x the driver's per-task price x (1 + the org's markup). Pass speed ('standard' or 'fast', default the org's default speed) to price one speed; `speeds` always lists every speed side by side (standard: normal queue, about 5 min; fast: DataForSEO high priority, about 1 min). The data-source prices are per Google results page: Maps tasks cost one page (standard $" + GEOGRID_SPEEDS.standard.perTaskUsd + ", fast $" + GEOGRID_SPEEDS.fast.perTaskUsd + " per task); a keyword rank check (driverId 'dataforseo_serp') buys " + GEOGRID_SERP.pages + " pages, so its perTaskUsd is $" + taskPriceUsd("dataforseo_serp", "standard") + " standard and $" + taskPriceUsd("dataforseo_serp", "fast") + " fast before the markup (about $" + estimateCostUsd({ driverId: "dataforseo_serp", points: 1, keywordCount: 1, markupPercent: GEOGRID_DEFAULTS.markupPercent }) + " and $" + estimateCostUsd({ driverId: "dataforseo_serp", points: 1, keywordCount: 1, markupPercent: GEOGRID_DEFAULTS.markupPercent, speed: "fast" }) + " at the default " + GEOGRID_DEFAULTS.markupPercent + "% markup). Returns the estimate, this UTC month's spend so far (queued and running runs count at their estimate), the monthly budget, what remains, and wouldExceed. The relevance check (places_relevance) is free and not Maps rank. Needs geogrid:cost (owner, admin, manager; hidden from client roles).",
   input: z.object({
     driverId: driverEnum,
     gridSize: z.number().int().min(1).max(13),
@@ -1227,7 +1227,7 @@ async function readSettings(tx: Tx, actor: Actor): Promise<z.input<typeof settin
 export const geogridSettingsGet = defineAction({
   name: "geogrid.settings.get",
   description:
-    "The organization's geo-grid billing settings: monthly budget (USD), markup percent on the data-source price, this month's spend, and the available data sources with their per-task price and its source. Defaults apply until an owner or admin changes them. Needs geogrid:cost (owner, admin, manager; hidden from client roles).",
+    "The organization's geo-grid billing settings: monthly budget (USD), markup percent on the data-source price, this month's spend, and the available data sources with their per-task price (one Google Maps search; keyword rank checks are priced by geogrid.preview with driverId 'dataforseo_serp') and its source. Defaults apply until an owner or admin changes them. Needs geogrid:cost (owner, admin, manager; hidden from client roles).",
   input: z.object({}),
   output: settingsOut,
   permission: "geogrid:cost",

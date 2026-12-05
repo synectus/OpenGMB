@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SEO_COMPETITORS, SEO_PRICES, SEO_SERP, SEO_SITES } from "../../config/seo";
 import { chargeShownUsd } from "../money";
+import { SERP_PARSER_VERSION } from "../../geogrid/drivers/google-redirect";
 import { gapCacheKey, gapEstimateUsd, suggestCacheKey, suggestEstimateUsd, domainCacheKey, domainEstimateUsd, listCacheKey, listEstimateUsd, plannerCacheKey, plannerEstimateUsd, serpCacheKey, serpEstimateUsd } from "./estimate";
 
 describe("SEO2 estimates", () => {
@@ -28,6 +29,7 @@ describe("SEO2 estimates", () => {
     expect(k).toBe(serpCacheKey({ ...base, keyword: "plumber austin", countryIso: "US" }));
     expect(k).not.toBe(serpCacheKey({ ...base, locationId: "loc-1" }));
     expect(k).not.toBe(serpCacheKey({ ...base, targetDomain: "y.com" }));
+    expect(k).toContain(`|v${SERP_PARSER_VERSION}|`); // FX3: results parsed by an older parser are never a cache hit
   });
   it("domain check: three Labs tasks plus 1 + ranked + pages items, all from config", () => {
     const labs = SEO_PRICES.labs;

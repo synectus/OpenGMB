@@ -40,6 +40,10 @@ export type RankedResult = {
   kind?: "local_pack" | "organic";
   domain?: string | null;
   url?: string | null;
+  /** Organic only, set only when true: the link was a Google redirect (the domain comes from the breadcrumb, or is null). */
+  wrapped?: true;
+  /** Organic only, set only when true: the provider restored this result from a poisoned page (checks contains "from_web"). */
+  fromWeb?: true;
 };
 
 /** What a driver's submit achieved: tasks that exist, points that could not be submitted, and what the provider charged. */

@@ -1,7 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { httpLink } from "../../lib/seo-sites";
-import { rankChange, sparkValues, type RankData } from "../../lib/seo-rank";
+import { rankChange, rankPage, sparkValues, type RankData } from "../../lib/seo-rank";
 import { linkClass } from "../ui";
 import { Sparkline } from "../locations/sparkline";
 
@@ -12,8 +12,9 @@ export function RankKeywordCards({ keywords }: { keywords: RankData["keywords"] 
     <ul aria-label={t("sites.rank.keywords.title")} className="grid gap-3 sm:grid-cols-2">
       {keywords.map((k) => {
         const change = rankChange({ latest: k.latest ? k.latest.position : undefined, previous: k.previous ? k.previous.position : undefined });
-        const link = httpLink(k.latest?.url);
-        const shown = link ? `${link.pathname}${link.search}` || "/" : (k.latest?.url ?? null);
+        const page = rankPage(k.latest);
+        const link = page.kind === "link" ? httpLink(page.url) : null;
+        const shown = link ? `${link.pathname}${link.search}` || "/" : null;
         const improved = change.dir === "up" || change.dir === "new";
         return (
           <li key={k.keyword} data-testid="rank-keyword" className="flex flex-col gap-1 rounded-control border border-border bg-card p-3 text-sm">
@@ -26,6 +27,7 @@ export function RankKeywordCards({ keywords }: { keywords: RankData["keywords"] 
                 {change.dir === "up" || change.dir === "down" ? t(`sites.rank.keywords.change.${change.dir}`, { n: change.by }) : t(`sites.rank.keywords.change.${change.dir}`)}
               </span>
             )}
+            {page.kind === "unknown" && <span data-testid="rank-page-unknown" className="text-xs text-muted-foreground">{t("sites.rank.keywords.pageUnknown")}</span>}
             {shown && (
               <span className="truncate text-xs text-muted-foreground" title={link?.href ?? shown}>
                 {link ? (

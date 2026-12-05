@@ -1,3 +1,4 @@
+import { shownPageUrl } from "../geogrid/drivers/google-redirect";
 import { and, asc, eq, gte, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { gridConfigs, gridPoints, gridRuns, gridSchedules, locations, type Tx } from "@opengmb/db";
@@ -303,7 +304,7 @@ export const rankingsList = defineAction({
               date,
               localPackRank: r.rank,
               organicRank: r.organicRank,
-              organicUrl: r.organicUrl,
+              organicUrl: shownPageUrl(r.organicUrl),
               dataSource: r.dataSource,
             });
           }

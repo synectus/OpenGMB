@@ -7,7 +7,6 @@ import { makeKit, type Loc } from "./testkit";
 import { LOCATION_CENTER_QUEUE, addressHash, livePlacesCenter, processLocationCenter } from "./locations/center";
 import { enqueueLocationCenterBackfill } from "./locations/center-backfill";
 import { PgBoss } from "pg-boss";
-import { platformDayToDateUsd } from "./geogrid/cost";
 import { LOCATION_CENTER } from "./config/location-center";
 import { GEOGRID_PLATFORM_CAP } from "./config/geogrid";
 
@@ -82,7 +81,6 @@ describe("resolveLocationCenter order", () => {
 
   it("(c) no Places answer: DataForSEO answers and the cost is recorded as platform spend", async () => {
     const { loc } = await setup();
-    const before = await platformDayToDateUsd(db, new Date());
     const r = await processLocationCenter(db, job(loc), fakes({ dfs: { lat: 23.18, lng: 72.63, costUsd: 0.0054 } }));
     expect(r).toEqual({ outcome: "resolved", source: "dataforseo" });
     expect(calls).toEqual(["places", "dfs"]);
@@ -92,8 +90,9 @@ describe("resolveLocationCenter order", () => {
     const spend = spends[0];
     expect(Number(spend!.costUsd)).toBe(LOCATION_CENTER.dataforseo.perProfileUsd);
     expect(spend!.kind).toBe("location_center");
-    // other suites share the test database and may spend too: the day total includes at least this lookup
-    expect(await platformDayToDateUsd(db, new Date())).toBeGreaterThanOrEqual(before + 0.0054 - 1e-9);
+    // This lookup's own spend row is what counts toward the platform day total. The global total is not compared before and after:
+    // other suites share the test database and add and delete spend rows (fills) at the same time.
+    expect(spend!.createdAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
   });
 
   it("(c) DataForSEO is not called when it is not live or the platform's daily cap is spent", async () => {

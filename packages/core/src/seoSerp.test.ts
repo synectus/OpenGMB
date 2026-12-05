@@ -87,6 +87,39 @@ describe("SEO2 Google results", () => {
     expect((await kit.run<Started>(org.manager, "seo.serp.check", base(org.a, { maxChargeUsd: q.chargedUsd }))).cached).toBe(false);
   });
 
+  it("3b. FX3: a result stored under the key of the older parser is never served again; the same request is a new priced run", async () => {
+    const org = await kit.makeOrg();
+    const q = (await kit.run<Got>(org.manager, "seo.serp.get", { workspaceId: org.a, quote: { keyword: "plumber", countryIso: "US" } })).quote!;
+    const first = await kit.run<Started>(org.manager, "seo.serp.check", base(org.a, { maxChargeUsd: q.chargedUsd }));
+    await runSeoJob(db, first.runId);
+    expect((await kit.run<Started>(org.manager, "seo.serp.check", base(org.a, { maxChargeUsd: 0 }))).runId).toBe(first.runId); // same parser: free repeat
+    // The key as it was before the parser version segment existed.
+    const [row] = await db.select({ key: seoRuns.cacheKey }).from(seoRuns).where(eq(seoRuns.id, first.runId));
+    const old = row!.key!.replace(/^serp\|v\d+\|/, "serp|");
+    expect(old).not.toBe(row!.key);
+    await db.update(seoRuns).set({ cacheKey: old }).where(eq(seoRuns.id, first.runId));
+    const again = await kit.run<Started>(org.manager, "seo.serp.check", base(org.a, { maxChargeUsd: q.chargedUsd }));
+    expect(again.cached).toBe(false);
+    expect(again.runId).not.toBe(first.runId);
+    expect(again.status).toBe("queued");
+  });
+
+  it("3c. FX3: a redirect link stored by the older parser is not returned as a page", async () => {
+    const org = await kit.makeOrg();
+    const q = (await kit.run<Got>(org.manager, "seo.serp.get", { workspaceId: org.a, quote: { keyword: "plumber", countryIso: "US" } })).quote!;
+    const s = await kit.run<Started>(org.manager, "seo.serp.check", base(org.a, { targetDomain: "acme.example", maxChargeUsd: q.chargedUsd }));
+    await runSeoJob(db, s.runId);
+    const [row] = await db.select().from(seoRuns).where(eq(seoRuns.id, s.runId));
+    const r = row!.result as { items: { kind?: string; url?: string | null }[]; own: { organicUrl: string | null } | null };
+    const wrapped = "https://www.google.com/goto?url=CAES";
+    r.items[r.items.length - 1]!.url = wrapped;
+    r.own = { ...(r.own ?? {}), localPackRank: null, organicRank: 1, organicUrl: wrapped } as never;
+    await db.update(seoRuns).set({ result: r }).where(eq(seoRuns.id, s.runId));
+    const g = await kit.run<Got>(org.manager, "seo.serp.get", { runId: s.runId });
+    expect(JSON.stringify(g.run!.result)).not.toContain("goto");
+    expect(g.run!.result!.own).toMatchObject({ organicRank: 1, organicUrl: null });
+  });
+
   it("4. a location of another workspace is NOT_FOUND; a location with no map centre is refused for the price and for the check, and nothing is queued", async () => {
     const org = await kit.makeOrg();
     const other = await org.mkLoc(org.b, { centerLat: 30.27, centerLng: -97.74 });

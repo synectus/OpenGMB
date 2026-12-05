@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { PgBoss } from "pg-boss";
-import { createDb, seoRuns, seoSites } from "@opengmb/db";
+import { createDb, seoDomainSnapshots, seoRuns, seoSites } from "@opengmb/db";
 import type { Actor } from "./actor";
 import { executeToolCall } from "./executor";
 import { MockGoogleClient } from "./google/mock-client";
@@ -111,6 +111,24 @@ describe("SEO5 sites and domain overview", () => {
     const list = await kit.run<Got>(org.viewerA, "seo.sites.get", { workspaceId: org.a });
     expect(list.sites[0]!.etv).toBeGreaterThan(0);
     expect(list.sites[0]!.lastCheckedAt).not.toBeNull();
+  });
+
+  it("3b. FX3: a result stored in the old order is read in the deterministic order (keywords by visits, position, searches, keyword; pages by visits, keyword count, URL)", async () => {
+    const org = await kit.makeOrg();
+    const s = await save(org);
+    const q = (await kit.run<Got>(org.manager, "seo.sites.get", { siteId: s.siteId })).quote!;
+    const r = await kit.run<Started>(org.manager, "seo.sites.refresh", { siteId: s.siteId, maxChargeUsd: q.chargedUsd });
+    expect(await runSeoJob(db, r.runId)).toEqual({ outcome: "done" });
+    const kw = (keyword: string, position: number, searchVolume: number | null, etv: number | null) => ({ keyword, position, searchVolume, url: null, etv, difficulty: null, intent: null, isNew: false });
+    // Stored before FX2: positions 85, 27, 64, 75, 69, 79 with every visit 0, plus two rows with visits.
+    const stored = [kw("b", 85, 10, 0), kw("a", 27, 10, 0), kw("c", 64, 500, 0), kw("d", 75, 10, 0), kw("low", 3, 10, 2), kw("high", 9, 10, 9), kw("e", 27, 900, 0)];
+    const pages = [{ url: "https://x.example/b", etv: 0, keywords: 1, top3: 0 }, { url: "https://x.example/a", etv: 0, keywords: 1, top3: 0 }, { url: "https://x.example/many", etv: 0, keywords: 7, top3: 0 }, { url: "https://x.example/top", etv: 5, keywords: 1, top3: 0 }];
+    await db.update(seoDomainSnapshots).set({ payload: { total: 7, items: stored } }).where(and(eq(seoDomainSnapshots.runId, r.runId), eq(seoDomainSnapshots.kind, "ranked_keywords")));
+    await db.update(seoDomainSnapshots).set({ payload: { total: 4, items: pages } }).where(and(eq(seoDomainSnapshots.runId, r.runId), eq(seoDomainSnapshots.kind, "top_pages")));
+    const g = await kit.run<Got>(org.manager, "seo.sites.get", { siteId: s.siteId });
+    expect(g.latest!.rankedKeywords!.items.map((i) => (i as { keyword: string }).keyword)).toEqual(["high", "low", "e", "a", "c", "d", "b"]);
+    expect((g.latest!.rankedKeywords as unknown as { total: number }).total).toBe(7);
+    expect(g.latest!.topPages!.items.map((i) => (i as { url: string }).url)).toEqual(["https://x.example/top", "https://x.example/many", "https://x.example/a", "https://x.example/b"]);
   });
 
   it("4. a repeat inside 7 days is the stored run at $0 and the quote says so; at 8 days it is a new run", async () => {

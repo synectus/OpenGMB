@@ -16,6 +16,7 @@ import {
   type DfsTag,
   type DfsTaskGetResponse,
 } from "./fixtures";
+import { isGoogleRedirect, itemDomain } from "./google-redirect";
 import { DfsAccountError, DfsNotReadyError } from "./errors";
 import type { GridDriver, RankedResult, SubmitResult } from "./types";
 
@@ -75,7 +76,7 @@ export function parseSerpTaskGet(res: DfsTaskGetResponse): RankedResult[] {
         cid: i.cid ?? null,
         rating: i.rating?.value ?? null,
         reviewCount: i.rating?.votes_count ?? null,
-        domain: i.domain ?? null,
+        domain: itemDomain(i),
         url: i.url ?? null,
       });
     } else if (i.type === "organic") {
@@ -87,8 +88,11 @@ export function parseSerpTaskGet(res: DfsTaskGetResponse): RankedResult[] {
         placeId: null,
         cid: null,
         rating: null,
-        domain: i.domain ?? null,
-        url: i.url ?? null,
+        domain: itemDomain(i),
+        // A redirect link is not the ranking page, and the breadcrumb names only the site: no url is better than a wrapped one.
+        url: isGoogleRedirect(i.url) ? null : (i.url ?? null),
+        ...(isGoogleRedirect(i.url) ? { wrapped: true as const } : {}),
+        ...(i.checks?.includes("from_web") ? { fromWeb: true as const } : {}),
       });
     }
   }
@@ -158,7 +162,7 @@ export function createDataForSeoDriver(
               language_code: "en",
               device: "mobile" as const,
               depth: serp ? GEOGRID_SERP.depth : GEOGRID_DEFAULTS.depth,
-              ...(serp ? {} : { search_this_area: GEOGRID_DEFAULTS.mapsSearchThisArea }),
+              ...(serp ? (GEOGRID_SERP.poisonedExtraPages > 0 ? { resolve_poisoned_results: true } : {}) : { search_this_area: GEOGRID_DEFAULTS.mapsSearchThisArea }),
               ...(p.pingbackUrl ? { pingback_url: p.pingbackUrl } : {}),
               // Only "fast" sends priority; Standard keeps DataForSEO's default (1).
               ...(speed === "fast" ? { priority: GEOGRID_SPEEDS.fast.priority } : {}),

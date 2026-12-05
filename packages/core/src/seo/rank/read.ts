@@ -1,3 +1,4 @@
+import { shownPageUrl } from "../../geogrid/drivers/google-redirect";
 import { and, desc, eq, gte } from "drizzle-orm";
 import { gridConfigs, gridPoints, gridRuns, siteRankChecks, type Tx } from "@opengmb/db";
 import { z } from "zod";
@@ -127,7 +128,7 @@ export async function loadRankView(
   for (const r of readings) {
     const d = day(r.at ?? r.created);
     const m = perKeyword.get(r.keyword) ?? new Map();
-    m.set(d, { position: finite(r.position), url: r.url ?? null });
+    m.set(d, { position: finite(r.position), url: shownPageUrl(r.url) });
     perKeyword.set(r.keyword, m);
   }
   const keywords = config.keywords.map((keyword) => {

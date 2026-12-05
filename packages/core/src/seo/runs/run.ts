@@ -4,6 +4,7 @@ import { usdToMicro } from "../../ai/money";
 import { debit } from "../../billing";
 import { DFS_COUNTRY_LOCATIONS } from "../../config/dfs-locations";
 import { GEOGRID_SERP } from "../../config/geogrid";
+import { organicCollectLine } from "../../geogrid/drivers/google-redirect";
 import { SEO_PRICES, SEO_RUNS, SEO_SERP } from "../../config/seo";
 import { getGridBilling, roundUpUsd } from "../../geogrid/cost";
 import { loadByoCredentials } from "../../geogrid/byo";
@@ -99,6 +100,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
   let error: string | null = null;
   let resultNote: string | null = null;
   let result: Record<string, unknown> = {};
+  let serpLine: string | null = null;
   let listRows: Map<string, SeoKeywordRow> | null = null;
   const locationCode = DFS_COUNTRY_LOCATIONS.codes[run.countryIso]!;
   let snapshots: (DomainSnapshot | CompetitorSnapshot)[] = [];
@@ -164,6 +166,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
         const own = hasTarget ? resolvePointResult(items, { name: run.targetName || "\u0000", placeId: null, domain: run.targetDomain }) : null;
         const value: SerpResult = { items, own: own ? { localPackRank: own.rank, organicRank: own.organicRank ?? null, organicUrl: own.organicUrl ?? null } : null, searched };
         result = value;
+        serpLine = organicCollectLine(runId, r.results, value.own?.organicRank != null, "seo-runs");
       }
     } catch (e) {
       error = note(e);
@@ -287,6 +290,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
     return true;
   });
   if (!settledByUs) return { outcome: "not_queued" };
+  if (serpLine) console.log(serpLine); // one line per finished live check, after the commit; counts only, no customer text
   console.log(`[seo-runs] run ${runId} kind=${run.kind} source=${run.dataSource} byo=${byo} provider_usd=${providerTotal.toFixed(4)} charged_usd=${charged.toFixed(4)}`);
   return { outcome: failed ? "failed" : "done" };
 }

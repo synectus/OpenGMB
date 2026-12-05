@@ -4,6 +4,9 @@ import { PgBoss } from "pg-boss";
 import { createDb, gridConfigs, gridPoints, gridRuns, gridTasks } from "@opengmb/db";
 import { setSharedMockGoogleClient } from "./google/factory";
 import { MockGoogleClient } from "./google/mock-client";
+import { GEOGRID_DEFAULTS, taskPriceUsd } from "./config/geogrid";
+import { usageByMonth } from "./geogrid/byo";
+import { roundUpUsd } from "./geogrid/cost";
 import { createDriverRegistry, fixtureDataForSeoTransport } from "./geogrid/drivers";
 import { enqueueDueGridRuns, GRID_COLLECT_QUEUE, GRID_RUN_QUEUE, markReceivedAndCollect, processGridCollect, processGridRun, requestGridRuns } from "./geogrid/run";
 import { codeOf, makeKit, type Org } from "./testkit";
@@ -176,6 +179,39 @@ describe("K4: daily positions", () => {
     expect(second.enqueued).toBe(0);
   });
 
+  it("FX3: each collected organic task writes exactly one log line, with counts only", async () => {
+    const { configId } = await trackedOrg();
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((m: unknown) => void lines.push(String(m)));
+    let runIds: string[];
+    try {
+      runIds = await runAll(configId);
+    } finally {
+      spy.mockRestore();
+    }
+    const organic = lines.filter((l) => l.includes("organic_collected"));
+    expect(organic).toHaveLength(runIds.length);
+    for (const l of organic) {
+      expect(l).toMatch(/^\[geogrid\] run [0-9a-f-]{36} organic_collected items=\d+ wrapped=1 no_domain=0 google_domain=0 target_found=(true|false) from_web=0$/);
+      expect(l).not.toMatch(/dentist|acme/i);
+    }
+  });
+
+  it("FX3: a past month keeps the provider cost each run stored; the config change does not rewrite history", async () => {
+    const { org, configId } = await trackedOrg();
+    const old = new Date("2026-09-15T10:00:00Z");
+    const mk = async (createdAt: Date, extra: { providerEstimateUsd: string; providerCostUsd?: string }) => {
+      const [run] = await db.insert(gridRuns).values({ orgId: org.orgId, configId, keyword: "k", driverId: "dataforseo_serp", status: "done", speed: "standard", dataSource: "live", costEstimateUsd: "0.0016", costChargedUsd: "0.0016", createdAt, ...extra }).returning();
+      await db.insert(gridTasks).values({ orgId: org.orgId, runId: run!.id, row: 0, col: 0, taskRef: `t-${run!.id}`, tokenHash: `h-${run!.id}`, status: "done" });
+    };
+    await mk(old, { providerEstimateUsd: "0.0012" }); // stored before FX3: two pages
+    await mk(new Date("2026-10-15T10:00:00Z"), { providerEstimateUsd: "0.0012", providerCostUsd: "0.0010" }); // the provider reported less
+    await mk(new Date("2026-11-21T10:00:00Z"), { providerEstimateUsd: "0.0018" }); // after FX3: three pages
+    const months = await usageByMonth(db, org.orgId, new Date("2026-09-01T00:00:00Z"), new Date("2026-12-01T00:00:00Z"));
+    expect(months.map((m) => [m.month, m.resold.costAtDataforseoUsd, m.resold.tasks])).toEqual([["2026-09", 0.0012, 1], ["2026-10", 0.001, 1], ["2026-11", 0.0018, 1]]);
+    expect(taskPriceUsd("dataforseo_serp", "standard")).toBeCloseTo(0.0018, 8); // today's config would have said 0.0018 for the first two
+  });
+
   it("a live-source run is priced as one Google search at cost plus the markup", async () => {
     const { configId } = await trackedOrg();
     const [config] = await db.select().from(gridConfigs).where(eq(gridConfigs.id, configId));
@@ -183,10 +219,40 @@ describe("K4: daily positions", () => {
       requestGridRuns(tx, { config: config!, requestedBy: null, audit: async () => {}, drivers: liveReg }),
     );
     const [run] = await db.select().from(gridRuns).where(eq(gridRuns.id, runs[0]!.runId));
-    // 2 SERP pages x $0.0006 = $0.0012 from DataForSEO; x 1.28 rounded up to 4 decimals.
-    expect(Number(run!.providerEstimateUsd)).toBeCloseTo(0.0012, 6);
-    expect(Number(run!.costEstimateUsd)).toBeCloseTo(0.0016, 6);
+    // FX3: 2 result pages + 1 page for resolve_poisoned_results = 3 SERP pages x $0.0006 from DataForSEO; x 1.28 rounded up to 4 decimals. The numbers come from the config.
+    const provider = taskPriceUsd("dataforseo_serp", "standard");
+    expect(Number(run!.providerEstimateUsd)).toBeCloseTo(provider, 6);
+    expect(provider).toBeCloseTo(0.0018, 6);
+    expect(Number(run!.costEstimateUsd)).toBeCloseTo(roundUpUsd(provider * 1.28), 6);
+    expect(Number(run!.costEstimateUsd)).toBeCloseTo(0.0024, 6);
     expect(run).toMatchObject({ dataSource: "live", driverId: "dataforseo_serp" });
+  });
+
+  it.each(["standard", "fast"] as const)("FX3 money, %s: the estimate, the price shown, the reservation and the charge of one keyword check agree with the config", async (speed) => {
+    const { org, configId } = await trackedOrg();
+    const [config] = await db.select().from(gridConfigs).where(eq(gridConfigs.id, configId));
+    const provider = taskPriceUsd("dataforseo_serp", speed);
+    const price = roundUpUsd(provider * (1 + GEOGRID_DEFAULTS.markupPercent / 100));
+    expect(provider).toBeCloseTo(speed === "fast" ? 0.0036 : 0.0018, 8); // 3 SERP pages x $0.0012 or $0.0006
+    // estimate: the driver
+    expect(createDriverRegistry()("dataforseo_serp", { speed }).estimateCost(1, 1)).toBeCloseTo(provider, 8);
+    // price shown: geogrid.preview
+    const shown = (await kit.run(org.manager, "geogrid.preview", { driverId: "dataforseo_serp", gridSize: 1, keywordCount: 1, speed })) as { perTaskUsd: number; estimateUsd: number };
+    expect(shown.perTaskUsd).toBeCloseTo(provider, 8);
+    expect(shown.estimateUsd).toBeCloseTo(price, 8);
+    // reservation: the run row
+    const runs = await db.transaction((tx) => requestGridRuns(tx, { config: config!, requestedBy: null, audit: async () => {}, drivers: liveReg, speed }));
+    const [run] = await db.select().from(gridRuns).where(eq(gridRuns.id, runs[0]!.runId));
+    expect(Number(run!.providerEstimateUsd)).toBeCloseTo(provider, 6);
+    expect(Number(run!.costEstimateUsd)).toBeCloseTo(price, 6);
+    expect(runs[0]!.costEstimateUsd).toBeCloseTo(price, 8);
+    // charge: a finished run is charged its estimate
+    expect(await processGridRun(db, run!.id, { drivers: liveReg, pingbackBaseUrl: PINGBACK })).toBe("running");
+    const [task] = await db.select().from(gridTasks).where(eq(gridTasks.runId, run!.id));
+    await db.transaction((tx) => markReceivedAndCollect(tx, task!.id));
+    expect(await processGridCollect(db, task!.id, { drivers: liveReg })).toBe("done");
+    const [done] = await db.select().from(gridRuns).where(eq(gridRuns.id, run!.id));
+    expect(Number(done!.costChargedUsd)).toBeCloseTo(price, 6);
   });
 });
 

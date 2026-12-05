@@ -58,8 +58,24 @@ const empty = (): UsageBucket => ({
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
 /**
+ * What one task of a past run cost the provider, from what the run stored (never today's config, which changes: FX3 added a
+ * results page to every keyword check): the provider's reported cost over the tasks it created, else the estimate stored on the
+ * run over its points. A run that stored neither falls back to the configured price.
+ */
+function storedTaskPriceUsd(
+  r: { driverId: Parameters<typeof taskPriceUsd>[0]; speed: Parameters<typeof taskPriceUsd>[1]; providerEstimate: string | null; providerCost: string | null },
+  c: { total: number; created: number } | undefined,
+): number {
+  const reported = Number(r.providerCost ?? 0);
+  if (reported > 0 && c && c.created > 0) return reported / c.created;
+  const estimate = Number(r.providerEstimate ?? 0);
+  if (estimate > 0 && c && c.total > 0) return estimate / c.total;
+  return taskPriceUsd(r.driverId, r.speed);
+}
+
+/**
  * Per UTC month of run creation in [from, to): runs, points, billable tasks, what DataForSEO
- * charges for them (tasks x the configured per-task price) and what we charged the org. BYO runs
+ * charges for them (tasks x the per-task cost each run stored) and what we charged the org. BYO runs
  * are charged at cost (no markup); resold runs carry the org's markup. Unsettled runs count their
  * finished tasks but charge 0 until they settle.
  */
@@ -77,6 +93,8 @@ export async function usageByMonth(
       speed: gridRuns.speed,
       createdAt: gridRuns.createdAt,
       charged: gridRuns.costChargedUsd,
+      providerEstimate: gridRuns.providerEstimateUsd,
+      providerCost: gridRuns.providerCostUsd,
     })
     .from(gridRuns)
     .where(
@@ -87,6 +105,7 @@ export async function usageByMonth(
       runId: gridTasks.runId,
       total: sql<number>`count(*)::int`,
       done: sql<number>`(count(*) filter (where ${gridTasks.status} = 'done'))::int`,
+      created: sql<number>`(count(${gridTasks.taskRef}))::int`,
     })
     .from(gridTasks)
     .innerJoin(gridRuns, eq(gridRuns.id, gridTasks.runId))
@@ -106,7 +125,7 @@ export async function usageByMonth(
       b.runs += 1;
       b.points += c?.total ?? 0;
       b.tasks += c?.done ?? 0;
-      b.costAtDataforseoUsd += (c?.done ?? 0) * taskPriceUsd(r.driverId, r.speed);
+      b.costAtDataforseoUsd += (c?.done ?? 0) * storedTaskPriceUsd(r, c);
       b.chargedUsd += Number(r.charged ?? 0);
     };
     add(r.byo ? m.byo : m.resold);

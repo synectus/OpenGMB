@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createTranslator } from "next-intl";
 import seoKeywordsCost from "../messages/pages/seoKeywordsCost";
 import { enT, type Tr } from "./seo-keywords";
-import { projectPrice, rankChange, rankStates, rankStateText, sovNote, sovPoints, splitKeywords, type RankCheck } from "./seo-rank";
+import { projectPrice, rankChange, rankPage, rankStates, rankStateText, sovNote, sovPoints, splitKeywords, type RankCheck } from "./seo-rank";
 import { siteTab } from "./seo-sites";
 
 const tc = createTranslator({ locale: "en", messages: { seoKeywordsCost: seoKeywordsCost.en }, namespace: "seoKeywordsCost" }) as unknown as Tr;
@@ -84,5 +84,15 @@ describe("misc", () => {
     expect(siteTab("rank")).toBe("rank");
     expect(siteTab("nope")).toBe("overview");
     expect(splitKeywords(" a b \n\n c, d ")).toEqual(["a b", "c", "d"]);
+  });
+});
+
+describe("rankPage (FX3): the ranking page of a keyword", () => {
+  it("a link when the page is known, 'unknown' when a position has no usable page (a wrapped result), nothing without a position", () => {
+    expect(rankPage({ position: 3, url: "https://a.example/x" })).toEqual({ kind: "link", url: "https://a.example/x" });
+    expect(rankPage({ position: 3, url: null })).toEqual({ kind: "unknown" });
+    expect(rankPage({ position: 3, url: "javascript:alert(1)" })).toEqual({ kind: "unknown" });
+    expect(rankPage({ position: null, url: null })).toEqual({ kind: "none" });
+    expect(rankPage(null)).toEqual({ kind: "none" });
   });
 });

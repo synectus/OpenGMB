@@ -1,5 +1,6 @@
 // Pure display helpers for the Rankings tab of a site (SEO7). No React; unit tested.
 import type { Tr } from "./seo-keywords";
+import { httpLink } from "./seo-sites";
 
 export type Change = { dir: "up"; by: number } | { dir: "down"; by: number } | { dir: "same" } | { dir: "new" } | { dir: "lost" } | { dir: "none" };
 
@@ -112,3 +113,9 @@ export const sparkValues = (history: { position: number | null }[]): number[] =>
 
 /** Checks a month as a short number for the price line: 30, or 4.3 for weekly. */
 export const checksLabel = (n: number): string => String(Math.round(n * 10) / 10);
+
+/** The ranking page of one reading: a link, "unknown" (a position whose page Google does not show, such as a redirect-wrapped result), or nothing. */
+export function rankPage(r: { position: number | null; url: string | null } | null): { kind: "link"; url: string } | { kind: "unknown" } | { kind: "none" } {
+  if (!r || r.position === null) return { kind: "none" };
+  return httpLink(r.url) ? { kind: "link", url: r.url! } : { kind: "unknown" };
+}

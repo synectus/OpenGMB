@@ -36,6 +36,7 @@ import { isDue } from "./schedule";
 import { snapshotRowsFromPoints } from "./competitor-snapshots";
 import { SEO_RANK } from "../config/seo";
 import { siteMatch } from "../seo/rank/match";
+import { organicCollectLine } from "./drivers/google-redirect";
 import { settleSiteRankCheck } from "../seo/rank/settle";
 import type { Competitor } from "./analytics";
 
@@ -270,7 +271,7 @@ const targetOf = (config: ConfigRow) => ({
  * What is stored for a point. A site tracker (SEO7) keeps only the organic position (best match of the exact site;
  * subdomains do not count) and no local pack or competitors; every other kind resolves as it always did.
  */
-function pointResultFor(config: ConfigRow, results: RankedResult[], target: GridTarget): ReturnType<typeof resolvePointResult> {
+export function pointResultFor(config: ConfigRow, results: RankedResult[], target: GridTarget): ReturnType<typeof resolvePointResult> {
   if (config.kind !== "site_rank") return resolvePointResult(results, target);
   const hit = siteMatch(
     results.filter((r) => r.kind === "organic").map((r) => ({ rank: r.rank, domain: r.domain, url: r.url })),
@@ -515,7 +516,9 @@ export async function processGridRun(
       ? await Promise.all(refs.map(async (r) => ({ r, res: await driver.collect(r) })))
       : [];
 
-  return db.transaction(async (tx) => {
+  // The log lines are written after the transaction commits: a rollback and retry must not print them twice.
+  const lines: string[] = [];
+  const outcome = await db.transaction(async (tx) => {
     // A run that was failed while the provider call was in flight (the site-rank repair, or a removed tracker) must not have its
     // tasks marked submitted afterwards: that would be a bought task with no debit. For K4 this is a no-op: nothing fails a K4 run
     // whose tasks are still pending (finalizeRunIfSettled needs them settled, the task sweep reads only `submitted` tasks, failRun is
@@ -548,7 +551,9 @@ export async function processGridRun(
         .select()
         .from(gridTasks)
         .where(and(eq(gridTasks.runId, runId), eq(gridTasks.row, r.row), eq(gridTasks.col, r.col)));
-      await applyResult(tx, task!, pointResultFor(config, res, target));
+      const out = pointResultFor(config, res, target);
+      await applyResult(tx, task!, out);
+      if (res.some((x) => x.kind === "organic")) lines.push(organicCollectLine(runId, res, out.organicRank != null));
     }
     if (collected.length > 0) {
       await finalizeRunIfSettled(tx, runId);
@@ -556,6 +561,8 @@ export async function processGridRun(
     }
     return "running" as const;
   });
+  for (const l of lines) console.log(l);
+  return outcome;
 }
 
 export type PingbackOutcome = "accepted" | "duplicate" | "unauthorized";
@@ -635,17 +642,23 @@ export async function processGridCollect(
     });
     return "failed";
   }
-  return db.transaction(async (tx) => {
+  let line: string | null = null;
+  const outcome = await db.transaction(async (tx) => {
     const [fresh] = await tx
       .select()
       .from(gridTasks)
       .where(eq(gridTasks.id, task.id))
       .for("update");
     if (!fresh || fresh.status !== "received") return "skipped" as const;
-    await applyResult(tx, task, pointResultFor(config, results, target));
+    const out = pointResultFor(config, results, target);
+    await applyResult(tx, task, out);
     await finalizeRunIfSettled(tx, run.id);
+    line = results.some((x) => x.kind === "organic") ? organicCollectLine(run.id, results, out.organicRank != null) : null;
     return "done" as const;
   });
+  // After the commit, so a rollback and retry does not print it twice.
+  if (line) console.log(line);
+  return outcome;
 }
 
 /**

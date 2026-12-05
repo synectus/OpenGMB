@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { actions } from "../../actions";
 import { GEOGRID_SERP, taskPriceUsd } from "../../config/geogrid";
 import { createDataForSeoDriver, parseSerpTaskGet } from "./dataforseo";
 import { DfsNotReadyError } from "./errors";
@@ -41,6 +42,14 @@ describe("K4: Google Organic results", () => {
     expect(r.filter((x) => x.kind === "organic")).toHaveLength(20);
   });
 
+  it("the fixture carries one redirect-wrapped result, and the parser credits it to its real site (FX3 canary)", () => {
+    const r = parseSerpTaskGet(response(serpFixtureItems({ keyword: "dentist", target: { name: "Acme", placeId: null, domain: "acme.example" } })));
+    const wrapped = r.filter((x) => x.wrapped);
+    expect(wrapped).toHaveLength(1);
+    expect(wrapped[0]!.domain).toMatch(/^site13-\d+\.example$/);
+    expect(r.some((x) => x.domain === "google.com")).toBe(false);
+  });
+
   it("throws not-ready on 40602 and an error on other failures", () => {
     expect(() => parseSerpTaskGet(response([], 40602))).toThrow(DfsNotReadyError);
     expect(() => parseSerpTaskGet(response([], 50000))).toThrow(/50000/);
@@ -68,11 +77,12 @@ describe("K4: Google Organic results", () => {
     expect(normalizeDomain(undefined)).toBeNull();
   });
 
-  it("one task costs two SERP pages at the speed's price", () => {
-    expect(GEOGRID_SERP.pages * 10).toBe(GEOGRID_SERP.depth);
-    expect(taskPriceUsd("dataforseo_serp", "standard")).toBeCloseTo(0.0012, 8);
-    expect(taskPriceUsd("dataforseo_serp", "fast")).toBeCloseTo(0.0024, 8);
-    expect(createDataForSeoDriver(fixtureDataForSeoTransport(), "standard", "organic").estimateCost(1, 3)).toBeCloseTo(0.0036, 8);
+  it("one task costs three SERP pages at the speed's price: two result pages plus the poisoned-page repair (FX3)", () => {
+    expect((GEOGRID_SERP.pages - GEOGRID_SERP.poisonedExtraPages) * 10).toBe(GEOGRID_SERP.depth);
+    expect(GEOGRID_SERP.pages).toBe(3);
+    expect(taskPriceUsd("dataforseo_serp", "standard")).toBeCloseTo(0.0018, 8);
+    expect(taskPriceUsd("dataforseo_serp", "fast")).toBeCloseTo(0.0036, 8);
+    expect(createDataForSeoDriver(fixtureDataForSeoTransport(), "standard", "organic").estimateCost(1, 3)).toBeCloseTo(0.0054, 8);
   });
 });
 
@@ -103,7 +113,7 @@ describe("K4: the live transport talks to the Google Organic endpoints", () => {
     );
     const out = await driver.submit([{ row: 0, col: 0, lat: 29.4241, lng: -98.4936, pingbackUrl: "https://w.test/webhooks/dataforseo?id=$id&token=t" }], "emergency dentist", { name: "Acme", placeId: null, domain: "acme.example" });
     expect(out.refs).toEqual([{ row: 0, col: 0, ref: "abc" }]);
-    expect(out.providerCostUsd).toBeCloseTo(0.0012, 8);
+    expect(out.providerCostUsd).toBeCloseTo(0.0012, 8); // the stub server answers 0.0012; the provider cost is what it reports
     expect(seen[0]).toMatchObject({ method: "POST", url: "/v3/serp/google/organic/task_post" });
     const sent = JSON.parse(seen[0]!.body)[0];
     expect(sent).toMatchObject({
@@ -113,6 +123,7 @@ describe("K4: the live transport talks to the Google Organic endpoints", () => {
       device: "mobile",
       depth: 20,
       priority: 2,
+      resolve_poisoned_results: true,
     });
     expect(sent).not.toHaveProperty("search_this_area");
     expect(JSON.parse(sent.tag).d).toBe("acme.example");
@@ -155,5 +166,45 @@ describe("SEO7: the organic driver can target a location code", () => {
     const driver = createDataForSeoDriver(r.transport, "standard", "organic");
     await driver.submit([point], "c++ tutor 100%", { name: "s.example", placeId: null, domain: "s.example", searchLocationCode: 2840 });
     expect(r.posted[0]!.keyword).toBe("c%2B%2B tutor 100%25");
+  });
+});
+
+describe("FX3: organic rank tasks ask the provider to repair poisoned pages, Maps tasks do not", () => {
+  const point = { row: 0, col: 0, lat: 29.4241, lng: -98.4936, pingbackUrl: "https://w.test/webhooks/dataforseo?id=$id&token=t" };
+  const post = async (speed: "standard" | "fast", product: "organic" | "maps", target: { name: string; placeId: string | null; domain?: string | null; searchLocationCode?: number | null }) => {
+    const posted: Record<string, unknown>[] = [];
+    const inner = fixtureDataForSeoTransport();
+    const transport = { ...inner, taskPost: async (items: Parameters<typeof inner.taskPost>[0], p?: Parameters<typeof inner.taskPost>[1]) => { posted.push(...(items as never[])); return inner.taskPost(items, p); } };
+    await createDataForSeoDriver(transport, speed, product).submit([point], "synectus", target);
+    return posted;
+  };
+  it.each(["standard", "fast"] as const)("K4 (coordinate) and SEO7 (location code), %s: resolve_poisoned_results is true", async (speed) => {
+    const k4 = await post(speed, "organic", { name: "Acme", placeId: null, domain: "acme.example" });
+    const seo7 = await post(speed, "organic", { name: "s.example", placeId: null, domain: "s.example", searchLocationCode: 2840 });
+    expect(k4).toHaveLength(1);
+    expect(k4[0]).toMatchObject({ resolve_poisoned_results: true });
+    expect(k4[0]).toHaveProperty("location_coordinate");
+    expect(seo7[0]).toMatchObject({ resolve_poisoned_results: true, location_code: 2840 });
+  });
+  it.each(["standard", "fast"] as const)("Maps, %s: the field is absent", async (speed) => {
+    const maps = await post(speed, "maps", { name: "Acme", placeId: "p" });
+    expect(maps).toHaveLength(1);
+    expect(maps[0]).not.toHaveProperty("resolve_poisoned_results");
+  });
+  it("fast sends no resolve_goto_urls: the docs state no price effect for it and the parser handles wrapped links (FX3 C)", async () => {
+    const fast = await post("fast", "organic", { name: "Acme", placeId: null, domain: "acme.example" });
+    expect(fast[0]).not.toHaveProperty("resolve_goto_urls");
+  });
+});
+
+describe("FX3: the price texts say per results page and give the keyword check price from the config", () => {
+  it("geogrid.preview names the per-page Maps prices and the per-check price of both speeds; pages are derived from depth", () => {
+    expect(GEOGRID_SERP.pages).toBe(GEOGRID_SERP.depth / 10 + GEOGRID_SERP.poisonedExtraPages);
+    const d = actions.find((a) => a.name === "geogrid.preview")!.description;
+    expect(d).toContain("per Google results page");
+    expect(d).toContain("$" + taskPriceUsd("dataforseo_serp", "standard") + " standard");
+    expect(d).toContain("$" + taskPriceUsd("dataforseo_serp", "fast") + " fast");
+    expect(d).toContain("buys " + GEOGRID_SERP.pages + " pages");
+    expect(d).not.toContain("$0.0006/task");
   });
 });

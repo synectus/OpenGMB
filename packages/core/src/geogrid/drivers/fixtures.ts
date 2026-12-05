@@ -137,13 +137,17 @@ export function serpFixtureItems(p: { keyword: string; target: FixtureTarget & {
   for (let i = 0; i < 20; i++) {
     const hit = !absent && i === organicAt && p.target.domain !== null;
     const domain = hit ? p.target.domain! : `site${i}-${Math.floor(hash01(p.keyword, i) * 900 + 100)}.example`;
+    // Result 14 is wrapped in a Google redirect the way the Live endpoint and High priority return many links: the domain is
+    // "google.com" and only the breadcrumb names the site (FX3), so the offline path exercises the unwrap.
+    const wrapped = i === 13;
     items.push({
       type: "organic",
       rank_group: i + 1,
       rank_absolute: i + 4,
       title: hit ? p.target.name : `Result ${i + 1} for ${p.keyword}`,
-      domain,
-      url: `https://${domain}/${hit ? "services" : `page-${i}`}`,
+      domain: wrapped ? "google.com" : domain,
+      url: wrapped ? `https://www.google.com/goto?url=${encodeURIComponent(`https://${domain}/page-${i}`)}` : `https://${domain}/${hit ? "services" : `page-${i}`}`,
+      ...(wrapped ? { breadcrumb: `https://www.${domain} › page-${i}` } : {}),
     });
   }
   return items;
@@ -160,6 +164,8 @@ export type DfsTaskPostItem = {
   depth: number;
   /** false = do not restrict results to the zoom viewport (DataForSEO defaults to true). */
   search_this_area?: boolean;
+  /** Organic rank tasks only: ask the provider to detect and repair poisoned result pages (costs one more SERP page). */
+  resolve_poisoned_results?: boolean;
   pingback_url?: string;
   /** 2 = high priority (extra charge). Omitted for the Standard queue (default 1). */
   priority?: number;
@@ -202,6 +208,8 @@ export type DfsSerpItem =
       title: string;
       domain: string | null;
       url: string | null;
+      /** Text such as "https://www.example.com › blog": the only place the real site of a Google redirect link is named. */
+      breadcrumb?: string | null;
       cid: string | null;
       rating: { rating_type: string; value: number; votes_count: number; rating_max: number } | null;
     }
@@ -212,6 +220,9 @@ export type DfsSerpItem =
       title: string;
       domain: string;
       url: string;
+      breadcrumb?: string | null;
+      /** Properties the provider detected; "from_web" marks a result restored from a poisoned page (resolve_poisoned_results). */
+      checks?: string[] | null;
     };
 
 /** Which DataForSEO endpoint pair a call uses: Google Maps (geo-grid) or Google Organic (keyword rank). */

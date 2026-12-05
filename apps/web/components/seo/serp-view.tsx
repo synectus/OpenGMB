@@ -109,7 +109,7 @@ export function SerpView({
                   <tr key={o.rank}>
                     <td className={tdClass}>{o.rank}</td>
                     <td className={tdClass}>{o.title}</td>
-                    <td className={tdClass}>{o.domain}</td>
+                    <td className={tdClass}>{o.domain ?? t("serp.domainUnknown")}</td>
                   </tr>
                 ))}
               </tbody>
@@ -122,7 +122,7 @@ export function SerpView({
               <strong className="text-foreground">
                 {o.rank}. {o.title}
               </strong>
-              <span className="text-muted-foreground">{o.domain}</span>
+              <span className="text-muted-foreground">{o.domain ?? t("serp.domainUnknown")}</span>
             </li>
           ))}
         </ol>

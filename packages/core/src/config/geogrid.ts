@@ -15,9 +15,9 @@ export const GEOGRID_PRICING = {
     /** USD per SERP page (10 results), Standard queue. A keyword-rank task asks for GEOGRID_SERP.depth results, so it buys depth / 10 pages. */
     perTaskUsd: 0.0006,
     sourceUrl: "https://dataforseo.com/pricing/serp/google-organic-serp-api",
-    verifiedOn: "2026-10-24",
+    verifiedOn: "2026-11-20",
     status: "verified" as const,
-    note: "Google Organic SERP API: Standard $0.0006, Priority $0.0012 per SERP of 10 results; each extra 10 results adds one SERP (pricing page, 2026-10-24).",
+    note: "Google Organic SERP API: Standard $0.0006, Priority $0.0012 per SERP of 10 results; each extra 10 results adds one SERP at the same price (\"+1 base price per each additional 10 results\", pricing page, 2026-11-20).",
   },
   places_relevance: {
     /** Places API (New) Text Search, Essentials, IDs-only field mask: no charge. */
@@ -63,9 +63,22 @@ export const GEOGRID_SPEEDS = {
  * (GEOGRID_SPEEDS); one task buys `pages` SERP pages. Docs: https://docs.dataforseo.com/v3/serp/google/organic/task_post/
  * (verified 2026-10-24): depth is billed per 10 results; location_coordinate is "latitude,longitude,radius".
  */
+const SERP_DEPTH = 20;
+const POISONED_EXTRA_PAGES = 1;
 export const GEOGRID_SERP = {
-  depth: 20,
-  pages: 2,
+  depth: SERP_DEPTH,
+  /**
+   * SERP pages one task is priced at: depth / 10 result pages plus `poisonedExtraPages`. FX3: every organic rank task sends
+   * resolve_poisoned_results, which "increases the cost of the task by the price of one SERP page" (task_post docs, verified
+   * 2026-11-20). The pricing page lists each extra page at the base price on both queues (verified 2026-11-20), so the estimate
+   * is an upper bound and never an undercharge.
+   */
+  pages: SERP_DEPTH / 10 + POISONED_EXTRA_PAGES,
+  poisonedExtraPages: POISONED_EXTRA_PAGES,
+  resolvePoisonedSourceUrl: "https://docs.dataforseo.com/v3/serp/google/organic/task_post/",
+  resolvePoisonedVerifiedOn: "2026-11-20",
+  extraPagePriceSourceUrl: "https://dataforseo.com/pricing/serp/google-organic-serp-api",
+  extraPagePriceVerifiedOn: "2026-11-20",
   /** Sent after the coordinates. The docs example is 200 and say the range is 199 to 199999; the unit is not stated clearly, so the docs example is used. */
   coordinateRadius: 200,
   device: "mobile",

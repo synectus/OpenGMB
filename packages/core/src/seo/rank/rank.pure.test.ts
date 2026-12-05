@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { taskPriceUsd } from "../../config/geogrid";
 import { SEO_RANK } from "../../config/seo";
+import { estimateCostUsd, roundUpUsd } from "../../geogrid/cost";
 import { encodeForProvider, normalizeRankKeywords } from "./keywords";
 import { siteMatch } from "./match";
 import { rankPrice } from "./price";
@@ -64,19 +66,24 @@ describe("shareOfVoice", () => {
   });
 });
 
+const PER_RUN = estimateCostUsd({ driverId: "dataforseo_serp", points: 1, keywordCount: 1, markupPercent: 28 });
+
 describe("rankPrice", () => {
   it("prices 50 daily keywords", () => {
     expect(rankPrice({ keywords: 50, schedule: "daily", markupPercent: 28, byo: false })).toEqual({
-      perCheckUsd: 0.08,
-      projectedMonthlyUsd: 2.4,
+      perCheckUsd: roundUpUsd(PER_RUN * 50),
+      projectedMonthlyUsd: 3.6,
       checksPerMonth: 30,
-      providerPerCheckUsd: 0.06,
+      providerPerCheckUsd: roundUpUsd(taskPriceUsd("dataforseo_serp", "standard") * 50),
     });
+    // FX3 sanity: 3 SERP pages x $0.0006 = $0.0018 provider, x 1.28 rounded up = $0.0024 per keyword; 50 keywords = $0.12 and $0.09 at the provider.
+    expect(PER_RUN).toBe(0.0024);
+    expect(rankPrice({ keywords: 50, schedule: "daily", markupPercent: 28, byo: false })).toMatchObject({ perCheckUsd: 0.12, providerPerCheckUsd: 0.09 });
   });
   it("prices weekly and own key", () => {
     const w = rankPrice({ keywords: 50, schedule: "weekly", markupPercent: 28, byo: false });
-    expect(w.perCheckUsd).toBe(0.08);
-    expect(w.projectedMonthlyUsd).toBe(0.35);
+    expect(w.perCheckUsd).toBe(0.12);
+    expect(w.projectedMonthlyUsd).toBe(0.52); // 0.12 x 30 / 7 = 0.514, rounded up to whole cents
     const b = rankPrice({ keywords: 50, schedule: "daily", markupPercent: 28, byo: true });
     expect(b.perCheckUsd).toBe(0);
     expect(b.projectedMonthlyUsd).toBe(0);

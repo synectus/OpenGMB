@@ -1,3 +1,4 @@
+import { shownPageUrl } from "../geogrid/drivers/google-redirect";
 import { and, desc, eq, getTableColumns, gte, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { locations, seoRuns, type Db, type Tx } from "@opengmb/db";
@@ -139,7 +140,8 @@ export const seoSerpGet = defineAction({
       error: r.error,
       createdAt: r.createdAt.toISOString(),
       completedAt: r.completedAt ? r.completedAt.toISOString() : null,
-      result: result && result.items ? (result as z.input<typeof runOut>["result"]) : null,
+      // A result stored before FX3 may carry a redirect link as a page: it is hidden, never returned as the ranking page.
+      result: result && result.items ? ({ ...result, items: result.items.map((i) => ({ ...i, url: shownPageUrl(i.url) })), own: result.own ? { ...result.own, organicUrl: shownPageUrl(result.own.organicUrl) } : result.own } as z.input<typeof runOut>["result"]) : null,
     });
     if (input.runId) {
       const [r] = await tx.select().from(seoRuns).where(and(eq(seoRuns.id, input.runId), eq(seoRuns.orgId, actor.orgId), eq(seoRuns.kind, "serp")));

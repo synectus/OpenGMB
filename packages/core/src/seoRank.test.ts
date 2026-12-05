@@ -474,12 +474,12 @@ describe("SEO7 actions", () => {
     const siteId = await mkSiteVia(org, "act2.example");
     await withLive(async () => {
       const e = await kit.run(org.manager, "seo.rank.save", { siteId, keywords: kws(50), maxChargeUsd: 1 }).catch((x: Error) => x);
-      expect((e as Error).message).toContain("The monthly price is now $2.40");
+      expect((e as Error).message).toContain("The monthly price is now $3.60");
       expect(await codeOf(kit.run(org.manager, "seo.rank.save", { siteId, keywords: kws(50) }))).toBe("INVALID_INPUT");
-      const ok = await save(org, siteId, { keywords: kws(50), maxChargeUsd: 2.4 });
-      expect(ok).toMatchObject({ projectedMonthlyUsd: 2.4, perCheckUsd: 0.08 });
+      const ok = await save(org, siteId, { keywords: kws(50), maxChargeUsd: 3.6 });
+      expect(ok).toMatchObject({ projectedMonthlyUsd: 3.6, perCheckUsd: 0.12 }); // FX3: 50 x $0.0024, three SERP pages a keyword
       // A weekly tracker is cheaper; moving back to daily raises the charge and needs the maximum again.
-      await save(org, siteId, { schedule: "weekly", maxChargeUsd: 0.35 });
+      await save(org, siteId, { schedule: "weekly", maxChargeUsd: 0.52 });
       expect(await codeOf(kit.run(org.manager, "seo.rank.save", { siteId, schedule: "daily" }))).toBe("INVALID_INPUT");
       // Pausing needs no maximum; resuming does.
       expect(await kit.run<Saved>(org.manager, "seo.rank.save", { siteId, active: false })).toMatchObject({ active: false });
@@ -541,7 +541,7 @@ describe("SEO7 actions", () => {
     await save(org, siteId, { keywords: kws(50) });
     await withLive(async () => {
       const e = await kit.run(org.manager, "seo.rank.check", { siteId, maxChargeUsd: 0.05 }).catch((x: Error) => x);
-      expect((e as Error).message).toContain("The price is now $0.08");
+      expect((e as Error).message).toContain("The price is now $0.12");
     });
     const [cfg] = await db.select().from(gridConfigs).where(eq(gridConfigs.siteId, siteId));
     expect(await checksOf(cfg!.id)).toHaveLength(0);
@@ -581,7 +581,7 @@ describe("SEO7 actions", () => {
     expect(asViewer.quote).toBeNull();
     expect(JSON.stringify(asViewer)).not.toMatch(/Usd/);
     const asManager = await rankOf(org, siteId);
-    expect(asManager.quote).toMatchObject({ perCheckUsd: 0, listPerCheckUsd: 0.08, listMonthlyUsd: 2.4, byo: false, source: "fixture" });
+    expect(asManager.quote).toMatchObject({ perCheckUsd: 0, listPerCheckUsd: 0.12, listMonthlyUsd: 3.6, byo: false, source: "fixture" });
   });
 
   it("7. the read runs the same number of statements for 5 and for 50 keywords", async () => {

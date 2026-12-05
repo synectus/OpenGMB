@@ -18,7 +18,10 @@ import { normalizeSiteDomain } from "../seo/sites/domain";
 import { detachSiteRankTracker } from "../seo/rank/checks";
 import { loadRankView, rankOut } from "../seo/rank/read";
 import { geogridDrivers } from "./geogrid";
-import type { DomainOverview, RankedKeyword, TopPage } from "../seo/sites/map";
+import { compareRankedKeywords, compareTopPages, type DomainOverview, type RankedKeyword, type TopPage } from "../seo/sites/map";
+
+/** A stored snapshot's rows in the current order: a result stored before FX2 (or by any older rule) is read the same way as a new one. */
+const sorted = <T>(p: { total: number; items: T[] } | null, cmp: (a: T, b: T) => number) => (p ? { ...p, items: p.items.slice().sort(cmp) } : null);
 
 const COUNTRIES = Object.keys(DFS_COUNTRY_LOCATIONS.codes) as [string, ...string[]];
 export type SiteRow = typeof seoSites.$inferSelect;
@@ -193,8 +196,8 @@ export const seoSitesGet = defineAction({
         cached: !!hit,
         missing: ((newest.result as { missing?: string[] }).missing ?? []).slice(),
         overview: payload<{ overview: DomainOverview | null }>("overview")?.overview ?? null,
-        rankedKeywords: payload<{ total: number; items: RankedKeyword[] }>("ranked_keywords"),
-        topPages: payload<{ total: number; items: TopPage[] }>("top_pages"),
+        rankedKeywords: sorted(payload<{ total: number; items: RankedKeyword[] }>("ranked_keywords"), compareRankedKeywords),
+        topPages: sorted(payload<{ total: number; items: TopPage[] }>("top_pages"), compareTopPages),
       };
     }
     const rank = input.view === "rank" ? await loadRankView(tx, actor, { site, drivers: geogridDrivers(), days: input.days }) : null;

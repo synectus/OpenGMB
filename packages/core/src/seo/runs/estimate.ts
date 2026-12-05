@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { SEO_COMPETITORS, SEO_PLANNER, SEO_PRICES, SEO_SERP, SEO_SITES } from "../../config/seo";
+import { SERP_PARSER_VERSION } from "../../geogrid/drivers/google-redirect";
 import { normalizeSeed } from "../keywords/estimate";
 
 /** DataForSEO cost upper bound (USD, before markup) of one SERP view: one page per 10 results of depth. */
@@ -14,7 +15,7 @@ export function listEstimateUsd(p: { keywords: number; city: boolean }): number 
 
 /** The city is only a label (Google is asked from the location's centre, or the country), so it is not part of the key: two labels never buy the same check twice. */
 export function serpCacheKey(p: { workspaceId: string; keyword: string; countryIso: string; locationId: string | null; targetDomain: string | null }): string {
-  return ["serp", p.workspaceId, normalizeSeed(p.keyword), p.countryIso.toUpperCase(), p.locationId ?? "", (p.targetDomain ?? "").toLowerCase()].join("|");
+  return ["serp", `v${SERP_PARSER_VERSION}`, p.workspaceId, normalizeSeed(p.keyword), p.countryIso.toUpperCase(), p.locationId ?? "", (p.targetDomain ?? "").toLowerCase()].join("|");
 }
 
 /** Built from the saved rows' ids, not the keyword text: removing and re-adding a keyword makes a new row, so it is never a free repeat of a run that left it without numbers. */
