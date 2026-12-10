@@ -27,7 +27,7 @@ let seq = 0;
 export async function seedReview(
   org: Org,
   loc: Loc,
-  o: { rating?: number | null; reply?: string | null; replyState?: string | null; open?: OpenReplyStatus } = {},
+  o: { rating?: number | null; reply?: string | null; replyState?: string | null; open?: OpenReplyStatus; noReply?: boolean } = {},
 ) {
   const at = new Date(Date.UTC(2026, 9, 1, 9, seq % 60));
   const [r] = await db
@@ -43,6 +43,7 @@ export async function seedReview(
       updateTime: at,
       replyComment: o.reply ?? null,
       replyState: o.replyState ?? null,
+      noReplyAt: o.noReply ? new Date() : null,
     })
     .returning();
   if (o.open)
@@ -78,6 +79,19 @@ describe("reply stage", () => {
     expect(row).toEqual({ needsYou: false, waiting: true });
   });
 
+  it("OM5: a hand-marked review is not_wanted unless a reply is in flight or already visible", async () => {
+    const org = await kit.makeOrg();
+    const loc = await org.mkLoc(org.a);
+    const stage = async (o: Parameters<typeof seedReview>[2]) => stageOfRow((await seedReview(org, loc, { noReply: true, ...o })).id);
+    expect(await stage({})).toBe("not_wanted");
+    expect(await stage({ open: "draft" })).toBe("not_wanted");
+    expect(await stage({ open: "blocked" })).toBe("not_wanted");
+    expect(await stage({ open: "pending_approval" })).toBe("waiting_approval");
+    expect(await stage({ open: "approved" })).toBe("waiting_publish");
+    expect(await stage({ open: "failed" })).toBe("failed");
+    expect(await stage({ reply: "Thanks", replyState: "APPROVED" })).toBe("replied");
+  });
+
   it("SQL and the JS twin agree on every combination (canary: all 8 stages are reached)", async () => {
     const org = await kit.makeOrg();
     const loc = await org.mkLoc(org.a);
@@ -91,11 +105,12 @@ describe("reply stage", () => {
       { reply: "Thanks", replyState: "REJECTED" },
     ];
     let n = 0;
+    for (const noReply of [false, true])
     for (const skip of [false, true])
       for (const rating of [1, 5, null])
         for (const rep of replies)
           for (const open of opens) {
-            const r = await seedReview(org, skip ? locB : loc, { rating, ...rep, open });
+            const r = await seedReview(org, skip ? locB : loc, { rating, ...rep, open, noReply });
             const sqlStage = await stageOfRow(r.id);
             const js = replyStageOf({
               replyComment: rep.reply,
@@ -103,12 +118,13 @@ describe("reply stage", () => {
               starRating: rating,
               openStatus: open ?? null,
               skipPositiveReviews: skip,
+              noReply,
             });
-            expect(sqlStage, JSON.stringify({ skip, rating, rep, open })).toBe(js);
+            expect(sqlStage, JSON.stringify({ noReply, skip, rating, rep, open })).toBe(js);
             seen.add(js);
             n++;
           }
-    expect(n).toBe(108);
+    expect(n).toBe(216);
     expect([...seen].sort()).toEqual([...REPLY_STAGES].sort());
   });
 });

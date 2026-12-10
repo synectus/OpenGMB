@@ -152,6 +152,7 @@ export const INTERNAL_ACTIONS: ReadonlySet<string> = new Set([
   "reports.share.revoke",
   "reviewLinks.save",
   "reviewNotes.add",
+  "reviews.setNoReply",
   "reviewReplies.createDraft",
   "reviewReplies.reject",
   "reviewReplies.submit",

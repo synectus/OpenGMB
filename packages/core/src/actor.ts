@@ -66,6 +66,9 @@ const HUMAN_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "mcp.proposals.apply",
 ]);
 
+/** Actions no API token or connected app may run in any mode (not even as a proposal or dry run). */
+const TOKEN_REFUSED_ACTIONS: ReadonlySet<string> = new Set(["reviews.setNoReply"]);
+
 export type Actor = {
   userId: string;
   orgId: string;
@@ -202,6 +205,10 @@ export function authorizeAction(
       "FORBIDDEN",
       `This API token is read-only and cannot run ${action.name}; create a token with read and write scope`, { reason: "token_read_only" },
     );
+  }
+  // A person's call (after the read-only scope check, so a read-only token still hears "read-only"), whatever the token's mode: refused before any proposal is stored, dry runs included.
+  if (actor.actorType === "api_token" && TOKEN_REFUSED_ACTIONS.has(action.name)) {
+    throw new AccessError("FORBIDDEN", `${action.name} is a person's decision in OpenGMB: an API token cannot do it`, { reason: "token_needs_person" });
   }
   if (actor.role === "client_approver" && action.permission !== "review:approve") {
     throw new AccessError(

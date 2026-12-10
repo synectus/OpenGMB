@@ -13,6 +13,8 @@ export type AnalyticsRow = {
   rating: number | null;
   /** Google shows a reply to customers (a REJECTED reply does not count). */
   replied: boolean;
+  /** OM5: a person marked the review "no reply needed": it is not replied, but it does not need a reply either. */
+  noReply?: boolean;
   /** Hours from the review to the reply's update time; null when not replied or unknown. */
   replyHours: number | null;
 };
@@ -26,6 +28,8 @@ export type Totals = {
   replyRate: number | null;
   medianReplyHours: number | null;
   needsReply: number;
+  /** What replyRate divides by: reviews minus those a person marked no reply needed (unless Google shows a reply). */
+  rateBase: number;
 };
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -41,15 +45,18 @@ export function median(xs: number[]): number | null {
 export function totalsOf(rows: AnalyticsRow[]): Totals {
   const ratings = rows.flatMap((r) => (r.rating === null ? [] : [r.rating]));
   const replied = rows.filter((r) => r.replied).length;
+  const base = rows.filter((r) => r.replied || !r.noReply).length;
   const med = median(rows.flatMap((r) => (r.replied && r.replyHours !== null ? [r.replyHours] : [])));
   return {
     count: rows.length,
     rated: ratings.length,
     avgRating: ratings.length ? round1(mean(ratings)) : null,
     replied,
-    replyRate: rows.length ? replied / rows.length : null,
+    // OM5: one rule with reports/stats.ts: reviews a person marked "no reply needed" are neither waiting nor part of the reply-rate denominator.
+    replyRate: base ? replied / base : null,
     medianReplyHours: med === null ? null : round1(med),
-    needsReply: rows.length - replied,
+    needsReply: rows.filter((r) => !r.replied && !r.noReply).length,
+    rateBase: base,
   };
 }
 

@@ -4,7 +4,7 @@ import { PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
 import { PgBoss } from "pg-boss";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { reportRuns, reviews } from "@opengmb/db";
 import { executeAction } from "./executor";
 import { prepareReportLogo } from "./reports/logo";
@@ -98,6 +98,24 @@ describe("reviewStats", () => {
     expect(s.trend[5]).toMatchObject({ count: 5 });
     expect(s.trend[4]).toMatchObject({ count: 1, averageRating: 2 });
     expect(s.trend[0]).toMatchObject({ count: 0, averageRating: null });
+  });
+
+  it("OM5: a review marked no reply needed is left out of the reply rate's denominator", async () => {
+    const keep = o;
+    o = await makeOrg();
+    try {
+      await put(o.locA1.id, 5, "2026-09-02T10:00:00Z", { at: "2026-09-02T12:00:00Z" });
+      await put(o.locA1.id, 5, "2026-09-03T10:00:00Z"); // unreplied
+      await put(o.locA1.id, 4, "2026-09-04T10:00:00Z"); // unreplied, then marked
+      const before = await reviewStats(db, { locations: [{ id: o.locA1.id, label: "A" }], range: RANGE });
+      expect(before.replyRate).toBeCloseTo(1 / 3, 5);
+      await db.update(reviews).set({ noReplyAt: new Date() }).where(and(eq(reviews.locationId, o.locA1.id), eq(reviews.starRating, 4)));
+      const after = await reviewStats(db, { locations: [{ id: o.locA1.id, label: "A" }], range: RANGE });
+      expect(after.replyRate).toBeCloseTo(1 / 2, 5);
+      expect(after.byLocation[0]).toMatchObject({ newReviews: 3, replyRate: 0.5 });
+    } finally {
+      o = keep;
+    }
   });
 
   it("splits by location, zero-filled and sorted by label", async () => {

@@ -186,11 +186,12 @@ export function itemChip(
 }
 
 export type NextAction = { title: string; text: string; cta?: string; href: string; tone: "bad" | "brand" | "warn" };
-export function nextActions(c: Counts, cards: Pick<Queue["locations"][number], "lastPostAt">[], now: number, t: T, ws: string | null = null): NextAction[] {
+/** `feed`: the This week feed (OM5) is on the page and lists the reviews to answer, so there is no separate "reviews need you" card. */
+export function nextActions(c: Counts, cards: Pick<Queue["locations"][number], "lastPostAt">[], now: number, t: T, ws: string | null = null, feed = false): NextAction[] {
   const out: NextAction[] = [];
   const r = c.reviews;
   const needYou = reviewsNeedingYou(c);
-  if (needYou > 0) {
+  if (needYou > 0 && !feed) {
     out.push({
       title: t("next.reviewsTitle", { n: needYou }),
       text: r.negative > 0 ? t("next.reviewsTextNegative", { negative: r.negative, max: c.negativeMaxStars }) : t("next.reviewsText"),

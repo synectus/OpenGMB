@@ -17,6 +17,8 @@ const totalsOut = z.object({
   replyRate: z.number().nullable(),
   medianReplyHours: z.number().nullable(),
   needsReply: z.number().int(),
+  /** What replyRate divides by: count minus reviews marked no reply needed (unless replied). */
+  rateBase: z.number().int(),
 });
 const trendOut = z.enum(["up", "down", "flat", "none"]);
 
@@ -31,6 +33,7 @@ async function rowsFor(tx: Tx, actor: Actor, f: ReviewFilters, from: Date, to: D
       replyComment: reviews.replyComment,
       replyState: reviews.replyState,
       replyUpdateTime: reviews.replyUpdateTime,
+      noReplyAt: reviews.noReplyAt,
     })
     .from(reviews)
     .innerJoin(locations, eq(locations.id, reviews.locationId))
@@ -48,6 +51,7 @@ async function rowsFor(tx: Tx, actor: Actor, f: ReviewFilters, from: Date, to: D
       createTime: r.createTime,
       rating: r.rating,
       replied,
+      noReply: r.noReplyAt !== null,
       replyHours: hours !== null && hours >= 0 ? hours : null,
     };
   });
@@ -57,7 +61,7 @@ async function rowsFor(tx: Tx, actor: Actor, f: ReviewFilters, from: Date, to: D
 export const reviewsAnalytics = defineAction({
   name: "reviews.analytics",
   description:
-    "Review analytics by plain arithmetic over synced reviews, no AI: for the window from (inclusive) to (exclusive), ISO datetimes, at most 800 days, and the equally long window right before it. Returns totals (count, average rating to one decimal, reply rate 0 to 1, median hours from review to reply using Google's reply update time, number needing a reply: no reply or a reply Google rejected), new reviews and average rating per UTC month, the star distribution, and per location totals with a rating trend. Filters: workspaceId, locationIds, groupId. Active locations in the caller's workspaces only. Returns no review text, reviewer names or reply text. truncated is true when a window held more than 50,000 reviews.",
+    "Review analytics by plain arithmetic over synced reviews, no AI: for the window from (inclusive) to (exclusive), ISO datetimes, at most 800 days, and the equally long window right before it. Returns totals (count, average rating to one decimal, reply rate 0 to 1, median hours from review to reply using Google's reply update time, number needing a reply: no reply or a reply Google rejected, except reviews a person marked no reply needed), new reviews and average rating per UTC month, the star distribution, and per location totals with a rating trend. Filters: workspaceId, locationIds, groupId. Active locations in the caller's workspaces only. Returns no review text, reviewer names or reply text. truncated is true when a window held more than 50,000 reviews.",
   input: z.object({
     workspaceId: z.uuid().optional(),
     locationIds: z.array(z.uuid()).min(1).max(100).optional(),

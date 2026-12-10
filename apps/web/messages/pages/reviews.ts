@@ -24,6 +24,7 @@ export default namespace({
       rejectedLong: "Reply rejected by Google (not shown publicly)",
       replied: "Replied",
       needsReply: "Needs reply",
+      noReplyNeeded: "No reply needed",
     },
     queue: {
       otherStates: "Other reply states",
@@ -169,6 +170,9 @@ export default namespace({
     reply: {
       label: "Reply",
       onGoogle: "Reply on Google",
+      replyAnyway: "Reply anyway",
+      markedNoReply: "Marked as no reply needed. It does not count as waiting for a reply.",
+      markedBy: "Marked no reply needed by {name}, {date}.",
       autoApproved: "Auto-approved: {stars}★ rule",
       conflictLabel: "Reply conflict",
       conflictTitle: "Someone replied on Google after this draft was written, so it was not posted.",
@@ -233,6 +237,7 @@ export default namespace({
       rejectedLong: "Google ने जवाब अस्वीकार किया (सार्वजनिक रूप से नहीं दिखेगा)",
       replied: "जवाब दिया गया",
       needsReply: "जवाब चाहिए",
+      noReplyNeeded: "जवाब की ज़रूरत नहीं",
     },
     queue: {
       otherStates: "जवाब की अन्य स्थितियाँ",
@@ -378,6 +383,9 @@ export default namespace({
     reply: {
       label: "जवाब",
       onGoogle: "Google पर जवाब",
+      replyAnyway: "फिर भी जवाब दें",
+      markedNoReply: "जवाब की ज़रूरत नहीं के रूप में चिह्नित है। इसे जवाब की प्रतीक्षा में नहीं गिना जाता।",
+      markedBy: "{name} ने {date} को जवाब की ज़रूरत नहीं के रूप में चिह्नित किया।",
       autoApproved: "अपने-आप मंज़ूर: {stars}★ नियम",
       conflictLabel: "जवाब में टकराव",
       conflictTitle: "यह ड्राफ़्ट लिखे जाने के बाद किसी ने Google पर जवाब दे दिया, इसलिए यह पोस्ट नहीं हुआ।",
@@ -442,6 +450,7 @@ export default namespace({
       rejectedLong: "Respuesta rechazada por Google (no se muestra al público)",
       replied: "Respondida",
       needsReply: "Falta respuesta",
+      noReplyNeeded: "No necesita respuesta",
     },
     queue: {
       otherStates: "Otros estados de respuesta",
@@ -588,6 +597,9 @@ export default namespace({
     reply: {
       label: "Respuesta",
       onGoogle: "Respuesta en Google",
+      replyAnyway: "Responder de todos modos",
+      markedNoReply: "Marcada como sin respuesta necesaria. No cuenta como esperando respuesta.",
+      markedBy: "{name} la marcó como sin respuesta necesaria el {date}.",
       autoApproved: "Aprobada automáticamente: regla de {stars}★",
       conflictLabel: "Conflicto de respuesta",
       conflictTitle: "Alguien respondió en Google después de escribir este borrador, así que no se publicó.",

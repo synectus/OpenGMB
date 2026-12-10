@@ -1,5 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { reviews, type Tx } from "@opengmb/db";
+import { writeAudit } from "../audit";
 import type { GoogleReview } from "../google/client";
 
 const CHUNK = 200;
@@ -99,7 +100,7 @@ export async function upsertReviewsWithChanges(
     const before = new Map(
       (
         await tx
-          .select({ name: reviews.googleReviewName, rating: reviews.starRating })
+          .select({ name: reviews.googleReviewName, rating: reviews.starRating, noReplyAt: reviews.noReplyAt })
           .from(reviews)
           .where(
             and(
@@ -110,7 +111,7 @@ export async function upsertReviewsWithChanges(
               ),
             ),
           )
-      ).map((r) => [r.name, r.rating]),
+      ).map((r) => [r.name, r]),
     );
     const out = await tx
       .insert(reviews)
@@ -130,6 +131,9 @@ export async function upsertReviewsWithChanges(
           replyState: sql`excluded.reply_state`,
           replyPolicyViolation: sql`excluded.reply_policy_violation`,
           syncedAt: sql`excluded.synced_at`,
+          // OM5: a customer who edits their review (new stars or text) brings it back: "no reply needed" was a call about the old text.
+          noReplyAt: sql`case when excluded.star_rating is distinct from ${reviews.starRating} or excluded.comment is distinct from ${reviews.comment} then null else ${reviews.noReplyAt} end`,
+          noReplyBy: sql`case when excluded.star_rating is distinct from ${reviews.starRating} or excluded.comment is distinct from ${reviews.comment} then null else ${reviews.noReplyBy} end`,
         },
         setWhere: sql`excluded.update_time >= ${reviews.updateTime} and (
           excluded.update_time > ${reviews.updateTime}
@@ -144,6 +148,7 @@ export async function upsertReviewsWithChanges(
         id: reviews.id,
         name: reviews.googleReviewName,
         rating: reviews.starRating,
+        noReplyAt: reviews.noReplyAt,
         createTime: reviews.createTime,
         updateTime: reviews.updateTime,
         wasInserted: sql<boolean>`(xmax = 0)`,
@@ -151,11 +156,25 @@ export async function upsertReviewsWithChanges(
     for (const o of out) {
       if (o.wasInserted) inserted++;
       else updated++;
+      const prev = before.get(o.name);
+      if (!o.wasInserted && prev?.noReplyAt && o.noReplyAt === null) {
+        await writeAudit(tx, {
+          orgId: loc.orgId,
+          actorUserId: null,
+          actorType: "system",
+          surface: "worker", // the sync runs in the worker; the manual sync action queues it there
+          action: "review.no_reply_cleared",
+          entityType: "review",
+          entityId: o.id,
+          before: { noReplyAt: prev.noReplyAt.toISOString() },
+          after: { noReplyAt: null, reason: "review_edited" },
+        });
+      }
       changes.push({
         reviewId: o.id,
         wasInserted: o.wasInserted,
         rating: o.rating,
-        previousRating: before.get(o.name) ?? null,
+        previousRating: prev?.rating ?? null,
         createTime: o.createTime,
         updateTime: o.updateTime,
       });

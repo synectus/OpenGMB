@@ -16,7 +16,7 @@ const utc = makeTimeFormat({ zones: [], workspaceId: null });
 const ist = makeTimeFormat({ zones: [{ id: "w", timeZone: "Asia/Kolkata", dateFormat: "DD/MM/YYYY" }], workspaceId: "w" });
 
 const T = (o: Partial<Totals>): Totals => ({
-  count: 318, rated: 318, avgRating: 4.6, replied: 290, replyRate: 290 / 318, medianReplyHours: 19, needsReply: 28, ...o,
+  count: 318, rated: 318, avgRating: 4.6, replied: 290, replyRate: 290 / 318, medianReplyHours: 19, needsReply: 28, rateBase: 318, ...o,
 });
 const NOW = new Date("2026-10-19T08:00:00Z");
 
@@ -96,6 +96,10 @@ describe("kpiCards", () => {
     ]);
     expect(k[1]!.note).toBe("vs 256");
     expect(k[2]!.note).toBe("290 of 318 have a reply");
+    // OM5: the note divides by what the rate divides by (marked reviews are left out).
+    // Every review marked no reply needed: no "0 of 0" note.
+    expect(kpiCards(T({ count: 5, replied: 0, rateBase: 0, replyRate: null }), T({}))[2]!.note).toBe("No reviews in this period");
+    expect(kpiCards(T({ rateBase: 300, replyRate: 290 / 300 }), T({}))[2]!.note).toBe("290 of 300 have a reply");
     expect(k[3]!.note).toBe("faster than before");
   });
   it("worse numbers are bad; a longer reply time is bad; no earlier window has no delta", () => {

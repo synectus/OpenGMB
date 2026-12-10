@@ -94,6 +94,20 @@ const apply = (actor: Actor, proposalId: string) =>
     result: { workspace: { id: string; name: string } };
   }>;
 
+describe("OM5 human-only actions over MCP", () => {
+  it("reviews.setNoReply is refused to a token before any proposal is stored, dry run included (the executeToolCall path REST v1 shares)", async () => {
+    const org = await makeOrg();
+    const owner = await org.mkUser("owner");
+    const { actor } = await org.mkToken(owner);
+    const before = await countRows(org.orgId);
+    const input = { reviewId: "00000000-0000-4000-8000-000000000001", noReply: true };
+    for (const raw of [input, { ...input, dryRun: true }]) {
+      await expect(executeToolCall(db, actor, "reviews.setNoReply", raw)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect(await countRows(org.orgId)).toEqual(before);
+  });
+});
+
 describe("two-phase writes over MCP", () => {
   it("propose writes only the proposal row; apply runs it once; a second apply is CONFLICT", async () => {
     const org = await makeOrg();

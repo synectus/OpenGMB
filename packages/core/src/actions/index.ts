@@ -44,6 +44,7 @@ export {
   reviewsAssign,
   reviewsAssignees,
   reviewsAssignments,
+  reviewsSetNoReply,
 } from "./reviewAssign";
 export { reviewLinksGet, reviewLinksSave } from "./reviewLinks";
 export {
@@ -259,6 +260,7 @@ import {
   reviewsAssign,
   reviewsAssignees,
   reviewsAssignments,
+  reviewsSetNoReply,
 } from "./reviewAssign";
 import {
   reviewsExport,
@@ -487,6 +489,7 @@ export const actions: readonly AnyAction[] = [
   reviewsAssign,
   reviewsAssignees,
   reviewsAssignments,
+  reviewsSetNoReply,
   reviewNotesAdd,
   reviewNotesList,
   reviewsAnalytics,

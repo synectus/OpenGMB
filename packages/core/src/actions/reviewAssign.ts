@@ -15,7 +15,8 @@ import { AccessError, authorize, type Actor } from "../actor";
 import { CoreError } from "../errors";
 import { defineAction } from "../registry";
 import { getReviewRow, scopeConditions } from "../reviews/queries";
-import { NEEDS_YOU_STAGES, replyStageSql } from "../reviews/reply-stage";
+import { NEGATIVE_REVIEW_MAX_STARS } from "../config/review-alerts";
+import { NEEDS_YOU_STAGES, REPLY_STAGES, replyStageSql } from "../reviews/reply-stage";
 
 export const REVIEW_ASSIGNED_KIND = "review.assigned";
 export const NOTE_MAX = 2000;
@@ -336,5 +337,51 @@ export const reviewNotesList = defineAction({
         createdAt: n.createdAt.toISOString(),
       })),
     };
+  },
+});
+
+export const reviewsSetNoReply = defineAction({
+  name: "reviews.setNoReply",
+  description:
+    "Mark a review \"no reply needed\" (noReply true) or take the mark off (noReply false, \"reply anyway\"). A marked review stops counting as needing a reply: it leaves Home, the Needs reply list and badge, the location overview and the health check, and its replyStage becomes not_wanted (noReplyAt says when). Nothing is sent to Google and any draft is kept, so undoing brings the review back as it was. Refused with CONFLICT while the review already has a reply visible on Google, or one waiting for approval, waiting to publish or failed: settle that reply first. Marking an already marked review (or unmarking an unmarked one) changes nothing. The audit log records who did it and when. Needs review:draft (owner, admin, manager); client roles cannot use it. Marking a review rated 1 to 3 stars (the negative limit, attention.counts negativeMaxStars) also needs review:approve, the right to approve replies: owner, admin and manager hold it (so do client approvers, who lack review:draft), so today the extra check refuses nobody who may draft, and it keeps hiding a low-star review tied to approving replies if roles change. A person only: an API token or connected app is refused, even for a dry run.",
+  input: z.object({ reviewId: z.uuid(), noReply: z.boolean() }),
+  output: z.object({
+    reviewId: z.string(),
+    noReplyAt: z.string().nullable(),
+    replyStage: z.enum(REPLY_STAGES),
+  }),
+  permission: "review:draft",
+  kind: "write",
+  async handler({ tx, actor, audit }, input) {
+    // Hiding a review is a person's call: never an API token or connected app, whatever its mode.
+    if (actor.actorType === "api_token") {
+      throw new AccessError("FORBIDDEN", "Marking a review no reply needed is a person's decision in OpenGMB: an API token cannot do it", { reason: "token_needs_person" });
+    }
+    const row = await visibleReview(tx, actor, input.reviewId);
+    // A negative review is the one most worth answering: hiding it needs the same right as approving a reply to it.
+    if (input.noReply && row.starRating !== null && row.starRating <= NEGATIVE_REVIEW_MAX_STARS) {
+      authorize(actor, "review:approve", { workspaceId: row.workspaceId });
+    }
+    if (input.noReply) {
+      if (row.replyStage === "replied") throw new CoreError("CONFLICT", "This review already has a reply on Google");
+      if (row.replyStage === "waiting_approval" || row.replyStage === "waiting_publish" || row.replyStage === "failed") {
+        throw new CoreError("CONFLICT", "A reply is already on its way for this review: settle it first");
+      }
+    }
+    // Marking twice keeps the first mark (when, by whom); the repeat is still audited, as every write is.
+    const at = input.noReply ? (row.noReplyAt ?? new Date()) : null;
+    await tx
+      .update(reviews)
+      .set({ noReplyAt: at, noReplyBy: input.noReply ? sql`coalesce(${reviews.noReplyBy}, ${actor.userId})` : null })
+      .where(eq(reviews.id, row.id));
+    await audit({
+      action: input.noReply ? "review.no_reply" : "review.reply_anyway",
+      entityType: "review",
+      entityId: row.id,
+      before: { noReplyAt: row.noReplyAt?.toISOString() ?? null },
+      after: { noReplyAt: at?.toISOString() ?? null },
+    });
+    const next = await getReviewRow(tx, actor, row.id);
+    return { reviewId: row.id, noReplyAt: at?.toISOString() ?? null, replyStage: next?.replyStage ?? row.replyStage };
   },
 });

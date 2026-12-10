@@ -8,6 +8,7 @@ import {
   memberships,
   notifications,
   organizations,
+  reviewReplies,
   reviews,
   users,
   workspaces,
@@ -197,5 +198,120 @@ describe("R6 assign reviews and internal notes", () => {
     expect(await ids(t.owner.actor, { overdue: true })).toEqual([late.id]);
     const a = (await run(t.owner.actor, "reviews.assignments", { reviewIds: [late.id, lateButReplied.id] })) as { items: { reviewId: string; assignment: { overdue: boolean } }[] };
     expect(Object.fromEntries(a.items.map((i) => [i.reviewId, i.assignment.overdue]))).toEqual({ [late.id]: true, [lateButReplied.id]: false });
+  });
+});
+
+describe("OM5 reviews.setNoReply", () => {
+  type Marked = { reviewId: string; noReplyAt: string | null; replyStage: string };
+  type Counts = { reviews: { total: number } };
+  const counts = async (t: Awaited<ReturnType<typeof setup>>) =>
+    ((await run(t.owner.actor, "attention.counts", { workspaceId: t.ws })) as Counts).reviews.total;
+  const needsReply = async (t: Awaited<ReturnType<typeof setup>>) =>
+    ((await run(t.owner.actor, "reviews.list", { replied: false })) as { items: { id: string }[] }).items.map((i) => i.id);
+
+  it("mark and undo round trip: leaves every needs-reply count, comes back on undo, audited, idempotent", async () => {
+    const t = await setup();
+    const r = await t.review();
+    expect(await counts(t)).toBe(1);
+    const on = (await run(t.manager.actor, "reviews.setNoReply", { reviewId: r.id, noReply: true })) as Marked;
+    expect(on).toMatchObject({ reviewId: r.id, replyStage: "not_wanted" });
+    expect(on.noReplyAt).not.toBeNull();
+    expect(await counts(t)).toBe(0);
+    expect(await needsReply(t)).not.toContain(r.id);
+    const again = (await run(t.manager.actor, "reviews.setNoReply", { reviewId: r.id, noReply: true })) as Marked;
+    expect(again.noReplyAt).toBe(on.noReplyAt);
+    const item = ((await run(t.owner.actor, "reviews.get", { id: r.id })) as { review: { replyStage: string; noReplyAt: string | null } }).review;
+    expect(item).toMatchObject({ replyStage: "not_wanted", noReplyAt: on.noReplyAt });
+    const [row] = await db.select().from(reviews).where(eq(reviews.id, r.id));
+    expect(row!.noReplyBy).toBe(t.manager.id);
+
+    const off = (await run(t.owner.actor, "reviews.setNoReply", { reviewId: r.id, noReply: false })) as Marked;
+    expect(off).toMatchObject({ noReplyAt: null, replyStage: "needs_reply" });
+    expect(await counts(t)).toBe(1);
+    const audits = await db.select().from(auditLog).where(eq(auditLog.orgId, t.orgId));
+    expect(audits.filter((a) => a.action === "review.no_reply" && a.entityId === r.id)).toHaveLength(2); // the repeat is audited too
+    expect(audits.filter((a) => a.action === "review.reply_anyway" && a.entityId === r.id)).toHaveLength(1);
+  });
+
+  it("a kept draft stays and comes back on undo; a reply in flight or on Google refuses the mark", async () => {
+    const t = await setup();
+    const mkReply = async (reviewId: string, status: "draft" | "pending_approval" | "approved" | "failed") =>
+      db.insert(reviewReplies).values({
+        orgId: t.orgId, workspaceId: t.ws, reviewId, revision: 1, body: "Thank you.", status, createdBy: t.owner.id, createdSurface: "ui",
+      });
+    const drafted = await t.review();
+    await mkReply(drafted.id, "draft");
+    expect(await counts(t)).toBe(1);
+    await run(t.owner.actor, "reviews.setNoReply", { reviewId: drafted.id, noReply: true });
+    expect(await counts(t)).toBe(0);
+    expect(((await run(t.owner.actor, "reviews.setNoReply", { reviewId: drafted.id, noReply: false })) as Marked).replyStage).toBe("draft");
+
+    for (const status of ["pending_approval", "approved", "failed"] as const) {
+      const r = await t.review();
+      await mkReply(r.id, status);
+      expect(await codeOf(run(t.owner.actor, "reviews.setNoReply", { reviewId: r.id, noReply: true })), status).toBe("CONFLICT");
+    }
+    const replied = await t.review({ reply: "Thanks" });
+    expect(await codeOf(run(t.owner.actor, "reviews.setNoReply", { reviewId: replied.id, noReply: true }))).toBe("CONFLICT");
+  });
+
+  it("hiding a 1 to 3 star review also needs review:approve (every role that may draft holds it today, so a manager may); an API token is always refused", async () => {
+    const t = await setup();
+    const low = await t.review(); // 2 stars
+    const high = await t.review();
+    await db.update(reviews).set({ starRating: 5 }).where(eq(reviews.id, high.id));
+    // The extra right is checked (the rule is in the handler); managers hold it, client roles hold no review:draft at all.
+    for (const id of [low.id, high.id]) {
+      expect(((await run(t.manager.actor, "reviews.setNoReply", { reviewId: id, noReply: true })) as { replyStage: string }).replyStage).toBe("not_wanted");
+      await run(t.manager.actor, "reviews.setNoReply", { reviewId: id, noReply: false });
+    }
+    expect(await codeOf(run(t.approver.actor, "reviews.setNoReply", { reviewId: low.id, noReply: true }))).toBe("FORBIDDEN");
+    // The token surface, even an owner's full-autonomy token, cannot hide anything.
+    const token = { ...t.owner.actor, actorType: "api_token" as const, surface: "mcp" as const, tokenMode: "full_autonomy" as const };
+    expect(await codeOf(run(token, "reviews.setNoReply", { reviewId: high.id, noReply: true }))).toBe("FORBIDDEN");
+    expect(await codeOf(run(token, "reviews.setNoReply", { reviewId: low.id, noReply: false }))).toBe("FORBIDDEN");
+  });
+
+  it("noReplyNeeded finds marked reviews and the item names who marked it", async () => {
+    const t = await setup();
+    const a = await t.review();
+    await t.review();
+    await run(t.owner.actor, "reviews.setNoReply", { reviewId: a.id, noReply: true });
+    const out = (await run(t.owner.actor, "reviews.list", { noReplyNeeded: true })) as { items: { id: string; noReplyByName: string | null }[] };
+    expect(out.items).toEqual([expect.objectContaining({ id: a.id, noReplyByName: "Olive Owner" })]);
+    // Team only: a client role sees that it is marked, not who marked it.
+    const asClient = (await run(t.viewer.actor, "reviews.list", { noReplyNeeded: true })) as { items: { id: string; noReplyAt: string | null; noReplyByName: string | null }[] };
+    expect(asClient.items).toEqual([expect.objectContaining({ id: a.id, noReplyByName: null, noReplyAt: expect.any(String) })]);
+    const one = (await run(t.viewer.actor, "reviews.get", { id: a.id })) as { review: { noReplyByName: string | null } };
+    expect(one.review.noReplyByName).toBeNull();
+  });
+
+  it("reviewReplies.submit with expectedBody is CONFLICT when the draft was edited, and posts nothing", async () => {
+    const t = await setup();
+    const r = await t.review();
+    const [reply] = await db
+      .insert(reviewReplies)
+      .values({ orgId: t.orgId, workspaceId: t.ws, reviewId: r.id, revision: 1, body: "Thank you for the feedback.", status: "draft", createdBy: t.owner.id, createdSurface: "ui" })
+      .returning();
+    expect(await codeOf(run(t.owner.actor, "reviewReplies.submit", { id: reply!.id, expectedBody: "What the owner saw earlier." }))).toBe("CONFLICT");
+    const [still] = await db.select().from(reviewReplies).where(eq(reviewReplies.id, reply!.id));
+    expect(still!.status).toBe("draft");
+    const ok = (await run(t.owner.actor, "reviewReplies.submit", { id: reply!.id, expectedBody: "Thank you for the feedback." })) as { outcome: string };
+    expect(ok.outcome).toBe("pending_approval");
+  });
+
+  it("client roles are refused, another organization's review is NOT_FOUND, and list_unreplied skips a marked review", async () => {
+    const t = await setup();
+    const other = await setup();
+    const r = await t.review();
+    for (const c of [t.viewer.actor, t.approver.actor]) {
+      expect(await codeOf(run(c, "reviews.setNoReply", { reviewId: r.id, noReply: true }))).toBe("FORBIDDEN");
+    }
+    expect(await codeOf(run(t.owner.actor, "reviews.setNoReply", { reviewId: (await other.review()).id, noReply: true }))).toBe("NOT_FOUND");
+    await run(t.owner.actor, "reviews.setNoReply", { reviewId: r.id, noReply: true });
+    const un = (await run(t.owner.actor, "reviews.list_unreplied", { includeSkipped: true })) as {
+      items: { id: string; replyAllowed: boolean; skipReason: string | null }[];
+    };
+    expect(un.items.find((i) => i.id === r.id)).toMatchObject({ replyAllowed: false, skipReason: expect.stringContaining("no reply needed") });
   });
 });

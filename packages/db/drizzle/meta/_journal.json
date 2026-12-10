@@ -134,6 +134,13 @@
       "when": 1796499488298,
       "tag": "0018_majestic_cobalt_man",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796503538774,
+      "tag": "0019_low_captain_america",
+      "breakpoints": true
     }
   ]
 }

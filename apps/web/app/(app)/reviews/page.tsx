@@ -28,6 +28,7 @@ import { ExportDialog } from "../../../components/reviews/export-dialog";
 import { RequestsView } from "../../../components/reviews/requests-view";
 import { ReviewsTabs } from "../../../components/reviews/reviews-tabs";
 import { ReplyPanel, type ReplyData, type TemplateOption } from "../../../components/reply-panel";
+import { ReplyAnyway } from "../../../components/reply-anyway";
 import { ReviewStars } from "../../../components/review-stars";
 import { SyncNow } from "../../../components/reviews-sync";
 import { EmptyState, ErrorText, PageHeader, secondaryButtonClass } from "../../../components/ui";
@@ -260,9 +261,12 @@ function ReplyState({
   data,
   googleReply,
   googleReplyState,
+  noReply = false,
   compact = false,
 }: {
   data: ReplyData | undefined;
+  /** OM5: a person marked the review "no reply needed" and nothing is on its way. */
+  noReply?: boolean;
   googleReply: boolean;
   /** Google's moderation of the existing reply: REJECTED replies are kept but hidden from customers. */
   googleReplyState: string | null;
@@ -271,6 +275,10 @@ function ReplyState({
 }) {
   const t = useTranslations("reviews");
   const open = data?.revisions.find((r) => OPEN_STATUSES.includes(r.status))?.status;
+  // The stage is the one truth: a marked review whose Google reply was REJECTED is still "no reply needed" (core says so as not_wanted).
+  if (noReply) {
+    return <StatusBadge status="skipped" label={t("replyState.noReplyNeeded")} />;
+  }
   if (open) return <StatusBadge status={open} label={t(`openState.${open}`)} />;
   if (googleReply && googleReplyState === "REJECTED") {
     return (
@@ -481,6 +489,8 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
     .filter((n) => Number.isInteger(n) && n >= 1 && n <= 5);
   // OM4: an own-business account has no "Replied" tab, so ?replied=yes is just All.
   const replied = sp.replied === "yes" && !owner ? true : sp.replied === "no" ? false : undefined;
+  // OM5: ?replied=skipped lists the reviews a person marked "no reply needed".
+  const noReplyOnly = sp.replied === "skipped";
   const from = first(sp.from);
   const to = first(sp.to);
   const q = parseQuery(sp.q);
@@ -504,6 +514,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
     ...(group ? { groupId: group } : {}),
     ratings: ratings.length ? ratings : undefined,
     replied,
+    ...(noReplyOnly ? { noReplyNeeded: true } : {}),
     q,
     topic,
     sentiment,
@@ -578,7 +589,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
   if (data?.nextCursor) nextParams.set("cursor", data.nextCursor);
 
   const filtersActive = Boolean(
-    loc || group || ratings.length || replied !== undefined || from || to || q || assign || topic || sentiment,
+    loc || group || ratings.length || replied !== undefined || noReplyOnly || from || to || q || assign || topic || sentiment,
   );
   // OM4: the Needs reply / All tabs are not filters, so they never open the panel; a non-default sort does.
   const ownerFiltersActive = Boolean(loc || group || ratings.length || from || to || q || topic || sentiment || (sort && sort !== "newest"));
@@ -630,7 +641,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
   const filtersForm = (
     <form method="get" aria-label={t("filters.form")} className="flex flex-wrap items-center gap-2">
       {scope.urlWs && <input type="hidden" name="ws" value={scope.urlWs} />}
-      {replied !== undefined && <input type="hidden" name="replied" value={replied ? "yes" : "no"} />}
+      {(replied !== undefined || noReplyOnly) && <input type="hidden" name="replied" value={noReplyOnly ? "skipped" : replied ? "yes" : "no"} />}
       {assign && <input type="hidden" name="assign" value={assign} />}
       <input
         type="search"
@@ -810,6 +821,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
                       current: replied === false,
                     },
                     { href: withParam("replied", "yes"), label: t("replyState.replied"), current: replied === true },
+                    { href: withParam("replied", "skipped"), label: t("replyState.noReplyNeeded"), current: noReplyOnly },
                   ]
             }
           />
@@ -892,6 +904,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
                       badge={
                         <ReplyState
                           compact
+                          noReply={r.replyStage === "not_wanted" && r.noReplyAt !== null}
                           data={replyData.get(r.id)}
                           googleReply={r.reply !== null}
                           googleReplyState={r.reply?.state ?? null}
@@ -931,12 +944,24 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
                       comment={selected.comment}
                       badge={
                         <ReplyState
+                          noReply={selected.replyStage === "not_wanted" && selected.noReplyAt !== null}
                           data={replyData.get(selected.id)}
                           googleReply={selected.reply !== null}
                           googleReplyState={selected.reply?.state ?? null}
                         />
                       }
                     />
+                    {selected.replyStage === "not_wanted" && selected.noReplyAt !== null && replyData.get(selected.id)?.review.canDraft ? (
+                      <ReplyAnyway
+                        key={`anyway-${selected.id}`}
+                        reviewId={selected.id}
+                        note={
+                          canSync && selected.noReplyByName
+                            ? t("reply.markedBy", { name: selected.noReplyByName, date: tf.date(selected.noReplyAt, workspaceByLocation.get(selected.location.id)) })
+                            : t("reply.markedNoReply")
+                        }
+                      />
+                    ) : null}
                     {canSync && (
                       <AssignPanel
                         key={`assign-${selected.id}`}

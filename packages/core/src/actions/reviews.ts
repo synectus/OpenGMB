@@ -93,6 +93,8 @@ const listInput = z.object({
   groupId: z.uuid().optional(),
   ratings: z.array(z.number().int().min(1).max(5)).min(1).max(5).optional(),
   replied: z.boolean().optional(),
+  /** true: only reviews a person marked no reply needed (reviews.setNoReply). */
+  noReplyNeeded: z.boolean().optional(),
   from: isoDate.optional(),
   to: isoDate.optional(),
   q: z.string().trim().min(1).max(100).optional(),
@@ -106,7 +108,7 @@ const listInput = z.object({
 export const reviewsList = defineAction({
   name: "reviews.list",
   description:
-    "List Google reviews for active locations the caller can see. Order: sort newest (default; create time, then id), oldest, rating_high (5 stars first) or rating_low (1 star first); unrated reviews come last in both rating sorts and ties go newest first. Search: q finds reviews whose text or reviewer name contains the phrase (case-insensitive, matched literally, so % and _ are ordinary characters; an anonymous reviewer's name is not searched). Filters: workspaceId, locationIds, groupId, ratings (1-5), replied (true = Google shows a reply; false = the review needs you: no visible reply and no reply waiting for approval or publish, or a reply that is blocked or failed, with the workspace reply policy applied), from (inclusive) and to (exclusive) as ISO datetimes on the review's create time (UTC), topic (one of the ids reviews.classifyTopics uses: staff, wait_time, price_value, cleanliness, results_quality, communication, booking, location_parking, other) and sentiment (positive, negative or mixed: that topic's sentiment when topic is set, otherwise the review's overall sentiment); these two only match reviews already classified and not edited since. limit 1-100 (default 25); pass nextCursor as cursor for the next page. Client roles only see their own workspaces. reviewer.photoUrl is the reviewer's Google profile photo (an https URL hosted by Google; null for anonymous reviewers or when Google sent none); reviews already stored get it on their next sync.",
+    "List Google reviews for active locations the caller can see. Order: sort newest (default; create time, then id), oldest, rating_high (5 stars first) or rating_low (1 star first); unrated reviews come last in both rating sorts and ties go newest first. Search: q finds reviews whose text or reviewer name contains the phrase (case-insensitive, matched literally, so % and _ are ordinary characters; an anonymous reviewer's name is not searched). Filters: workspaceId, locationIds, groupId, ratings (1-5), noReplyNeeded (true = only reviews a person marked no reply needed; they are also replyStage not_wanted), replied (true = Google shows a reply; false = the review needs you: no visible reply and no reply waiting for approval or publish, or a reply that is blocked or failed, with the workspace reply policy applied), from (inclusive) and to (exclusive) as ISO datetimes on the review's create time (UTC), topic (one of the ids reviews.classifyTopics uses: staff, wait_time, price_value, cleanliness, results_quality, communication, booking, location_parking, other) and sentiment (positive, negative or mixed: that topic's sentiment when topic is set, otherwise the review's overall sentiment); these two only match reviews already classified and not edited since. limit 1-100 (default 25); pass nextCursor as cursor for the next page. Client roles only see their own workspaces. reviewer.photoUrl is the reviewer's Google profile photo (an https URL hosted by Google; null for anonymous reviewers or when Google sent none); reviews already stored get it on their next sync.",
   input: listInput.extend({
     assignedToMe: z.boolean().optional(),
     overdue: z.boolean().optional(),
@@ -131,7 +133,7 @@ export const reviewsList = defineAction({
     });
     const page = rows.slice(0, input.limit);
     return {
-      items: page.map(toReviewItem),
+      items: page.map((r) => toReviewItem(r, { team: roleHasPermission(actor.role, "review:draft") })),
       nextCursor: rows.length > input.limit ? encodeCursor(page[page.length - 1]!, input.sort) : null,
     };
   },
@@ -148,6 +150,7 @@ function listFilters(input: z.infer<typeof exportInput>): ReviewFilters {
     groupId: input.groupId,
     ratings: input.ratings,
     replied: input.replied,
+    noReplyNeeded: input.noReplyNeeded,
     from: input.from ? new Date(input.from) : undefined,
     to: input.to ? new Date(input.to) : undefined,
     q: input.q,
@@ -216,7 +219,7 @@ export const reviewsGet = defineAction({
   async handler({ tx, actor }, input) {
     const row = await getReviewRow(tx, actor, input.id);
     if (!row) throw new AccessError("NOT_FOUND", "Review not found", { reason: "not_found_in_workspace", resource: "review" });
-    return { review: toReviewItem(row) };
+    return { review: toReviewItem(row, { team: roleHasPermission(actor.role, "review:draft") }) };
   },
 });
 
@@ -291,7 +294,9 @@ export const reviewsListUnreplied = defineAction({
         const openReply = openByReview.get(r.id) ?? null;
         const byPolicy = replyPolicy({ starRating: r.starRating, comment: r.comment }, settings);
         const policy =
-          byPolicy.replyAllowed && openReply
+          byPolicy.replyAllowed && r.noReplyAt
+            ? { replyAllowed: false, skipReason: "A person marked this review as no reply needed" }
+            : byPolicy.replyAllowed && openReply
             ? {
                 replyAllowed: false,
                 skipReason: `A reply is already in progress (${openReply.status.replaceAll("_", " ")}): open it in the Inbox`,
@@ -306,7 +311,7 @@ export const reviewsListUnreplied = defineAction({
           });
           break;
         }
-        items.push({ ...toReviewItem(r), ...policy, openReply });
+        items.push({ ...toReviewItem(r, { team: roleHasPermission(actor.role, "review:draft") }), ...policy, openReply });
       }
       if (nextCursor !== null || rows.length < UNREPLIED_BATCH) break;
       const last = rows[rows.length - 1]!;

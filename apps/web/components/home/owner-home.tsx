@@ -18,10 +18,10 @@ function Kpi({ label, k }: { label: string; k: { total: number; deltaPct: number
   );
 }
 
-export function OwnerHome({ q, now, canDismiss, hidden = [], finishHref, moreLocations = 0, ws = null }: { q: Queue; now: number; canDismiss: boolean; hidden?: readonly string[]; finishHref?: string; moreLocations?: number; ws?: string | null }) {
+export function OwnerHome({ q, now, canDismiss, hidden = [], finishHref, moreLocations = 0, ws = null, feed = false }: { q: Queue; now: number; canDismiss: boolean; hidden?: readonly string[]; finishHref?: string; moreLocations?: number; ws?: string | null; feed?: boolean }) {
   const t = useTranslations("home");
   const steps = setupSteps(q.setup, t, hidden);
-  const actions = nextActions(q.counts, q.locations, now, t, ws);
+  const actions = nextActions(q.counts, q.locations, now, t, ws, feed);
   return (
     <div className="flex flex-col gap-6">
       {setupOpen(q.setup, steps) ? <SetupChecklist steps={steps} canDismiss={canDismiss} finishHref={finishHref} /> : null}

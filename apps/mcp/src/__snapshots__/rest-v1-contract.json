@@ -148,6 +148,9 @@
         "replied": {
           "type": "boolean"
         },
+        "noReplyNeeded": {
+          "type": "boolean"
+        },
         "from": {
           "type": "string",
           "format": "date-time",
@@ -346,6 +349,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "noReplyAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "noReplyByName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -358,7 +373,9 @@
               "comment",
               "createTime",
               "updateTime",
-              "reply"
+              "reply",
+              "noReplyAt",
+              "noReplyByName"
             ],
             "additionalProperties": false
           }

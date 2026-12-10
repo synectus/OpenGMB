@@ -11,7 +11,8 @@ import { reviewReplies, reviews, workspaceReplySettings } from "@opengmb/db";
  *      failed                                        -> failed
  *   2. Google shows a visible reply                  -> replied
  *      (a comment that Google did not REJECT)
- *   3. the workspace skips positive reviews, 4-5 stars -> not_wanted
+ *   3. a person marked it "no reply needed" (OM5)    -> not_wanted
+ *      the workspace skips positive reviews, 4-5 stars -> not_wanted
  *   4. open revision draft                           -> draft
  *      blocked                                       -> blocked
  *   5. otherwise                                     -> needs_reply
@@ -44,6 +45,8 @@ export type ReplyStageInput = {
   starRating: number | null;
   openStatus: OpenReplyStatus | null;
   skipPositiveReviews: boolean;
+  /** OM5: a person marked the review "no reply needed" (reviews.no_reply_at is set). */
+  noReply?: boolean;
 };
 
 /** JS twin of `replyStageSql`, for rows already loaded. reply-stage.test.ts pins the two together. */
@@ -52,6 +55,7 @@ export function replyStageOf(i: ReplyStageInput): ReplyStage {
   if (i.openStatus === "pending_approval") return "waiting_approval";
   if (i.openStatus === "failed") return "failed";
   if (i.replyComment !== null && i.replyState !== "REJECTED") return "replied";
+  if (i.noReply) return "not_wanted";
   if (i.skipPositiveReviews && i.starRating !== null && i.starRating >= 4) return "not_wanted";
   if (i.openStatus === "draft") return "draft";
   if (i.openStatus === "blocked") return "blocked";
@@ -76,6 +80,7 @@ export const stageSqlWithOpen = (open: SQL) => sql<ReplyStage>`(case
   when ${open} = 'pending_approval' then 'waiting_approval'
   when ${open} = 'failed' then 'failed'
   when not ${noVisibleReply} then 'replied'
+  when ${reviews.noReplyAt} is not null then 'not_wanted'
   when ${skipsPositive} then 'not_wanted'
   when ${open} = 'draft' then 'draft'
   when ${open} = 'blocked' then 'blocked'

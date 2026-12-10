@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { locationGroupMembers, locations, reviewAssignments, reviews, workspaces, type Tx } from "@opengmb/db";
+import { locationGroupMembers, locations, reviewAssignments, reviews, users, workspaces, type Tx } from "@opengmb/db";
 import { authorize, workspaceScope, type Actor } from "../actor";
 import { CoreError } from "../errors";
 import type { ReviewTopicId, TopicSentiment } from "../config/review-topics";
@@ -16,6 +16,8 @@ export type ReviewFilters = {
   replied?: boolean;
   /** Google-visible only (none, or one Google rejected), ignoring drafts. For reviews.list_unreplied. */
   noVisibleReply?: boolean;
+  /** OM5: only reviews a person marked "no reply needed". */
+  noReplyNeeded?: boolean;
   /** createTime, inclusive */
   from?: Date;
   /** createTime, exclusive */
@@ -94,6 +96,10 @@ export type ReviewRow = {
   replyUpdateTime: Date | null;
   replyState: string | null;
   replyPolicyViolation: string | null;
+  /** OM5: when a person marked the review "no reply needed"; null = not marked. */
+  noReplyAt: Date | null;
+  /** Name of the person who marked it (null when not marked, or the user is gone). */
+  noReplyByName: string | null;
   /** The one definition of where the review stands (reply-stage.ts). */
   replyStage: ReplyStage;
 };
@@ -116,6 +122,8 @@ const selection = {
   replyUpdateTime: reviews.replyUpdateTime,
   replyState: reviews.replyState,
   replyPolicyViolation: reviews.replyPolicyViolation,
+  noReplyAt: reviews.noReplyAt,
+  noReplyByName: users.name,
   replyStage: replyStageSql,
 };
 
@@ -141,6 +149,7 @@ export function filterConditions(actor: Actor, f: ReviewFilters): (SQL | undefin
     f.ratings ? inArray(reviews.starRating, f.ratings) : undefined,
     f.replied === undefined ? undefined : f.replied ? sql`not ${noVisibleReply}` : needsYouSql,
     f.noVisibleReply ? noVisibleReply : undefined,
+    f.noReplyNeeded ? sql`${reviews.noReplyAt} is not null` : undefined,
     f.from ? gte(reviews.createTime, f.from) : undefined,
     f.to ? lt(reviews.createTime, f.to) : undefined,
     f.q ? searchCondition(f.q) : undefined,
@@ -201,6 +210,7 @@ export async function queryReviews(
     .from(reviews)
     .innerJoin(locations, eq(locations.id, reviews.locationId))
     .innerJoin(workspaces, eq(workspaces.id, reviews.workspaceId))
+    .leftJoin(users, eq(users.id, reviews.noReplyBy))
     .where(
       and(
         ...scopeConditions(actor),
@@ -218,13 +228,14 @@ export async function getReviewRow(tx: Tx, actor: Actor, id: string): Promise<Re
     .from(reviews)
     .innerJoin(locations, eq(locations.id, reviews.locationId))
     .innerJoin(workspaces, eq(workspaces.id, reviews.workspaceId))
+    .leftJoin(users, eq(users.id, reviews.noReplyBy))
     .where(and(...scopeConditions(actor), eq(reviews.id, id)));
   return (row as ReviewRow | undefined) ?? null;
 }
 
 export const reviewItemOut = z.object({
   id: z.string(),
-  /** Where the review stands on its reply: needs_reply, draft, blocked, failed (need you), waiting_approval, waiting_publish, replied, not_wanted. */
+  /** Where the review stands on its reply: needs_reply, draft, blocked, failed (need you), waiting_approval, waiting_publish, replied, not_wanted (no reply needed: marked by a person, or the workspace skips positive reviews). */
   replyStage: z.enum(REPLY_STAGES),
   googleReviewName: z.string(),
   location: z.object({ id: z.string(), name: z.string() }),
@@ -247,12 +258,19 @@ export const reviewItemOut = z.object({
       policyViolation: z.string().nullable(),
     })
     .nullable(),
+  /** When a person marked the review "no reply needed" (replyStage not_wanted); null when not marked by hand. Undo with reviews.setNoReply. */
+  noReplyAt: z.string().nullable(),
+  /** Who marked it (the person's name); null when not marked by hand. */
+  noReplyByName: z.string().nullable(),
 });
 
-export function toReviewItem(r: ReviewRow): z.input<typeof reviewItemOut> {
+export function toReviewItem(r: ReviewRow, opts: { team?: boolean } = {}): z.input<typeof reviewItemOut> {
   return {
     id: r.id,
     replyStage: r.replyStage,
+    noReplyAt: r.noReplyAt?.toISOString() ?? null,
+    // Team only (like notes and assignments): client roles see that it is marked, not by whom.
+    noReplyByName: opts.team === true ? r.noReplyByName : null,
     googleReviewName: r.googleReviewName,
     location: { id: r.locationId, name: r.locationName },
     reviewer: {

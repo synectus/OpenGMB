@@ -132,6 +132,8 @@ describe("home", () => {
     const a = nextActions(c, cards, NOW, t);
     expect(a.map((x) => x.title)).toEqual(["3 reviews need a reply", "1 item waits for your approval", "1 profile change found on Google"]);
     expect(a[0]!.text).toBe("1 rated 1 to 3★. Replies go to approval before they are posted.");
+    // OM5: with the This week feed on the page, the reviews card is not repeated.
+    expect(nextActions(c, cards, NOW, t, null, true).map((x) => x.title)).toEqual(["1 item waits for your approval", "1 profile change found on Google", "No post in 13 days"]);
     expect(nextActions(zero, cards, NOW, t).map((x) => x.title)).toEqual(["No post in 13 days"]);
     expect(nextActions(zero, [{ lastPostAt: null }], NOW, t)[0]!.title).toBe("No posts yet");
   });

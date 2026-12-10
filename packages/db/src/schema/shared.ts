@@ -925,6 +925,10 @@ export const reviews = pgTable(
     replyState: text("reply_state"),
     /** Why Google rejected the reply, e.g. "ACCOUNT_RESTRICTED_AND_EDIT_REJECTED". */
     replyPolicyViolation: text("reply_policy_violation"),
+    /** OM5: a person marked the review "no reply needed" (null = not marked). Reversible; sync never touches it. */
+    noReplyAt: timestamp("no_reply_at", { withTimezone: true }),
+    /** OM5: who marked it (user id), kept for the audit trail only. */
+    noReplyBy: text("no_reply_by"),
     firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
     syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
   },

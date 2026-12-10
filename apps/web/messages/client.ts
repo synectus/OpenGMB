@@ -26,7 +26,7 @@ export const MESSAGE_SETS = {
   reportShare: ["reports"], // /r/[token]
   // Agency app
   app: SHELL,
-  home: app("home", "settingsStatus", "workspaces"),
+  home: app("home", "reviews", "settingsStatus", "workspaces"),
   account: app("account", "auth", "authFlows", "twoFactor"),
   agents: app("agents", "settingsTeam", "toolsets"),
   approvals: app("approvals", "reviews"),

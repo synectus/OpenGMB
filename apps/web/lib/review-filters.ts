@@ -78,6 +78,7 @@ export function exportInputFromParams(p: URLSearchParams, tf: TimeFormat) {
     groupId: get("group"),
     ratings: ratings.length ? ratings : undefined,
     replied: replied === "yes" ? true : replied === "no" ? false : undefined,
+    ...(replied === "skipped" ? { noReplyNeeded: true } : {}),
     ...dayRange(tf.zone(get("ws")), get("from"), get("to")),
     q: parseQuery(get("q")),
     topic: parseTopic(get("topic")),

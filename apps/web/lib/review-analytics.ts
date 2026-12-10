@@ -12,6 +12,7 @@ export type Totals = {
   replyRate: number | null;
   medianReplyHours: number | null;
   needsReply: number;
+  rateBase: number;
 };
 export type MonthRow = { month: string; total: number; low: number; avg: number | null };
 
@@ -149,9 +150,9 @@ export function kpiCards(cur: Totals, prev: Totals, t: Tr = enTr): Kpi[] {
     cur.replyRate !== null && prev.replyRate !== null
       ? (() => {
           const pts = Math.round(cur.replyRate * 100) - Math.round(prev.replyRate * 100);
-          return { label: rateLabel, value: pct(cur.replyRate, t), ...signed(pts, t("analytics.pts", { count: Math.abs(pts) }), t), note: t("analytics.repliedOf", { replied: cur.replied, count: cur.count }) };
+          return { label: rateLabel, value: pct(cur.replyRate, t), ...signed(pts, t("analytics.pts", { count: Math.abs(pts) }), t), note: t("analytics.repliedOf", { replied: cur.replied, count: cur.rateBase }) };
         })()
-      : { label: rateLabel, value: pct(cur.replyRate, t), delta: null, tone: "neutral", note: cur.count ? t("analytics.repliedOf", { replied: cur.replied, count: cur.count }) : t("analytics.noReviewsPeriod") };
+      : { label: rateLabel, value: pct(cur.replyRate, t), delta: null, tone: "neutral", note: cur.rateBase ? t("analytics.repliedOf", { replied: cur.replied, count: cur.rateBase }) : t("analytics.noReviewsPeriod") };
   const timeLabel = t("analytics.kpiMedian");
   const time: Kpi =
     cur.medianReplyHours !== null && prev.medianReplyHours !== null

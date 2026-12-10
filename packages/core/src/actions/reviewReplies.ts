@@ -396,6 +396,8 @@ export const reviewRepliesSubmit = defineAction({
     acknowledgeWarnings: z.boolean().optional(),
     /** Submit and approve in one step, for a person who may approve: nobody is asked to approve it. Refused to API tokens. */
     approveNow: z.boolean().optional(),
+    /** The reply text the caller saw. When it no longer matches the draft (someone edited it), the submit is CONFLICT and nothing is sent. */
+    expectedBody: z.string().optional(),
   }),
   output: submitOut,
   permission: "review:draft",
@@ -409,6 +411,9 @@ export const reviewRepliesSubmit = defineAction({
         "CONFLICT",
         `Only a draft can be submitted (this reply is ${reply.status})`,
       );
+    }
+    if (input.expectedBody !== undefined && input.expectedBody !== reply.body) {
+      throw new CoreError("CONFLICT", "This reply was changed since you last looked: check the new text, then submit");
     }
     if (input.approveNow) {
       if (actor.surface === "mcp") {

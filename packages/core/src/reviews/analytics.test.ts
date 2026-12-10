@@ -36,7 +36,17 @@ describe("totalsOf", () => {
       replyRate: 0.75,
       medianReplyHours: 20,
       needsReply: 1,
+      rateBase: 4,
     });
+  });
+  it("OM5: a review marked no reply needed is neither replied nor needing a reply", () => {
+    const t = totalsOf([
+      row("2026-10-01", { replied: false, replyHours: null }),
+      row("2026-10-02", { replied: false, replyHours: null, noReply: true }),
+    ]);
+    expect(t).toMatchObject({ count: 2, replied: 0, needsReply: 1, replyRate: 0 });
+    // The reply rate leaves the marked review out of its denominator: 1 replied of 2 reviews, one of them marked, is 100%.
+    expect(totalsOf([row("2026-10-01"), row("2026-10-02", { replied: false, replyHours: null, noReply: true })]).replyRate).toBe(1);
   });
   it("no rows is all zeros and nulls, never NaN", () => {
     expect(totalsOf([])).toEqual({
@@ -47,6 +57,7 @@ describe("totalsOf", () => {
       replyRate: null,
       medianReplyHours: null,
       needsReply: 0,
+      rateBase: 0,
     });
   });
   it("star-less reviews count as reviews but not in the average", () => {

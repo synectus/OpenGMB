@@ -8,6 +8,9 @@ const ist = makeTimeFormat({ zones: [{ id: "w", timeZone: "Asia/Kolkata", dateFo
 const q = (s: string) => new URLSearchParams(s);
 
 describe("exportInputFromParams", () => {
+  it("OM5: replied=skipped exports the reviews marked no reply needed", () => {
+    expect(exportInputFromParams(q("replied=skipped"), utc)).toMatchObject({ noReplyNeeded: true, replied: undefined });
+  });
   it("keeps the filters and has no columns by default (the API default applies)", () => {
     const i = exportInputFromParams(q("ws=w1&loc=l1&rating=1&rating=2&replied=no&from=2026-09-01&to=2026-09-30"), utc);
     expect(i).toMatchObject({ workspaceId: "w1", locationIds: ["l1"], ratings: [1, 2], replied: false, from: "2026-09-01T00:00:00.000Z", to: "2026-10-01T00:00:00.000Z" });

@@ -4,7 +4,7 @@ import { Check } from "lucide-react";
 import { aiBlockKey, guardrailLabel, statusLabel } from "../lib/labels";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ai_draftReply,
   reviewReplies_approve,
@@ -130,12 +130,24 @@ export function ReplyPanel({
   initial,
   refreshOnChange = true,
   templates = [],
+  autoDraft = false,
+  hideAi = false,
+  onPosted,
+  saveAiDraft = false,
 }: {
   reviewId: string;
   googleReply: string | null;
   initial: ReplyData;
   refreshOnChange?: boolean;
   templates?: TemplateOption[];
+  /** OM5: start an AI draft as soon as the panel opens (the person already clicked "Draft with AI" on Home). */
+  autoDraft?: boolean;
+  /** OM5: no "Draft with AI" button, where AI replies are restricted for the location (FX15). */
+  hideAi?: boolean;
+  /** OM5: called as soon as the reply is approved (queued for Google, or sent to an approver), instead of waiting here for Google. */
+  onPosted?: (kind: "posted" | "waiting") => void;
+  /** OM5: keep an AI draft as soon as it is made (the person paid for it), so closing the editor does not lose it. */
+  saveAiDraft?: boolean;
 }) {
   const tr = useTranslations("reviews");
   const tc = useTranslations("common");
@@ -241,7 +253,7 @@ export function ReplyPanel({
     setChecked(null);
   }
 
-  /** Fill the editor with an AI draft. Nothing is saved: the draft goes through Check, Save and Submit like any text. */
+  /** Fill the editor with an AI draft. Nothing is saved unless `saveAiDraft` is set (Home's feed saves it at once); otherwise the draft goes through Check, Save and Submit like any text. */
   async function aiDraft() {
     if (body.trim() !== "" && !window.confirm(tr("reply.confirmReplaceAi"))) return;
     if (!(await notice.ready())) return;
@@ -275,6 +287,14 @@ export function ReplyPanel({
     const c = await reviewReplies_check({ reviewId, body: d.draft });
     setChecked(c.ok ? (c.data as GuardrailResult) : null);
     setAck(false);
+    if (saveAiDraft && !open) {
+      const saved = await reviewReplies_createDraft({ reviewId, body: d.draft });
+      if (saved.ok) {
+        await reload();
+        setChecked(c.ok ? (c.data as GuardrailResult) : null);
+        setWhyNotes(d.notes ?? []);
+      } else setError(actionErrorCode(saved.error));
+    }
     setBusy(false);
     setNote({ tone: "info", text: tr("reply.aiFilled") });
   }
@@ -352,6 +372,7 @@ export function ReplyPanel({
     if (!open) return;
     const out = await act<{ reply: Reply }>(() => reviewReplies_approve({ id: open.id }));
     if (!out) return;
+    if (onPosted) return onPosted("posted");
     await settle();
   }
 
@@ -388,7 +409,13 @@ export function ReplyPanel({
     }
     if (r.kind === "waiting") {
       setBusy(false);
-      if (refreshOnChange) router.refresh();
+      if (onPosted) onPosted("waiting");
+      else if (refreshOnChange) router.refresh();
+      return;
+    }
+    if (onPosted) {
+      setBusy(false);
+      onPosted("posted");
       return;
     }
     await settle();
@@ -403,6 +430,14 @@ export function ReplyPanel({
     await poll((d) => !d.review.hasGoogleReply);
     setNote(null);
   }
+
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoDraft || autoStarted.current || open) return;
+    autoStarted.current = true;
+    void aiDraft();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, when the panel opens
+  }, []);
 
   const status = open ? statusLabel(open.status) : null;
   return (
@@ -469,7 +504,7 @@ export function ReplyPanel({
                   : tr("reply.write")}
             </button>
           )}
-          {data.review.canDraft && (
+          {data.review.canDraft && !hideAi && (
             <button type="button" className={small} disabled={busy} onClick={aiDraft}>
               {tr("reply.draftWithAi")}
             </button>
@@ -516,7 +551,7 @@ export function ReplyPanel({
               }}
             />
           </label>
-          {(open === null || open.can.edit) && data.review.canDraft && (
+          {(open === null || open.can.edit) && data.review.canDraft && !hideAi && (
             <button type="button" className={`${small} self-start`} disabled={busy} onClick={aiDraft}>
               {tr("reply.draftWithAi")}
             </button>

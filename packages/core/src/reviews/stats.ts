@@ -44,6 +44,8 @@ const inRange = (ids: string[], r: DayRange) =>
   );
 
 const replied = sql`not ${noVisibleReply}`;
+// OM5: the reply rate's denominator leaves out reviews a person marked "no reply needed" (unless Google shows a reply anyway), the same rule as analytics.ts totalsOf. Policy-skipped positives keep counting, as before.
+const rateBase = sql`(${replied} or ${reviews.noReplyAt} is null)`;
 const hours = sql`extract(epoch from (${reviews.replyUpdateTime} - ${reviews.createTime})) / 3600.0`;
 const median = sql<number | null>`(percentile_cont(0.5) within group (order by ${hours}) filter (where ${replied} and ${reviews.replyUpdateTime} >= ${reviews.createTime}))::float8`;
 const star = (n: number) => sql<number>`(count(*) filter (where ${reviews.starRating} = ${n}))::int`;
@@ -57,6 +59,7 @@ async function perLocation(q: Reader, ids: string[], r: DayRange) {
       rated: sql<number>`count(${reviews.starRating})::int`,
       avg: sql<number | null>`avg(${reviews.starRating})::float8`,
       replied: sql<number>`(count(*) filter (where ${replied}))::int`,
+      base: sql<number>`(count(*) filter (where ${rateBase}))::int`,
       median,
       s1: star(1),
       s2: star(2),
@@ -81,10 +84,11 @@ const totalOf = (rows: Row[]) => {
   const rated = rows.reduce((a, x) => a + x.rated, 0);
   const stars = rows.reduce((a, x) => a + (x.avg ?? 0) * x.rated, 0);
   const done = rows.reduce((a, x) => a + x.replied, 0);
+  const base = rows.reduce((a, x) => a + x.base, 0);
   return {
     n,
     avg: rated > 0 ? stars / rated : null,
-    rate: n > 0 ? done / n : null,
+    rate: base > 0 ? done / base : null,
   };
 };
 
@@ -154,7 +158,7 @@ export async function reviewStats(
           label: l.label,
           newReviews: x?.n ?? 0,
           averageRating: x?.avg ?? null,
-          replyRate: x && x.n > 0 ? x.replied / x.n : null,
+          replyRate: x && x.base > 0 ? x.replied / x.base : null,
           medianHoursToReply: x?.median ?? null,
         };
       }),

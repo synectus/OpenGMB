@@ -379,6 +379,37 @@ describe("reviews.sync action and job", () => {
     expect(after!.comment).toBe(row!.comment);
   });
 
+  it("OM5: an edited review (new stars or text) is no longer marked no reply needed; a reply-only change keeps the mark", async () => {
+    const [row] = await db.select().from(reviews).where(eq(reviews.locationId, l2.id));
+    const { upsertReviews } = await import("./reviews/upsert");
+    const mark = () => db.update(reviews).set({ noReplyAt: new Date(), noReplyBy: org.owner.userId }).where(eq(reviews.id, row!.id));
+    const incoming = (o: { starRating: number; comment: string | null; mins: number }) => ({
+      name: row!.googleReviewName,
+      reviewId: "x",
+      starRating: o.starRating,
+      comment: o.comment ?? undefined,
+      createTime: row!.createTime.toISOString(),
+      updateTime: new Date(row!.updateTime.getTime() + o.mins * 60_000).toISOString(),
+    });
+    const stage = async () =>
+      ((await run(org.owner, "reviews.get", { id: row!.id })) as { review: Item & { replyStage: string } }).review.replyStage;
+    await mark();
+    // Same stars and text, only a newer update time (a photo refresh, say): still marked.
+    await db.transaction((tx) => upsertReviews(tx, l2, [incoming({ starRating: row!.starRating ?? 5, comment: row!.comment, mins: 1 })]));
+    expect(await stage()).toBe("not_wanted");
+    // Edited to one star: back to needing a reply, the mark cleared and audited by the system.
+    const out = await db.transaction((tx) => upsertReviews(tx, l2, [incoming({ starRating: 1, comment: "Now I am unhappy", mins: 2 })]));
+    expect(out.updated).toBe(1);
+    expect(await stage()).toBe("needs_reply");
+    const [after] = await db.select().from(reviews).where(eq(reviews.id, row!.id));
+    expect(after).toMatchObject({ noReplyAt: null, noReplyBy: null });
+    const cleared = await db.select().from(auditLog).where(and(eq(auditLog.entityId, row!.id), eq(auditLog.action, "review.no_reply_cleared")));
+    expect(cleared).toHaveLength(1);
+    expect(cleared[0]).toMatchObject({ actorType: "system", actorUserId: null });
+    const home = (await run(org.owner, "reviews.list", { locationIds: [l2.id], replied: false })) as { items: { id: string }[] };
+    expect(home.items.map((i) => i.id)).toContain(row!.id);
+  });
+
   it("stores the reviewer photo only for non-anonymous https URLs, returns it as reviewer.photoUrl, and refreshes it on the next sync", async () => {
     const { upsertReviews } = await import("./reviews/upsert");
     const photoLoc = await org.mkLoc(org.b, "Photo Clinic");

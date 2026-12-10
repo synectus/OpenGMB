@@ -9,7 +9,7 @@ import { actorContextFor, currentViewAs, getAuth, getDb } from "../../lib/auth";
 import { requireUser } from "../../lib/guard";
 import { resumePath } from "../../lib/sign-up-entry";
 import { HIDDEN_SETUP_STEPS } from "../../lib/nav-private";
-import { ageText, autoApproveText, hiddenSteps, homeMode, moreLocationsCount, parseHomeSearch, setupSteps, syncedText, type Counts, type Queue, type TypeFilter } from "../../lib/home";
+import { ageText, autoApproveText, reviewsNeedingYou, hiddenSteps, homeMode, moreLocationsCount, parseHomeSearch, setupSteps, syncedText, type Counts, type Queue, type TypeFilter } from "../../lib/home";
 import type { AccountKind } from "@opengmb/core/owner-mode";
 import { resumeWelcome } from "../../lib/owner-import";
 import { liveStatus } from "../../lib/live-status";
@@ -20,6 +20,7 @@ import { ClientMessages } from "../../components/client-messages";
 import { AutoApproveChipView } from "../../components/auto-approve-chip-view";
 import { AgencyHome, Tiles } from "../../components/home/agency-home";
 import { OwnerHome } from "../../components/home/owner-home";
+import { ThisWeek } from "../../components/home/this-week/feed";
 import { TwoFactorNudge } from "../../components/home/two-factor-nudge";
 import { TrialWelcome } from "../../components/billing/trial";
 import { FirstDraft } from "../../components/home/first-draft";
@@ -130,6 +131,8 @@ async function HomeBody({ scope, type, role, kind }: { scope: Scope; type: TypeF
   const synced = syncedText(q.lastReviewSyncAt, ageText(q.lastReviewSyncAt, now, t), t);
   const chip = autoApproveText(q.autoApprove.map((a) => a.minStars as 4 | 5), t);
   const clients = wsId ? 1 : q.setup.workspaces;
+  // OM5: owner Home leads with the This week feed, which replaces the "reviews need you" card.
+  const feed = mode === "owner" && roleHasPermission(role, "review:read");
   // FX10: everything narrows to a group or location except the caller's own agent proposals.
   const clientWide = (scope.kind === "group" || scope.kind === "location") && q.counts.proposals > 0;
   const meta =
@@ -170,7 +173,12 @@ async function HomeBody({ scope, type, role, kind }: { scope: Scope; type: TypeF
       ) : (
         <>
           {q.counts.total === 0 ? <AllClear active={scope.activeLocations} synced={synced} /> : null}
-          <OwnerHome q={q} ws={ws} now={now} canDismiss={roleHasPermission(role, "google:manage")} hidden={hidden} moreLocations={moreLocationsCount(scope.activeLocations, q.locations.length)} finishHref={kind === "own_business" && (q.setup.googleConnections === 0 || q.setup.locations === 0) ? "/welcome" : undefined} />
+          {feed ? (
+            <Suspense fallback={null}>
+              <ThisWeek scope={scope} waiting={reviewsNeedingYou(q.counts)} now={now} locations={scope.activeLocations} negativeMax={q.counts.negativeMaxStars} allClear={q.counts.total === 0} />
+            </Suspense>
+          ) : null}
+          <OwnerHome q={q} feed={feed} ws={ws} now={now} canDismiss={roleHasPermission(role, "google:manage")} hidden={hidden} moreLocations={moreLocationsCount(scope.activeLocations, q.locations.length)} finishHref={kind === "own_business" && (q.setup.googleConnections === 0 || q.setup.locations === 0) ? "/welcome" : undefined} />
         </>
       )}
     </div>
