@@ -25,6 +25,7 @@ import { requireUser } from "../../lib/guard";
 import { liveStatus, liveStatusForViewer } from "../../lib/live-status";
 import { pushFacts } from "../../lib/push-facts";
 import { commandNavFor, navFor } from "../../lib/nav";
+import { ownerNavFor } from "../../lib/owner-nav";
 import { bellDataFor } from "../../lib/notifications";
 import { THEME_COOKIE, parseTheme } from "../../lib/preferences";
 import { TimeFormatProvider } from "../../components/time-format-provider";
@@ -75,7 +76,12 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   }
   const density = await currentDensity();
   const timeData = await timeFormatData();
-  const nav = navFor(can, badges);
+  // OM4: an account that said "my own business" gets five places and Settings. ⌘K keeps the full list, so search still finds every page.
+  const owner = ctx && !isClientRole(ctx.role) ? ownerNavFor(ctx.accountKind, scope.locationIds) : undefined;
+  const fullNav = navFor(can, badges);
+  const nav = owner ? navFor(can, badges, owner) : fullNav;
+  // Owners see Approvals only while something waits; keep the link on the page itself so it does not vanish when the last one is done.
+  const approvalsKeep = owner && can("review:approve") && !badges["/approvals"] ? { href: "/approvals", label: "Approvals", icon: "check" as const } : undefined;
   // The ⌘K Profile sections open on the scope's location, else the first (by name) in scope.
   const inScope = new Set(scope.locationIds);
   const profileTarget =
@@ -103,7 +109,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         email={email}
         orgLine={ctx ? `${ctx.organization.name} · ${roleLabel(ctx.role)}` : null}
         nav={nav}
-        commandNav={commandNavFor(can, nav)}
+        approvalsKeep={approvalsKeep}
+        commandNav={commandNavFor(can, fullNav)}
         search={{ scope: scopeFilter(scope), profileTarget: profileTarget && { id: profileTarget.id, name: profileTarget.title ?? profileTarget.name } }}
         brand={shellBrand(branding)}
         status={adminStatus}

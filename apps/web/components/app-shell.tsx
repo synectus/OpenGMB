@@ -6,7 +6,7 @@ import { Menu } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { labelFor } from "../lib/i18n-labels";
 import type { LiveStatus } from "../lib/live-status";
-import { isNavItemActive, type NavGroup } from "../lib/nav";
+import { isNavItemActive, type NavGroup, type NavItem } from "../lib/nav";
 import type { Density, Theme } from "../lib/preferences";
 import type { ScopeOption } from "../lib/scope";
 import type { ShellBrand } from "../lib/theme/brand";
@@ -23,7 +23,8 @@ const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visi
 export function AppShell({
   email,
   orgLine,
-  nav,
+  nav: navProp,
+  approvalsKeep,
   commandNav,
   search,
   brand,
@@ -40,6 +41,8 @@ export function AppShell({
   email: string;
   orgLine: string | null;
   nav: NavGroup[];
+  /** OM4: the owner menu lists Approvals only while something waits; this keeps it while the page itself is open. */
+  approvalsKeep?: NavItem;
   commandNav: NavGroup[];
   search: { scope: SearchScope; profileTarget: { id: string; name: string } | null };
   brand: ShellBrand;
@@ -57,6 +60,10 @@ export function AppShell({
   children: ReactNode;
 }) {
   const pathname = usePathname();
+  const nav =
+    approvalsKeep && isNavItemActive(pathname, approvalsKeep)
+      ? navProp.map((g, i) => (i === 0 ? { ...g, items: g.items.flatMap((it) => (it.href === "/reviews" ? [it, approvalsKeep] : [it])) } : g))
+      : navProp;
   const t = useTranslations("shell");
   const tNav = useTranslations("nav");
   // The drawer is open for one pathname only, so navigating closes it without an effect.

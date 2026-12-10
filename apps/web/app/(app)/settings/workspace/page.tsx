@@ -23,8 +23,10 @@ export default async function ReplySettingsPage({ searchParams }: { searchParams
   const t = await getTranslations("settings");
   const tCost = await getTranslations("aiCost");
   const { userId } = await requireUser();
-  const { role } = await actorContextFor(userId);
+  const { role, accountKind } = await actorContextFor(userId);
   const scope = await currentScope((await searchParams).ws);
+  // OM4: an own-business account sees reply style, auto-draft, auto-reply and the AI cap only.
+  const owner = accountKind === "own_business";
   const wsResult = await workspaces_list();
   const workspaces = wsResult.ok ? (wsResult.data as Handler<typeof workspacesList>).workspaces : [];
   const selected = workspaces.find((w) => w.id === scope.onlyWorkspaceId);
@@ -48,8 +50,8 @@ export default async function ReplySettingsPage({ searchParams }: { searchParams
     <SettingsShell
       current="/settings/workspace"
       role={role}
-      title={t("workspace.title")}
-      description={t("workspace.description")}
+      title={t(owner ? "workspace.ownerTitle" : "workspace.title")}
+      description={t(owner ? "workspace.ownerDescription" : "workspace.description")}
     >
       {!wsResult.ok && <ErrorText message={`${wsResult.error.code}: ${wsResult.error.message}`} />}
       {wsResult.ok && workspaces.length === 0 && (
@@ -66,7 +68,7 @@ export default async function ReplySettingsPage({ searchParams }: { searchParams
       {selected && (
         <p className="text-sm">{t("workspace.settingsFor", { name: selected.name })}</p>
       )}
-      {!selected && workspaces.length > 0 && (
+      {!selected && workspaces.length > 0 && !owner && (
         <ChooseClient
           title={t("workspace.chooseTitle")}
           text={t("workspace.chooseText")}
@@ -74,7 +76,15 @@ export default async function ReplySettingsPage({ searchParams }: { searchParams
           workspaces={workspaces}
         />
       )}
-      {selected && (
+      {!selected && workspaces.length > 0 && owner && (
+        <ChooseClient
+          title={t("workspace.ownerChooseTitle")}
+          text={t("workspace.ownerChooseText")}
+          path="/settings/workspace"
+          workspaces={workspaces}
+        />
+      )}
+      {selected && !owner && (
         <WorkspaceTimeForm
           key={`${selected.timeZone}|${selected.dateFormat}`}
           workspaceId={selected.id}
@@ -85,7 +95,7 @@ export default async function ReplySettingsPage({ searchParams }: { searchParams
           canConfigure={roleHasPermission(role, "review:configure")}
         />
       )}
-      {selected && (
+      {selected && !owner && (
         <WorkspaceSenderForm
           key={JSON.stringify([selected.senderLegalName, selected.senderPostalAddress, selected.senderCompanyNumber, selected.senderPhone, selected.senderWebsite, selected.hipaaCoveredEntity])}
           workspaceId={selected.id}
@@ -102,6 +112,7 @@ export default async function ReplySettingsPage({ searchParams }: { searchParams
             otherRules={otherRules}
             costNote={costNote}
             canConfigure={roleHasPermission(role, "review:configure")}
+            ownerMode={owner}
           />
         ) : (
           <ErrorText message={`${settings.error.code}: ${settings.error.message}`} />

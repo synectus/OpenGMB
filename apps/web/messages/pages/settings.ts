@@ -25,6 +25,10 @@ export default namespace({
       chooseText: "This works on one client at a time. Pick one below, or in the scope switcher.",
     },
     workspace: {
+      ownerChooseTitle: "Pick a business to see its reply style",
+      ownerChooseText: "This works on one business at a time. Pick one below, or in the scope switcher.",
+      ownerTitle: "Reply style",
+      ownerDescription: "How your replies sound, which ones are drafted for you, and what is posted without asking.",
       title: "Reply settings",
       description: "How replies to reviews are written and approved for a client.",
       noClients: "No clients yet. Create one on the <link>Clients</link> page first.",
@@ -219,6 +223,10 @@ export default namespace({
       chooseText: "यह एक समय में एक ग्राहक पर काम करता है। नीचे से या स्कोप स्विचर में से एक चुनें।",
     },
     workspace: {
+      ownerChooseTitle: "जवाब का अंदाज़ देखने के लिए कारोबार चुनें",
+      ownerChooseText: "यह एक समय में एक कारोबार पर काम करता है। नीचे से या स्कोप स्विचर में से एक चुनें।",
+      ownerTitle: "जवाब का अंदाज़",
+      ownerDescription: "आपके जवाब कैसे लगते हैं, कौन से आपके लिए तैयार किए जाते हैं, और बिना पूछे क्या पोस्ट होता है।",
       title: "जवाब की सेटिंग्स",
       description: "किसी ग्राहक के लिए समीक्षाओं के जवाब कैसे लिखे और मंज़ूर किए जाते हैं।",
       noClients: "अभी कोई ग्राहक नहीं है। पहले <link>ग्राहक</link> पेज पर एक बनाएँ।",
@@ -413,6 +421,10 @@ export default namespace({
       chooseText: "Esto funciona con un cliente a la vez. Elige uno abajo o en el selector de alcance.",
     },
     workspace: {
+      ownerChooseTitle: "Elige un negocio para ver su estilo de respuesta",
+      ownerChooseText: "Esto funciona con un negocio a la vez. Elige uno abajo o en el selector de alcance.",
+      ownerTitle: "Estilo de respuesta",
+      ownerDescription: "Cómo suenan tus respuestas, cuáles se redactan por ti y qué se publica sin preguntarte.",
       title: "Ajustes de respuestas",
       description: "Cómo se escriben y se aprueban las respuestas a las reseñas de un cliente.",
       noClients: "Aún no hay clientes. Primero crea uno en la página <link>Clientes</link>.",

@@ -43,6 +43,7 @@ export function WorkspaceSettingsForm({
   otherRules,
   canConfigure,
   costNote = null,
+  ownerMode = false,
 }: {
   initial: SettingsValues;
   /** autoApproveMinStars of every other workspace the caller can see, for the chip preview. */
@@ -50,6 +51,8 @@ export function WorkspaceSettingsForm({
   canConfigure: boolean;
   /** What one AI draft costs, in words; rendered on the server (money text is staff-only) and null for roles that cannot see it. */
   costNote?: string | null;
+  /** OM4: an own-business account sees only the auto-draft and auto-reply sections; the profile, rule packs, staff names and the rest keep their saved values. */
+  ownerMode?: boolean;
 }) {
   const t = useTranslations("settings.replyForm");
   const tf = useTimeFormat();
@@ -104,6 +107,8 @@ export function WorkspaceSettingsForm({
           {costNote && <p className="text-[13px] font-semibold">{costNote}</p>}
         </Section>
 
+        {!ownerMode && (
+          <>
         <Section title={t("profile")}>
           <div role="radiogroup" aria-label={t("profile")} className="grid gap-2 sm:grid-cols-3">
             {PROFILES.map((p) => {
@@ -226,6 +231,8 @@ export function WorkspaceSettingsForm({
           </label>
           <p className="text-[13px] text-muted-foreground">{t("genericHelp")}</p>
         </Section>
+          </>
+        )}
 
         <section
           aria-labelledby="auto-h"
@@ -306,9 +313,11 @@ export function WorkspaceSettingsForm({
           <span className="text-[13px] text-muted-foreground">
             {pending ? t("sendingChanged") : t("savedChanged")}
           </span>
-          <Link href={`/settings/templates?ws=${initial.workspaceId}`} className={`${linkClass} ml-auto`}>
-            {t("templatesLink")}
-          </Link>
+          {!ownerMode && (
+            <Link href={`/settings/templates?ws=${initial.workspaceId}`} className={`${linkClass} ml-auto`}>
+              {t("templatesLink")}
+            </Link>
+          )}
         </div>
       </fieldset>
       <ErrorText message={error} />

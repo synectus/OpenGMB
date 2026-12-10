@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { aiUsage, auditLog, organizations, reviewReplies, users, workspaces, type Tx } from "@opengmb/db";
-import { authorize } from "../actor";
+import { AccessError, authorize } from "../actor";
 import { aiEnabledForOrg } from "../ai/switch";
 import { aiEnvFresh, getAiModel } from "../ai/model";
 import { retryFailure } from "../ai/draft";
@@ -84,7 +84,7 @@ export const onboardingGet = defineAction({
 export const onboardingUpdate = defineAction({
   name: "onboarding.update",
   description:
-    "Keep the first-run checklist on Home honest. healthReportSeen true records that someone opened a location's health report (it stays on). dismissed true hides the checklist for the whole organization, false brings it back; dismissing needs google:manage (owner, admin). accountKind own_business (the owner layout) or agency (the multi-client layout) records the sign-up answer of who runs this account; it needs google:manage too. Pass only the fields to change. Writes nothing to Google.",
+    "Keep the first-run checklist on Home honest. healthReportSeen true records that someone opened a location's health report (it stays on). dismissed true hides the checklist for the whole organization, false brings it back; dismissing needs google:manage (owner, admin). accountKind own_business (the owner layout) or agency (the multi-client layout) records the sign-up answer of who runs this account. It changes the menu, Home and Reviews for everyone in the organization, so changing it needs the owner role (not admin), and own_business is refused once the organization has more than one client. Pass only the fields to change. Writes nothing to Google.",
   input: z.object({ healthReportSeen: z.literal(true).optional(), dismissed: z.boolean().optional(), accountKind: z.enum(ACCOUNT_KINDS).optional() }),
   output: z.object({ healthReportSeen: z.boolean(), dismissed: z.boolean(), accountKind: z.enum(ACCOUNT_KINDS).nullable() }),
   permission: "location:manage",
@@ -101,7 +101,15 @@ export const onboardingUpdate = defineAction({
     if (input.healthReportSeen && !before?.seen) patch.healthReportSeenAt = now;
     if (input.dismissed !== undefined && (input.dismissed !== (before?.dismissed != null)))
       patch.setupDismissedAt = input.dismissed ? now : null;
-    if (input.accountKind !== undefined && input.accountKind !== (before?.kind ?? null)) patch.accountKind = input.accountKind;
+    if (input.accountKind !== undefined && input.accountKind !== (before?.kind ?? null)) {
+      // OM4: the answer is saved on the organization and changes the menu for everyone in it. The sign-up wizard is the owner's.
+      if (actor.role !== "owner") throw new AccessError("FORBIDDEN", "Only the organization owner can change the account kind", { reason: "role_not_allowed", resource: "onboarding" });
+      if (input.accountKind === "own_business") {
+        const [{ n } = { n: 0 }] = await tx.select({ n: sql<number>`count(*)::int` }).from(workspaces).where(eq(workspaces.orgId, actor.orgId));
+        if (n > 1) throw new CoreError("CONFLICT", `The simple (own business) layout is for one client; this organization has ${n}`);
+      }
+      patch.accountKind = input.accountKind;
+    }
     if (Object.keys(patch).length > 0)
       await tx.update(organizations).set(patch).where(eq(organizations.id, actor.orgId));
     const after = {

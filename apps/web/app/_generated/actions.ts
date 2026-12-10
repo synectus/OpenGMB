@@ -1059,7 +1059,7 @@ export async function onboarding_get(input: unknown = {}) {
   return runAction("onboarding.get", input);
 }
 
-/** Keep the first-run checklist on Home honest. healthReportSeen true records that someone opened a location's health report (it stays on). dismissed true hides the checklist for the whole organization, false brings it back; dismissing needs google:manage (owner, admin). accountKind own_business (the owner layout) or agency (the multi-client layout) records the sign-up answer of who runs this account; it needs google:manage too. Pass only the fields to change. Writes nothing to Google. */
+/** Keep the first-run checklist on Home honest. healthReportSeen true records that someone opened a location's health report (it stays on). dismissed true hides the checklist for the whole organization, false brings it back; dismissing needs google:manage (owner, admin). accountKind own_business (the owner layout) or agency (the multi-client layout) records the sign-up answer of who runs this account. It changes the menu, Home and Reviews for everyone in the organization, so changing it needs the owner role (not admin), and own_business is refused once the organization has more than one client. Pass only the fields to change. Writes nothing to Google. */
 export async function onboarding_update(input: unknown = {}) {
   return runAction("onboarding.update", input);
 }

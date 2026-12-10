@@ -153,11 +153,20 @@ describe("every sidebar and settings label has a translation", () => {
     }
   }
   for (const i of settingsNavFor(all, true)) labels.add(`nav.items.${i.label}`);
+  // OM4: the owner nav and the owner settings list.
+  for (const g of navFor(all, { "/reviews": 1, "/locations": 1 }, { profileHref: "/locations" })) {
+    for (const i of g.items) {
+      labels.add(`nav.items.${i.label}`);
+      if (i.badgeLabel) labels.add(`nav.badges.${i.badgeLabel}`);
+    }
+  }
+  for (const i of settingsNavFor(all, true, true, true)) labels.add(`nav.items.${i.label}`);
 
   it("covers the labels it found (denominator and canary)", () => {
     console.log(`${labels.size} nav labels checked`);
     expect(labels.size).toBeGreaterThan(20);
     expect(labels.has("nav.items.Needs attention")).toBe(true);
+    for (const k of ["Home", "My profile", "Results", "Reply style", "More settings"]) expect(labels.has(`nav.items.${k}`), k).toBe(true);
     expect(labels.has("nav.badges.need a reply")).toBe(true);
   });
 

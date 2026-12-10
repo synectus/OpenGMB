@@ -117,6 +117,8 @@ export default namespace({
       counts: "{fetched} fetched, {inserted} new, {updated} updated",
     },
     assign: {
+      ownerNotes: "Notes",
+      ownerNotesPrivate: "These notes are private. They are never sent to Google.",
       team: "Team",
       assignedTo: "Assigned to",
       nobody: "Nobody",
@@ -324,6 +326,8 @@ export default namespace({
       counts: "{fetched} लाई गईं, {inserted} नई, {updated} अपडेट",
     },
     assign: {
+      ownerNotes: "नोट",
+      ownerNotesPrivate: "ये नोट्स निजी हैं। ये कभी Google को नहीं भेजे जाते।",
       team: "टीम",
       assignedTo: "किसे सौंपा गया",
       nobody: "कोई नहीं",
@@ -532,6 +536,8 @@ export default namespace({
       counts: "{fetched} obtenidas, {inserted} nuevas, {updated} actualizadas",
     },
     assign: {
+      ownerNotes: "Notas",
+      ownerNotesPrivate: "Estas notas son privadas. Nunca se envían a Google.",
       team: "Equipo",
       assignedTo: "Asignada a",
       nobody: "Nadie",

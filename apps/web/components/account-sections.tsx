@@ -8,7 +8,9 @@ import { workspaces_list } from "../app/_generated/actions";
 import { actorContextFor, backupCodesLeft, getAuth, userHasPassword } from "../lib/auth";
 import { isClientRole, organizationLine } from "../lib/account";
 import { currentDensity } from "../lib/density";
+import { modeSwitchFor } from "../lib/owner-nav";
 import { THEME_COOKIE, parseTheme } from "../lib/preferences";
+import { AccountModeSwitch } from "./account-mode";
 import { DisplayForm, PasswordForm, ProfileForm, TwoFactorPanel } from "./account-forms";
 import { Pill } from "./page-parts";
 import { PageHeader, Panel, linkClass, secondaryButtonClass } from "./ui";
@@ -40,13 +42,19 @@ export async function AccountSections({ userId, email }: { userId: string; email
   const tc = await getTranslations("common");
   const tf = await getTranslations("twoFactor");
   const client = isClientRole(ctx.role);
+  // OM4: "own_business" gets the short menu. The switch is saved on the organization, so only its owner gets it (modeSwitchFor).
+  const kind = ctx.accountKind;
+  const owner = !client && kind === "own_business";
+  const tm = await getTranslations("account.mode");
   let workspaceNames: string[] = [];
-  if (client) {
+  let workspaceCount = 0;
+  if (client || ctx.role === "owner") {
     const ws = await workspaces_list();
-    workspaceNames = ws.ok
-      ? (ws.data as Handler<typeof workspacesList>).workspaces.map((w) => w.name)
-      : [];
+    const names = ws.ok ? (ws.data as Handler<typeof workspacesList>).workspaces.map((w) => w.name) : [];
+    workspaceCount = names.length;
+    if (client) workspaceNames = names;
   }
+  const switchTo = client ? null : modeSwitchFor({ role: ctx.role, kind, workspaces: workspaceCount });
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
@@ -140,12 +148,35 @@ export async function AccountSections({ userId, email }: { userId: string; email
             <Link href="/settings/google" className={linkClass}>
               {t("settings")}
             </Link>
-            <Link href="/settings/tokens" className={linkClass}>
-              {t("apiTokens")}
-            </Link>
+            {!owner && (
+              <Link href="/settings/tokens" className={linkClass}>
+                {t("apiTokens")}
+              </Link>
+            )}
           </div>
         )}
       </Panel>
+
+      {owner && (
+        <Panel title={tm("aiTitle")}>
+          <p className="text-sm">{tm("aiText")}</p>
+          <div className="flex flex-wrap gap-4 text-sm">
+            <Link href="/settings/tokens" className={linkClass}>
+              {tm("aiTokens")}
+            </Link>
+            <Link href="/agents" className={linkClass}>
+              {tm("aiAgents")}
+            </Link>
+          </div>
+        </Panel>
+      )}
+
+      {switchTo && (
+        <Panel title={tm("title")}>
+          <p className="text-sm">{tm(owner ? "simpleNow" : "standardNow", { org: ctx.organization.name })}</p>
+          <AccountModeSwitch to={switchTo} orgName={ctx.organization.name} />
+        </Panel>
+      )}
     </div>
   );
 }

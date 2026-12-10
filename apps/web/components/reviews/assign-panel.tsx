@@ -30,6 +30,7 @@ export function AssignPanel({
   initialDueDay,
   initialNotes,
   timeText,
+  notesOnly = false,
 }: {
   reviewId: string;
   zone: string;
@@ -39,6 +40,8 @@ export function AssignPanel({
   initialNotes: InternalNote[];
   /** Server-formatted "date time" for each note id, in the client's format. */
   timeText: Record<string, string>;
+  /** OM4: an own-business account has no team to assign to, so only the notes show. */
+  notesOnly?: boolean;
 }) {
   const t = useTranslations("reviews");
   const router = useRouter();
@@ -79,8 +82,9 @@ export function AssignPanel({
   }
 
   return (
-    <section aria-label={t("assign.team")} className="flex flex-col gap-3 rounded-lg border border-border bg-muted p-3">
-      <h3 className="text-sm font-semibold">{t("assign.team")}</h3>
+    <section aria-label={notesOnly ? t("assign.ownerNotes") : t("assign.team")} className="flex flex-col gap-3 rounded-lg border border-border bg-muted p-3">
+      <h3 className="text-sm font-semibold">{notesOnly ? t("assign.ownerNotes") : t("assign.team")}</h3>
+      {!notesOnly && (
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex min-w-0 flex-1 basis-40 flex-col gap-1 text-[13px] text-muted-foreground">
           {t("assign.assignedTo")}
@@ -111,12 +115,13 @@ export function AssignPanel({
           {t("assign.save")}
         </button>
       </div>
-      {saved && <p role="status" className="text-sm text-muted-foreground">{saved}</p>}
+      )}
+      {!notesOnly && saved && <p role="status" className="text-sm text-muted-foreground">{saved}</p>}
 
       <div className="flex flex-col gap-2">
         <h4 className="text-[13px] font-semibold">{t("assign.internalNotes")}</h4>
         <p className="text-xs text-muted-foreground">
-          {t("assign.notesPrivate")}
+          {notesOnly ? t("assign.ownerNotesPrivate") : t("assign.notesPrivate")}
         </p>
         {notes.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("assign.noNotes")}</p>

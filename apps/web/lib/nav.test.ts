@@ -160,3 +160,69 @@ describe("commandNavFor", () => {
     expect(pick("/locations")).toEqual([4, "open alerts", false]);
   });
 });
+
+describe("navFor in owner mode (OM4)", () => {
+  const owner = { profileHref: "/locations/loc-1" };
+  const items = (can: (p: never) => boolean = () => true, badges: Record<string, number> = {}, o: typeof owner | undefined = owner) =>
+    navFor(can as never, badges, o).flatMap((g) => g.items);
+
+  it("shows five places and Settings, in one unlabelled group (denominator 6)", () => {
+    const groups = navFor(() => true, {}, owner);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.label).toBeNull();
+    const rows = items().map((i) => [i.label, i.href]);
+    console.log(`owner nav: ${rows.length} links`);
+    expect(rows).toEqual([
+      ["Home", "/"],
+      ["Reviews", "/reviews"],
+      ["Posts", "/posts"],
+      ["My profile", "/locations/loc-1"],
+      ["Results", "/performance"],
+      ["Settings", "/settings"],
+    ]);
+  });
+
+  it("hides every agency-only place, while their routes keep working (not listed here)", () => {
+    const h = items().map((i) => i.href);
+    for (const gone of ["/approvals", "/geogrid", "/reports", "/seo/keywords", "/seo/lists", "/seo/sites", "/seo/planner", "/agents", "/locations"]) {
+      expect(h, gone).not.toContain(gone);
+    }
+  });
+
+  it("points My profile at Locations when there is not exactly one location", () => {
+    expect(items(() => true, {}, { profileHref: "/locations" }).find((i) => i.label === "My profile")!.href).toBe("/locations");
+  });
+
+  it("keeps Settings current on its old routes and My profile current on every location page", () => {
+    const all = items();
+    expect(isNavItemActive("/workspaces", all.find((i) => i.label === "Settings")!)).toBe(true);
+    const profile = all.find((i) => i.label === "My profile")!;
+    expect(isNavItemActive("/locations/loc-1/profile", profile)).toBe(true);
+    expect(isNavItemActive("/locations/alerts", profile)).toBe(true);
+  });
+
+  it("carries the review count and the open-alerts count (keyed by the agency hrefs) as badges", () => {
+    const withBadges = items(() => true, { "/reviews": 4, "/locations": 2 });
+    expect(withBadges.filter((i) => i.badge !== undefined).map((i) => [i.label, i.badge, i.badgeLabel])).toEqual([
+      ["Reviews", 4, "need a reply"],
+      ["My profile", 2, "open alerts"],
+    ]);
+  });
+
+  it("adds Approvals right after Reviews only while something waits and the role can approve (S4)", () => {
+    expect(items(() => true, { "/approvals": 0 }).map((i) => i.href)).not.toContain("/approvals");
+    expect(items(() => true, {}).map((i) => i.href)).not.toContain("/approvals");
+    const waiting = items(() => true, { "/approvals": 3 });
+    expect(waiting.map((i) => i.label)).toEqual(["Home", "Reviews", "Approvals", "Posts", "My profile", "Results", "Settings"]);
+    expect(waiting.find((i) => i.label === "Approvals")).toMatchObject({ href: "/approvals", badge: 3, badgeLabel: "waiting", urgent: true });
+    expect(items((p: string) => p !== "review:approve", { "/approvals": 3 }).map((i) => i.href)).not.toContain("/approvals");
+  });
+
+  it("the six owner links have no permission filter of their own (the pages and actions still check)", () => {
+    expect(items((p: string) => p === "notification:own").map((i) => i.label)).toEqual(["Home", "Reviews", "Posts", "My profile", "Results", "Settings"]);
+  });
+
+  it("canary: without the owner option the agency list is untouched (denominator 14)", () => {
+    expect(navFor(() => true, {}, undefined).flatMap((g) => g.items)).toHaveLength(14);
+  });
+});

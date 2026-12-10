@@ -36,13 +36,24 @@ function withPrivate(shared: SettingsDef[]): SettingsDef[] {
 
 const SETTINGS = withPrivate(SHARED_SETTINGS);
 
-/** The settings pages one role may open. `can` is core's roleHasPermission bound to the role. */
-export function settingsNavFor(can: (p: Permission) => boolean, platformAdmin = false, billingHosted = false): NavItem[] {
-  return SETTINGS.filter((s) => can(s.permission) && (!s.platformAdmin || platformAdmin) && (!s.hostedOnly || billingHosted)).map(({ href, label, icon }) => ({
+/** OM4: the settings pages an account that said "my own business" sees; every other page sits behind "More settings". */
+export const OWNER_SETTINGS_HREFS: readonly string[] = ["/settings/google", "/settings/workspace", "/settings/notifications", "/settings/billing", "/account"];
+const OWNER_LABELS: Record<string, string> = { "/settings/workspace": "Reply style" };
+const AGENCY_TOOLS: NavItem = { href: "/workspaces", label: "More settings", icon: "folder" };
+
+/**
+ * The settings pages one role may open. `can` is core's roleHasPermission bound to the role. `owner` (OM4) narrows the list to
+ * OWNER_SETTINGS_HREFS plus an "More settings" link to the rest; a page outside that set shows the full list (SettingsShell).
+ */
+export function settingsNavFor(can: (p: Permission) => boolean, platformAdmin = false, billingHosted = false, owner = false): NavItem[] {
+  const all = SETTINGS.filter((s) => can(s.permission) && (!s.platformAdmin || platformAdmin) && (!s.hostedOnly || billingHosted)).map(({ href, label, icon }) => ({
     href,
     label,
     icon,
   }));
+  if (!owner) return all;
+  const shown = all.filter((i) => OWNER_SETTINGS_HREFS.includes(i.href)).map((i) => ({ ...i, label: OWNER_LABELS[i.href] ?? i.label }));
+  return all.length > shown.length ? [...shown, AGENCY_TOOLS] : shown;
 }
 
 /** Where `/settings` sends a role: its first settings page, or home when it has none. */

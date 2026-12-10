@@ -81,6 +81,28 @@ const NAV: { label: string | null; items: Def[] }[] = [
   },
 ];
 
+/** OM4: the nav of an account that said "my own business": five places and Settings, no agency clutter (their routes still work). */
+export type OwnerNav = {
+  /** `/locations/<id>` when the account has exactly one location, else `/locations`. */
+  profileHref: string;
+};
+
+function ownerNavItems(o: OwnerNav, waiting: number): Def[] {
+  return [
+    { href: "/", label: "Home", icon: "home" },
+    { href: "/reviews", label: "Reviews", icon: "star", badgeLabel: "need a reply" },
+    // Only while something waits (posts, change sets, edits): owners have no other route to the approval queue.
+    ...(waiting > 0 ? [{ href: "/approvals", label: "Approvals", icon: "check", permission: "review:approve", badgeLabel: "waiting", urgent: true } satisfies Def] : []),
+    { href: "/posts", label: "Posts", icon: "edit" },
+    { href: o.profileHref, label: "My profile", icon: "pin", badgeLabel: "open alerts", also: ["/locations"] },
+    { href: "/performance", label: "Results", icon: "chart" },
+    { href: SETTINGS_HREF, label: "Settings", icon: "gear", also: ["/workspaces", "/audit"] },
+  ];
+}
+
+/** The agency href whose count an owner item shows (the shell computes badges by the agency hrefs). */
+const OWNER_BADGE_KEY: Record<string, string> = { "My profile": "/locations" };
+
 /**
  * The nav for one role. `can` is core's roleHasPermission bound to the caller's role (server side).
  * `badges` maps an href to a count; zero or missing means no badge.
@@ -88,14 +110,16 @@ const NAV: { label: string | null; items: Def[] }[] = [
 export function navFor(
   can: (p: Permission) => boolean,
   badges: Readonly<Record<string, number>> = {},
+  owner?: OwnerNav,
 ): NavGroup[] {
-  return NAV.map((g) => ({
+  const groups = owner ? [{ label: null, items: ownerNavItems(owner, badges["/approvals"] ?? 0) }] : NAV;
+  return groups.map((g) => ({
     label: g.label,
     items: g.items
       .filter((i) => !i.permission || can(i.permission))
       .map(({ href, label, icon, also, badgeLabel, urgent }): NavItem => {
         const item: NavItem = also ? { href, label, icon, also } : { href, label, icon };
-        const badge = badges[href];
+        const badge = badges[owner ? (OWNER_BADGE_KEY[label] ?? href) : href];
         if (!badge || badge <= 0) return item;
         return { ...item, badge, badgeLabel: badgeLabel ?? "waiting", ...(urgent ? { urgent } : {}) };
       }),

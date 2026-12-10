@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ROLE_PERMISSIONS, roleHasPermission, type Role } from "@opengmb/core";
 import { liveStatus } from "./live-status";
-import { googleWritesLive, settingsHome, settingsNavFor } from "./settings-nav";
+import { OWNER_SETTINGS_HREFS, googleWritesLive, settingsHome, settingsNavFor } from "./settings-nav";
 
 const hrefsFor = (role: Role) => settingsNavFor((p) => roleHasPermission(role, p)).map((i) => i.href);
 
@@ -116,5 +116,49 @@ describe("googleWritesLive", () => {
   it("canary: writes are live only with mode live and writes live", () => {
     expect(googleWritesLive({ GOOGLE_BUSINESS_API_MODE: "live", GOOGLE_BUSINESS_WRITES: "live" })).toBe(true);
     expect(googleWritesLive({})).toBe(false);
+  });
+});
+
+describe("settingsNavFor in owner mode (OM4)", () => {
+  const ownerAll = settingsNavFor(() => true, false, true, true);
+
+  it("lists Google, Reply style, Billing, Notifications, Your account, then More settings (denominator 6)", () => {
+    console.log(`owner settings: ${ownerAll.length} entries`);
+    expect(ownerAll.map((i) => [i.label, i.href])).toEqual([
+      ["Google connection", "/settings/google"],
+      ["Reply style", "/settings/workspace"],
+      ["Billing", "/settings/billing"],
+      ["Notifications", "/settings/notifications"],
+      ["Your account", "/account"],
+      ["More settings", "/workspaces"],
+    ]);
+  });
+
+  it("hides HIPAA-adjacent, team, token, webhook, audit and status pages behind More settings", () => {
+    const h = ownerAll.map((i) => i.href);
+    for (const gone of ["/settings/team", "/settings/tokens", "/settings/webhooks", "/audit", "/settings/status", "/settings/privacy", "/settings/templates", "/settings/branding"]) {
+      expect(h, gone).not.toContain(gone);
+    }
+  });
+
+  it("drops Billing off a self-hosted server and still filters by permission", () => {
+    expect(settingsNavFor(() => true, false, false, true).map((i) => i.href)).not.toContain("/settings/billing");
+    const hrefs = (role: Role) => settingsNavFor((p) => roleHasPermission(role, p), false, true, true).map((i) => i.href);
+    expect(hrefs("owner")).toContain("/settings/billing");
+    expect(hrefs("manager")).not.toContain("/settings/billing"); // a manager has no billing:read, hosted or not
+  });
+
+  it("canary: no permissions means nothing, not even More settings", () => {
+    expect(settingsNavFor(() => false, false, true, true)).toEqual([]);
+  });
+
+  it("canary: the agency list is unchanged when owner is false", () => {
+    expect(settingsNavFor(() => true, false, false, false)).toEqual(settingsNavFor(() => true));
+    expect(settingsNavFor(() => true)).toHaveLength(13);
+  });
+
+  it("names the owner pages so a page outside the set shows the full list", () => {
+    expect(OWNER_SETTINGS_HREFS).toContain("/settings/workspace");
+    expect(OWNER_SETTINGS_HREFS).not.toContain("/settings/team");
   });
 });

@@ -4,7 +4,8 @@ import { billingMode, isPlatformAdmin, roleHasPermission, type Role } from "@ope
 import { getDb } from "../../lib/auth";
 import { getTranslations } from "next-intl/server";
 import { requireUser } from "../../lib/guard";
-import { settingsNavFor } from "../../lib/settings-nav";
+import { OWNER_SETTINGS_HREFS, settingsNavFor } from "../../lib/settings-nav";
+import { accountKind } from "../../lib/owner-nav-server";
 import { PageHeader } from "../ui";
 
 const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
@@ -33,6 +34,8 @@ export async function SettingsShell({
     (p) => roleHasPermission(role, p),
     await isPlatformAdmin(getDb(), userId),
     billingMode() === "hosted",
+    // OM4: owners see the short list on their pages; a page outside it (reached through Agency tools) shows the full list.
+    OWNER_SETTINGS_HREFS.includes(current) && (await accountKind()) === "own_business",
   );
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">

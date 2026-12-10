@@ -49,15 +49,13 @@ async function Home({ searchParams }: HomeProps) {
   // Arrived through a link that still needs finishing (an invitation): do that before anything else.
   const resume = await resumePath();
   if (resume) redirect(resume);
-  const { role, home } = await actorContextFor(userId);
+  const { role, home, accountKind: kind } = await actorContextFor(userId);
   redirectClientHome(home);
   // OM3: a brand-new account (no client yet, never said who it is for) answers the sign-up questions first, and an owner
   // who said "my own business" but has no location at all yet resumes there. A platform admin viewing an account is never sent.
   if (role === "owner" && !(await currentViewAs())) {
     const data = await scopeData();
     if (!data.error && (data.workspaces.length === 0 || data.locations.length === 0)) {
-      const ob = await onboarding_get({});
-      const kind = ob.ok ? (ob.data as { accountKind: string | null }).accountKind : "unknown";
       if (resumeWelcome({ accountKind: kind, clients: data.workspaces.length, locations: data.locations.length })) redirect("/welcome");
     }
   }
@@ -75,13 +73,13 @@ async function Home({ searchParams }: HomeProps) {
         <TrialWelcome role={role} />
       </Suspense>
       <Suspense fallback={<HomeSkeleton />}>
-        <HomeBody scope={scope} type={type} role={role} />
+        <HomeBody scope={scope} type={type} role={role} kind={kind} />
       </Suspense>
     </div>
   );
 }
 
-async function HomeBody({ scope, type, role }: { scope: Scope; type: TypeFilter; role: Role }) {
+async function HomeBody({ scope, type, role, kind }: { scope: Scope; type: TypeFilter; role: Role; kind: AccountKind | null }) {
   const t = await getTranslations("home");
   const tf = await getTimeFormat(scope.urlWs ?? undefined);
   const wsId = scope.workspaceId; // the queue and counts filter by workspace only
@@ -114,9 +112,8 @@ async function HomeBody({ scope, type, role }: { scope: Scope; type: TypeFilter;
   const raw = queueRes.data as Queue;
   // The cards show only locations in scope; the setup checklist stays org-wide.
   const q: Queue = { ...raw, locations: raw.locations.filter((l) => scope.locationIds.includes(l.id)) };
-  const accountKind = onboardingRes.ok ? (onboardingRes.data as { accountKind: AccountKind | null }).accountKind : null;
-  const mode = homeMode(q, scope.activeLocations, accountKind);
-  const hidden = hiddenSteps(HIDDEN_SETUP_STEPS, accountKind);
+  const mode = homeMode(q, scope.activeLocations, kind);
+  const hidden = hiddenSteps(HIDDEN_SETUP_STEPS, kind);
   const steps = setupSteps(q.setup, t, hidden);
   if (mode === "no_workspace") return <NewAccount steps={steps} />;
   if (mode === "no_google") {
@@ -173,7 +170,7 @@ async function HomeBody({ scope, type, role }: { scope: Scope; type: TypeFilter;
       ) : (
         <>
           {q.counts.total === 0 ? <AllClear active={scope.activeLocations} synced={synced} /> : null}
-          <OwnerHome q={q} ws={ws} now={now} canDismiss={roleHasPermission(role, "google:manage")} hidden={hidden} moreLocations={moreLocationsCount(scope.activeLocations, q.locations.length)} finishHref={accountKind === "own_business" && (q.setup.googleConnections === 0 || q.setup.locations === 0) ? "/welcome" : undefined} />
+          <OwnerHome q={q} ws={ws} now={now} canDismiss={roleHasPermission(role, "google:manage")} hidden={hidden} moreLocations={moreLocationsCount(scope.activeLocations, q.locations.length)} finishHref={kind === "own_business" && (q.setup.googleConnections === 0 || q.setup.locations === 0) ? "/welcome" : undefined} />
         </>
       )}
     </div>

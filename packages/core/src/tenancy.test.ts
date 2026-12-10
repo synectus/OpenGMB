@@ -269,9 +269,21 @@ describe("loadActor", () => {
     const [o] = await db.select().from(organizations).where(eq(organizations.id, orgId));
     expect(ctx).toEqual({
       organization: { id: orgId, name: o!.name },
+      accountKind: null, // OM4: the sign-up answer rides along; a test org never answered
       role: "owner",
       home: "app",
     });
+  });
+
+  it("getActorContext carries the organization's account kind (OM4 canary: a set value, not only null)", async () => {
+    const orgId = await makeOrg(db);
+    const userId = await makeUser(db);
+    await db.insert(memberships).values({ orgId, userId, role: "owner" });
+    await db.update(organizations).set({ accountKind: "own_business" }).where(eq(organizations.id, orgId));
+    const ctx = await getActorContext(db, await loadActor(db, { userId, surface: "ui", actorType: "user" }));
+    expect(ctx.accountKind).toBe("own_business");
+    await db.update(organizations).set({ accountKind: "agency" }).where(eq(organizations.id, orgId));
+    expect((await getActorContext(db, await loadActor(db, { userId, surface: "ui", actorType: "user" }))).accountKind).toBe("agency");
   });
 
   it("client roles get the portal home; a mix of client roles collapses to client_viewer", async () => {
