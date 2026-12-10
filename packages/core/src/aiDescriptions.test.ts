@@ -309,7 +309,7 @@ describe("ai.draftServiceDescription", () => {
 
 
 /**
- * FX14 eval fixture: the production case of 2026-12-05 (an auto body shop in southwest Houston whose description named its
+ * FX14 eval fixture: a real-world style case (an auto body shop in southwest Houston whose description named its
  * services, 21 years, in-house ADAS calibration, free estimates, insurance help, 24/7 towing and Spanish), with a made-up name.
  * The model is a fake; what is checked is the prompt the server builds from its own data when the caller passes nothing.
  */
@@ -318,7 +318,7 @@ describe("FX14: SEO-aware description drafts", () => {
     "Family owned for 21 years. Free estimates, insurance claim help, in-house ADAS calibration, 24/7 towing. Se habla espa\u00f1ol.";
   let shop: Awaited<ReturnType<Org["mkLoc"]>>;
   beforeAll(async () => {
-    shop = await org.mkLoc(org.a, { title: "Lone Star Collision", addressSummary: "5400 Bissonnet St, Houston, TX 77081" });
+    shop = await org.mkLoc(org.a, { title: "Lone Star Collision", addressSummary: "100 Example Street, Houston, TX 77000" });
     const month = `${lastCompleteMonth(new Date())}-01`;
     const kw = (keyword: string, value: number) => ({ orgId: org.orgId, locationId: shop.row.id, month, keyword, value, threshold: null });
     await db.insert(searchKeywordsMonthly).values([

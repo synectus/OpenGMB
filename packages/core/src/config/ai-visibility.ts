@@ -12,6 +12,10 @@ export const AI_VISIBILITY = {
   maxPromptChars: 200,
   /** Our choice: the answer text kept per result. */
   excerptChars: 600,
+  /** Our choice: checks shown in the trend (the last this many runs). */
+  historyChecks: 12,
+  /** Our choice: a manual check is refused this soon after the last one, so a double click cannot buy two. */
+  manualGapMs: 60 * 60 * 1000,
   /** Our choice: how often an enabled location is checked. */
   schedule: "weekly",
   /** Our choice: engines a location starts with when it is switched on. */
@@ -67,4 +71,10 @@ export const AI_VISIBILITY = {
 /** DataForSEO's cost of one weekly check: prompts x the unit price of every chosen engine. */
 export function checkCostUsd(engines: readonly AiEngine[], prompts: number = AI_VISIBILITY.promptsPerCheck): number {
   return prompts * engines.reduce((sum, e) => sum + AI_VISIBILITY.engines[e].unitUsd, 0);
+}
+
+/** "an hour" for one hour, "N hours" otherwise, so copy that names the manual-check gap reads naturally for any value. */
+export function manualGapPhrase(ms: number = AI_VISIBILITY.manualGapMs): string {
+  const h = ms / 3_600_000;
+  return h === 1 ? "an hour" : `${h} hours`;
 }

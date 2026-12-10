@@ -12,7 +12,7 @@ import { isHostedPublicPath } from "./site-edition";
 // Pages that only the full server has are added by site-edition.ts. proxy.ts redirects everything else to
 // /sign-in when there is no session cookie.
 const PUBLIC =
-  /^\/(?:api\/auth(?:\/|$)|api\/health$|webhooks\/dataforseo$|webhooks\/google-pubsub$|go\/[a-z0-9][a-z0-9-]{1,59}$|e\/[A-Za-z0-9_-]{43}(?:\/unsubscribe)?$|l\/[a-z0-9][a-z0-9-]{1,59}$|sign-in$|robots\.txt$|forgot-password$|reset-password$|mfa\/verify$|r\/[^/]+(?:\/pdf)?$|m\/[0-9a-f]{48}$|mcp$|\.well-known\/oauth-(?:authorization-server|protected-resource(?:\/mcp)?)$|api\/v1(?:\/[A-Za-z0-9._%-]+)+$|manifest\.webmanifest$|sw\.js$|icons\/[a-z0-9-]+\.(?:png|svg)$)/;
+  /^\/(?:api\/auth(?:\/|$)|api\/health$|webhooks\/dataforseo$|webhooks\/google-pubsub$|go\/[a-z0-9][a-z0-9-]{1,59}$|e\/[A-Za-z0-9_-]{43}(?:\/unsubscribe)?$|unsubscribe\/[A-Za-z0-9_-]+\.(?:tips|updates)\.[A-Za-z0-9_-]{43}$|l\/[a-z0-9][a-z0-9-]{1,59}$|sign-in$|robots\.txt$|forgot-password$|reset-password$|mfa\/verify$|r\/[^/]+(?:\/pdf)?$|m\/[0-9a-f]{48}$|mcp$|\.well-known\/oauth-(?:authorization-server|protected-resource(?:\/mcp)?)$|api\/v1(?:\/[A-Za-z0-9._%-]+)+$|manifest\.webmanifest$|sw\.js$|icons\/[a-z0-9-]+\.(?:png|svg)$)/;
 
 export function isPublicPath(pathname: string): boolean {
   // "/" is excluded on purpose: proxy.ts serves it as the public home only to signed-out visitors on the main host, and a custom host's signed-out "/" must still go to sign-in.

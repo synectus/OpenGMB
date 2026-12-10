@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { aiVisibilitySettings, type Db, type Tx } from "@opengmb/db";
-import { AI_ENGINES, AI_VISIBILITY } from "../config/ai-visibility";
+import { AI_ENGINES, AI_VISIBILITY, manualGapPhrase } from "../config/ai-visibility";
 import { CoreError } from "../errors";
 import { monthToDateUsd, getGridBilling } from "../geogrid/cost";
 import { enqueueJob } from "../jobs";
@@ -13,8 +13,6 @@ import { aiVisibilityOverview } from "../ai-visibility/read";
 
 const engineEnum = z.enum(AI_ENGINES);
 const sourceEnum = z.enum(["fixture", "sandbox", "live"]);
-/** A manual check is refused this soon after the last one, so a double click cannot buy two. */
-const MANUAL_GAP_MS = 60 * 60 * 1000;
 
 const settingsOut = z.object({
   enabled: z.boolean(),
@@ -66,7 +64,7 @@ async function readOne(tx: Db | Tx, locationId: string) {
 export const aiVisibilityGet = defineAction({
   name: "aiVisibility.get",
   description:
-    "AI search visibility for one location (paid add-on, off until switched on): the settings (enabled, category, city, engines), the cost of one weekly check, the mention rate per engine (ChatGPT, Gemini, Perplexity, Google AI Overviews) for each of the last 12 checks, and the latest check's answers with the competitors named. estimate is null unless the role has geogrid:cost. Reads stored data only. Needs geogrid:read.",
+    `AI search visibility for one location (paid add-on, off until switched on): the settings (enabled, category, city, engines), the cost of one weekly check, the mention rate per engine (ChatGPT, Gemini, Perplexity, Google AI Overviews) for each of the last ${AI_VISIBILITY.historyChecks} checks, and the latest check's answers with the competitors named. estimate is null unless the role has geogrid:cost. Reads stored data only. Needs geogrid:read.`,
   input: z.object({ locationId: z.uuid() }),
   output: getOut,
   permission: "geogrid:read",
@@ -129,7 +127,7 @@ export const aiVisibilityUpdate = defineAction({
 export const aiVisibilityRunNow = defineAction({
   name: "aiVisibility.runNow",
   description:
-    "Queue an AI search visibility check for one location now instead of waiting for the weekly one. The location must be switched on. It costs the same as a weekly check, counts against the monthly AI budget and any usage charge, and is refused within an hour of the last check. The answers appear in aiVisibility.get when the worker has finished (usually a minute or two). Needs geogrid:manage (owner, admin, manager).",
+    `Queue an AI search visibility check for one location now instead of waiting for the weekly one. The location must be switched on. It costs the same as a weekly check, counts against the monthly AI budget and any usage charge, and is refused within ${manualGapPhrase()} of the last check. The answers appear in aiVisibility.get when the worker has finished (usually a minute or two). Needs geogrid:manage (owner, admin, manager).`,
   input: z.object({ locationId: z.uuid() }),
   output: z.object({ queued: z.boolean() }),
   permission: "geogrid:manage",
@@ -138,8 +136,8 @@ export const aiVisibilityRunNow = defineAction({
     const loc = await loadLocation(tx, actor, input.locationId, "geogrid:manage");
     const s = await readOne(tx, loc.id);
     if (!s.enabled) throw new CoreError("INVALID_INPUT", "Switch AI search visibility on for this location first");
-    if (s.lastCheckedAt && Date.now() - new Date(s.lastCheckedAt).getTime() < MANUAL_GAP_MS) {
-      throw new CoreError("INVALID_INPUT", "A check ran in the last hour. Try again later.");
+    if (s.lastCheckedAt && Date.now() - new Date(s.lastCheckedAt).getTime() < AI_VISIBILITY.manualGapMs) {
+      throw new CoreError("INVALID_INPUT", `A check ran within ${manualGapPhrase()}. Try again later.`);
     }
     await enqueueJob(tx, AI_VISIBILITY_QUEUE, { locationId: loc.id, force: true });
     await audit({ action: "ai_visibility.check_requested", entityType: "location", entityId: loc.id, before: null, after: { force: true } });

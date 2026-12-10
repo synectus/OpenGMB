@@ -89,12 +89,12 @@ export async function apiTokens_current(input: unknown = {}) {
   return runAction("apiTokens.current", input);
 }
 
-/** List apps connected to the caller's organization over OAuth (claude.ai, ChatGPT and other connectors), newest first: app name, the site it returns to, owner, access (read or write), whether it may publish without approval, which tool sets it lists (null means all), and last use. Members see their own; owners and admins see everyone's. Ordinary API tokens are listed by apiTokens.list. */
+/** List apps connected to the caller's organization over OAuth (claude.ai, ChatGPT and other connectors), newest first: app name, the site it returns to, owner, access (read or write), whether it may apply changes inside OpenGMB without approval, which tool sets it lists (null means all), and last use. Members see their own; owners and admins see everyone's. Ordinary API tokens are listed by apiTokens.list. */
 export async function connectedApps_list(input: unknown = {}) {
   return runAction("connectedApps.list", input);
 }
 
-/** Change a connected app's access (read or write), whether it may publish without approval, and which tool sets it lists over MCP (toolsets: omit to leave unchanged, null for all; business_profile, reviews, rank_tracking, seo, reports, settings; a small core is always included). Tool sets do not change what the app may do. Only the person who connected it, in the web app. Not available to callers authenticated by an API token or a connected app. Takes effect on the app's next call. */
+/** Change a connected app's access (read or write), whether it may apply changes inside OpenGMB without approval, and which tool sets it lists over MCP (toolsets: omit to leave unchanged, null for all; business_profile, reviews, rank_tracking, seo, reports, settings; a small core is always included). Tool sets do not change what the app may do. Only the person who connected it, in the web app. Not available to callers authenticated by an API token or a connected app. Takes effect on the app's next call. */
 export async function connectedApps_update(input: unknown = {}) {
   return runAction("connectedApps.update", input);
 }

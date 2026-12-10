@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { aiVisibilityResults, aiVisibilityRuns, type Db, type Tx } from "@opengmb/db";
-import { AI_ENGINES, type AiEngine } from "../config/ai-visibility";
+import { AI_ENGINES, AI_VISIBILITY, type AiEngine } from "../config/ai-visibility";
 
 export type TrendPoint = {
   runId: string;
@@ -18,7 +18,7 @@ export type Overview = {
 };
 
 /** The mention rate per engine for the last `limit` runs (oldest first), and the latest run's answers. */
-export async function aiVisibilityOverview(db: Db | Tx, orgId: string, locationId: string, limit = 12): Promise<Overview> {
+export async function aiVisibilityOverview(db: Db | Tx, orgId: string, locationId: string, limit: number = AI_VISIBILITY.historyChecks): Promise<Overview> {
   const runs = await db
     .select()
     .from(aiVisibilityRuns)
