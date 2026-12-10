@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { aiVoiceGet, workspaceSettingsGet, workspacesList } from "@opengmb/core";
-import { roleHasPermission } from "@opengmb/core";
-import { getTranslations } from "next-intl/server";
+import { replyDraftOffer, roleHasPermission } from "@opengmb/core";
+import { getLocale, getTranslations } from "next-intl/server";
 import { AiUsagePanel } from "../../../../components/ai/ai-usage-panel";
 import { AiVoiceForm } from "../../../../components/ai/ai-voice-form";
 import { ChooseClient } from "../../../../components/choose-client";
@@ -21,6 +21,7 @@ type Voice = Handler<typeof aiVoiceGet>;
 
 export default async function ReplySettingsPage({ searchParams }: { searchParams: Promise<{ ws?: string }> }) {
   const t = await getTranslations("settings");
+  const tCost = await getTranslations("aiCost");
   const { userId } = await requireUser();
   const { role } = await actorContextFor(userId);
   const scope = await currentScope((await searchParams).ws);
@@ -37,6 +38,11 @@ export default async function ReplySettingsPage({ searchParams }: { searchParams
     ),
   ]);
   const otherRules = others.flatMap((r) => (r.ok ? [(r.data as Settings).autoApproveMinStars] : []));
+
+  // Money text is staff-only (aiCost never reaches a client viewer's browser): it goes to the form as a string.
+  const offer = replyDraftOffer();
+  const price = new Intl.NumberFormat(await getLocale(), { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(offer.estimateMicroUsd / 1_000_000);
+  const costNote = roleHasPermission(role, "review:configure") ? (!offer.aiOn ? tCost("off") : offer.charged ? tCost("draftPrice", { price }) : tCost("draftFree")) : null;
 
   return (
     <SettingsShell
@@ -94,6 +100,7 @@ export default async function ReplySettingsPage({ searchParams }: { searchParams
             key={JSON.stringify(settings.data)}
             initial={settings.data as Settings}
             otherRules={otherRules}
+            costNote={costNote}
             canConfigure={roleHasPermission(role, "review:configure")}
           />
         ) : (

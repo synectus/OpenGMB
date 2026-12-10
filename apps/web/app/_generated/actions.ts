@@ -1344,6 +1344,16 @@ export async function aiVoice_get(input: unknown = {}) {
   return runAction("aiVoice.get", input);
 }
 
+/** The extra AI instructions for one location (empty = none). They are added to the client's brand voice for every reply draft of that location. restricted true means replies for this location are restricted (healthcare, legal or unknown category), so the instructions are not used. maxChars is the limit. Needs review:read. */
+export async function aiVoice_getLocation(input: unknown = {}) {
+  return runAction("aiVoice.getLocation", input);
+}
+
+/** Set the extra AI instructions for one location, for example 'We are a family dental practice; mention that we validate parking.' Up to 500 characters; empty clears them. They ADD to the client's brand voice (aiVoice.update) and never replace it, and they apply to every AI reply draft for that location's reviews, except where replies are restricted (a healthcare, legal or unknown-category location, or a HIPAA or legal workspace): there they are saved but NOT used (aiVoice.getLocation says restricted). Line breaks become spaces; < > [ ] ` and quote marks are refused with INVALID_INPUT. Needs review:configure (owner, admin). */
+export async function aiVoice_setLocation(input: unknown = {}) {
+  return runAction("aiVoice.setLocation", input);
+}
+
 /** Set a client's AI brand voice; only the fields you pass change. tone: up to 200 characters (for example 'warm, plain, no jargon'). bannedWords: up to 50 words or phrases the drafts must not use. signOff: up to 200 characters on one line (no line breaks), added at the end of every draft. language: up to 40 characters, a language name or code; empty means the language of the source text. These feed the AI prompt; the guardrails still check every output. Needs review:draft (owner, admin, manager). */
 export async function aiVoice_update(input: unknown = {}) {
   return runAction("aiVoice.update", input);

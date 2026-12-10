@@ -129,7 +129,7 @@ export const NON_DESTRUCTIVE_ACTIONS: ReadonlySet<string> = new Set([
   "geogrid.byoKey.verify", "rankings.setFavorite", "performance.backfill", "profile.propose", "profile.reject",
   "onboarding.update", "aiSwitch.update", "aiNotice.acknowledge", "branding.update", "profile.changes.accept",
   "profile.changes.dismiss", "suspension.cases.create", "suspension.cases.update", "locations.healthcheckSkip",
-  "locations.center.set", "aiVoice.update", "aiUsage.setClientCap", 
+  "locations.center.set", "aiVoice.update", "aiVoice.setLocation", "aiUsage.setClientCap", 
   // SEO2: saving keywords to a list is free and additive
   "seo.lists.save",
   // SEO5: saving a site is free and additive

@@ -42,6 +42,40 @@ export function originalReviewText(comment: string): string {
   return i < 0 ? comment : comment.slice(i + "(Original)".length).trim();
 }
 
+/**
+ * Is a reply for this location restricted (FX14/FX15)? `healthcare`: the HIPAA pack or the workspace's HIPAA covered entity flag
+ * covers every location in the workspace; otherwise only this location's own Google category counts (another location's does not).
+ * When unsure, restricted (the OM3 rule): the category ids are the location's own column plus the newest profile snapshot's primary
+ * and additional categories; any healthcare id restricts, and no category anywhere is unknown, which restricts too.
+ * `restricted`: healthcare, or the legal-ethics pack, or a profile that is not general. Used by the reply prompt and by the
+ * per-location instructions (not used for a restricted location).
+ */
+export async function replyRestriction(
+  tx: Tx,
+  loc: { id: string; orgId: string; primaryCategory: string | null } | null,
+  workspaceId: string,
+  settings: { packs: string[]; profile: string },
+): Promise<{ healthcare: boolean; restricted: boolean }> {
+  const [ws] = await tx.select({ hipaa: workspaces.hipaaCoveredEntity }).from(workspaces).where(eq(workspaces.id, workspaceId));
+  // When unsure, lock (the OM3 rule): the location's category ids are its own column plus the newest profile snapshot's primary and
+  // additional categories (the source loadBusinessFacts reads). Any healthcare id restricts; no category anywhere is unknown, which restricts too.
+  const [snap] = loc
+    ? await tx
+        .select({ data: profileSnapshots.data })
+        .from(profileSnapshots)
+        .where(and(eq(profileSnapshots.orgId, loc.orgId), eq(profileSnapshots.locationId, loc.id)))
+        .orderBy(desc(profileSnapshots.takenAt))
+        .limit(1)
+    : [];
+  const snapCats = (snap?.data as { fields?: { categories?: { primaryCategory?: { name?: unknown }; additionalCategories?: { name?: unknown }[] } | null } } | undefined)?.fields?.categories;
+  const categoryIds = [loc?.primaryCategory, snapCats?.primaryCategory?.name, ...(snapCats?.additionalCategories ?? []).map((c) => c?.name)].filter(
+    (c): c is string => typeof c === "string" && c.trim() !== "",
+  );
+  const healthcare =
+    settings.packs.includes("hipaa") || (ws?.hipaa ?? false) || categoryIds.length === 0 || categoryIds.some((c) => isHealthcareCategory(c));
+  return { healthcare, restricted: healthcare || settings.packs.includes("legal_ethics") || settings.profile !== "general" };
+}
+
 /** The model's draft for one review, through the same metering, caps and guardrails as ai.draftText. */
 export async function draftForReview(
   ctx: { tx: Tx; actor: Actor; audit: ActionContext["audit"] },
@@ -61,31 +95,13 @@ export async function draftForReview(
       phone: locations.phone,
       addressSummary: locations.addressSummary,
       primaryCategory: locations.primaryCategory,
+      aiReplyInstructions: locations.aiReplyInstructions,
     })
     .from(locations)
     .where(eq(locations.id, review.locationId));
   const locationName = loc?.title ?? loc?.name ?? review.locationName;
 
-  // FX15: healthcare is decided per location. The HIPAA pack or the workspace's HIPAA covered entity flag covers every location in
-  // the workspace; otherwise only this location's own Google category counts. Another location's healthcare category does not
-  // restrict this one (the OM3 auto-approve lock, autoApproveLocked, stays workspace-wide and is not used here).
-  const [ws] = await tx.select({ hipaa: workspaces.hipaaCoveredEntity }).from(workspaces).where(eq(workspaces.id, review.workspaceId));
-  // When unsure, lock (the OM3 rule): the location's category ids are its own column plus the newest profile snapshot's primary and
-  // additional categories (the source loadBusinessFacts reads). Any healthcare id restricts; no category anywhere is unknown, which restricts too.
-  const [snap] = loc
-    ? await tx
-        .select({ data: profileSnapshots.data })
-        .from(profileSnapshots)
-        .where(and(eq(profileSnapshots.orgId, loc.orgId), eq(profileSnapshots.locationId, loc.id)))
-        .orderBy(desc(profileSnapshots.takenAt))
-        .limit(1)
-    : [];
-  const snapCats = (snap?.data as { fields?: { categories?: { primaryCategory?: { name?: unknown }; additionalCategories?: { name?: unknown }[] } | null } } | undefined)?.fields?.categories;
-  const categoryIds = [loc?.primaryCategory, snapCats?.primaryCategory?.name, ...(snapCats?.additionalCategories ?? []).map((c) => c?.name)].filter(
-    (c): c is string => typeof c === "string" && c.trim() !== "",
-  );
-  const healthcare =
-    settings.packs.includes("hipaa") || (ws?.hipaa ?? false) || categoryIds.length === 0 || categoryIds.some((c) => isHealthcareCategory(c));
+  const { healthcare, restricted } = await replyRestriction(tx, loc ?? null, review.workspaceId, settings);
 
   const templates = (
     await tx
@@ -105,7 +121,6 @@ export async function draftForReview(
   const voice = await getBrandVoice(tx, review.workspaceId);
   // FX14: a healthcare or legal workspace never names staff, a city or a service (nothing may imply a patient or client). A
   // 1-3 star reply names neither city nor service. Only a 4-5 star reply on a general workspace gets the business details.
-  const restricted = healthcare || settings.packs.includes("legal_ethics") || settings.profile !== "general";
   const positive = !restricted && rating !== null && rating >= 4;
   const business = restricted ? "restricted" : positive ? "positive" : "general";
   const noText = (review.comment ?? "").trim() === "";
@@ -135,6 +150,9 @@ export async function draftForReview(
     ...(opts?.interactive ? { staffThanks: true } : {}),
     noText,
     recentOpenings,
+    // OM6: the owner's extra instructions for this location. Withheld from a restricted reply, like the first name, the business
+    // facts and the recent openings: a prompt sentence alone must not be what keeps a healthcare reply inside its rules.
+    ...(!restricted && loc?.aiReplyInstructions ? { locationInstructions: loc.aiReplyInstructions } : {}),
   });
   const text = originalReviewText(review.comment ?? "").slice(0, AI_DEFAULTS.maxSourceChars);
   const user = [

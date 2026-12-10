@@ -243,4 +243,15 @@ describe("workspaceSettings.draftOnArrival", () => {
     const [off] = await db.select().from(workspaceReplySettings).where(eq(workspaceReplySettings.workspaceId, o.a));
     expect(off!.draftOnArrivalBy).toBeNull();
   });
+
+  // OM6 (revised 2026-12-05): AI drafting stays opt-in. A workspace made through the action starts with it off and nothing
+  // wrote a settings row for it; only the owner's own switch turns it on.
+  it("is off for a workspace created through workspaces.create", async () => {
+    const o = await kit.makeOrg();
+    const { workspace } = await run<{ workspace: { id: string } }>(o.owner, "workspaces.create", { name: `OM6 new ${Date.now()}` });
+    const s = await run<{ draftOnArrival: boolean }>(o.owner, "workspaceSettings.get", { workspaceId: workspace.id });
+    expect(s.draftOnArrival).toBe(false);
+    const rows = await db.select().from(workspaceReplySettings).where(eq(workspaceReplySettings.workspaceId, workspace.id));
+    expect(rows).toHaveLength(0); // no settings row at all: the default (off) applies, and creating the workspace wrote nothing
+  });
 });

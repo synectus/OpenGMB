@@ -60,6 +60,7 @@ export * from "./reviews/sync";
 export * from "./reviews/upsert";
 export * from "./reviews/negative-alert";
 export * from "./reviews/draft-on-arrival";
+export * from "./reviews/draft-offer";
 export { REVIEW_ASSIGNED_KIND, NOTE_MAX } from "./actions/reviewAssign";
 export { AI_DEFAULTS } from "./config/ai-models";
 export * from "./reviews/workspace-settings";

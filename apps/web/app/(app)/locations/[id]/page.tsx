@@ -12,6 +12,7 @@ import {
   roleHasPermission,
   integrationEnv,
 } from "@opengmb/core";
+import { LocationInstructionsForm } from "../../../../components/ai/location-instructions-form";
 import { AiVisibilityPanel } from "../../../../components/ai-visibility/panel";
 import { ProvenanceChip } from "../../../../components/approvals/provenance-chip";
 import { LocationPagePanel } from "../../../../components/locations/location-page-panel";
@@ -37,7 +38,7 @@ import { isUuid } from "../../../../lib/locations";
 import { countryFromAddress } from "../../../../lib/seo-keywords";
 import { hostFromWebsite, sitesHref } from "../../../../lib/seo-sites";
 import { getTimeFormat } from "../../../../lib/time-format-server";
-import { locationPages_get, locations_overview, performance_summary, seo_sites_get } from "../../../_generated/actions";
+import { aiVoice_getLocation, locationPages_get, locations_overview, performance_summary, seo_sites_get } from "../../../_generated/actions";
 
 type Handler<T extends { handler: (...a: never[]) => unknown }> = Awaited<ReturnType<T["handler"]>>;
 type Overview = Handler<typeof locationsOverview>;
@@ -91,6 +92,7 @@ export default async function LocationOverviewPage({ params }: { params: Promise
   const { userId } = await requireUser();
   const t = await getTranslations("locationHub.hub");
   const tv = await getTranslations("locationHub.verif");
+  const tAi = await getTranslations("aiVoice");
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const { role } = await actorContextFor(userId);
@@ -109,6 +111,8 @@ export default async function LocationOverviewPage({ params }: { params: Promise
   const o = ov.data as Overview;
   const pg = await locationPages_get({ locationId: id });
   const pageInfo = pg.ok ? (pg.data as { page: { path: string; published: boolean } | null }).page : null;
+  // Editing the instructions needs review:configure (owner, admin), like Reply settings; other roles do not see the panel.
+  const instr = can("review:configure") ? await aiVoice_getLocation({ locationId: id }) : null;
   const ws = o.location.workspaceId;
   const range = last28Days(now, tf.zone(ws));
   const perf = await performance_summary({ locationIds: [id], from: range.from, to: range.to });
@@ -440,6 +444,17 @@ export default async function LocationOverviewPage({ params }: { params: Promise
           </Panel>
 
           <AiVisibilityPanel locationId={id} canManage={can("geogrid:manage")} />
+
+          {instr?.ok && (
+            <Panel title={tAi("locTitle")}>
+              <LocationInstructionsForm
+                locationId={id}
+                initial={(instr.data as { instructions: string }).instructions}
+                maxChars={(instr.data as { maxChars: number }).maxChars}
+                restricted={(instr.data as { restricted: boolean }).restricted}
+              />
+            </Panel>
+          )}
 
           <Panel title={t("bookingLink")}>
             {!g?.bookingLinks ? (

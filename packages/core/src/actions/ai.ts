@@ -24,7 +24,10 @@ import {
   utcMonthStart,
 } from "../ai/money";
 import { platformSpentMicroUsd, workspaceCapMicroUsd } from "../ai/usage";
-import { buildSystemPrompt, DRAFT_PURPOSES, getBrandVoice, type BrandVoice } from "../ai/voice";
+import { buildSystemPrompt, DRAFT_PURPOSES, getBrandVoice, LOCATION_INSTRUCTIONS_BAD_CHARS, sanitizeLocationInstructions, type BrandVoice } from "../ai/voice";
+import { AI_LOCATION_INSTRUCTIONS } from "../config/ai-location-instructions";
+import { loadLocation } from "../locationOps/access";
+import { replyRestriction } from "./aiReplies";
 import { defineAction } from "../registry";
 import { workspaceTimeZone } from "./posts";
 
@@ -197,6 +200,76 @@ export const aiVoiceUpdate = defineAction({
       after: { toneChars: next.tone.length, bannedWords: next.bannedWords.length, signOffChars: next.signOff.length, language: next.language },
     });
     return toVoiceOut(input.workspaceId, next);
+  },
+});
+
+// --- per-location extra instructions (OM6) ---------------------------------------------------------
+
+const locationInstructionsOut = z.object({
+  locationId: z.string(),
+  workspaceId: z.string(),
+  /** Empty = none. */
+  instructions: z.string(),
+  maxChars: z.number(),
+  /** True when replies for this location are restricted (healthcare, legal or unknown category): the instructions are not used. */
+  restricted: z.boolean(),
+});
+
+const toLocationInstructionsOut = async (
+  tx: Tx,
+  l: { id: string; orgId: string; workspaceId: string; primaryCategory: string | null; aiReplyInstructions: string },
+): Promise<z.input<typeof locationInstructionsOut>> => ({
+  locationId: l.id,
+  workspaceId: l.workspaceId,
+  instructions: l.aiReplyInstructions,
+  maxChars: AI_LOCATION_INSTRUCTIONS.maxChars,
+  restricted: (await replyRestriction(tx, l, l.workspaceId, await getWorkspaceReplySettings(tx, l.workspaceId))).restricted,
+});
+
+export const aiVoiceGetLocation = defineAction({
+  name: "aiVoice.getLocation",
+  description:
+    "The extra AI instructions for one location (empty = none). They are added to the client's brand voice for every reply draft of that location. restricted true means replies for this location are restricted (healthcare, legal or unknown category), so the instructions are not used. maxChars is the limit. Needs review:read.",
+  input: z.object({ locationId: z.uuid() }),
+  output: locationInstructionsOut,
+  permission: "review:read",
+  kind: "read",
+  async handler({ tx, actor }, input) {
+    return toLocationInstructionsOut(tx, await loadLocation(tx, actor, input.locationId, "review:read"));
+  },
+});
+
+export const aiVoiceSetLocation = defineAction({
+  name: "aiVoice.setLocation",
+  description:
+    `Set the extra AI instructions for one location, for example 'We are a family dental practice; mention that we validate parking.' Up to ${AI_LOCATION_INSTRUCTIONS.maxChars} characters; empty clears them. They ADD to the client's brand voice (aiVoice.update) and never replace it, and they apply to every AI reply draft for that location's reviews, except where replies are restricted (a healthcare, legal or unknown-category location, or a HIPAA or legal workspace): there they are saved but NOT used (aiVoice.getLocation says restricted). Line breaks become spaces; < > [ ] \` and quote marks are refused with INVALID_INPUT. Needs review:configure (owner, admin).`,
+  input: z.object({
+    locationId: z.uuid(),
+    instructions: z
+      .string()
+      .max(AI_LOCATION_INSTRUCTIONS.maxChars)
+      .refine((v) => !LOCATION_INSTRUCTIONS_BAD_CHARS.test(v), "Instructions cannot contain < > [ ] ` or quote marks (\" and curly quotes)."),
+  }),
+  output: locationInstructionsOut,
+  permission: "review:configure",
+  kind: "write",
+  async handler({ tx, actor, audit }, input) {
+    const loc = await loadLocation(tx, actor, input.locationId, "review:configure");
+    const next = sanitizeLocationInstructions(input.instructions);
+    const [row] = await tx
+      .update(locations)
+      .set({ aiReplyInstructions: next, updatedAt: new Date() })
+      .where(eq(locations.id, loc.id))
+      .returning();
+    await audit({
+      action: "ai_voice.location_update",
+      entityType: "location",
+      entityId: loc.id,
+      // Lengths only, as for the workspace voice.
+      before: { instructionsChars: loc.aiReplyInstructions.length },
+      after: { instructionsChars: next.length },
+    });
+    return toLocationInstructionsOut(tx, row!);
   },
 });
 

@@ -171,6 +171,16 @@ describe("ai.draftText", () => {
     expect(voiceAudit).not.toContain("calm and kind");
   });
 
+  it("OM6: ai.draftText never uses a location's extra instructions (only reviews drafted for a location do)", async () => {
+    useModel(fake("Thanks!"));
+    const l = await org.mkLoc(org.a, { title: "OM6 Test Shop" });
+    await run(org.owner, "aiVoice.setLocation", { locationId: l.row.id, instructions: "Mention the free tyre check." });
+    const before = calls.length;
+    await draft(org.a, { purpose: "reply", locationId: l.row.id });
+    expect(calls.length).toBe(before + 1);
+    expect(calls.at(-1)!.system).not.toContain("tyre check");
+  });
+
   it("permissions: viewers cannot draft, managers cannot set a cap, owners can", async () => {
     useModel(fake("Thanks!"));
     expect(await codeOf(draft(org.a, {}, org.viewerA))).toBe("FORBIDDEN");

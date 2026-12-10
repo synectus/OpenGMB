@@ -79,6 +79,7 @@ export const INTERNAL_ACTIONS: ReadonlySet<string> = new Set([
   "aiVisibility.runNow",
   "aiVisibility.update",
   "aiVoice.update",
+  "aiVoice.setLocation",
   "aiSwitch.update",
   "aiNotice.acknowledge",
   "apiTokens.create",

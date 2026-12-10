@@ -36,7 +36,7 @@ export const MESSAGE_SETS = {
   locationsAlerts: app("approvals", "locationHub", "locations"),
   locationsBulkEdit: app("approvals", "locationHub", "locations", "posts", "profile", "reviews"),
   locationsHealth: app("locationHub", "locations"),
-  locationHub: app("approvals", "locationHub", "locations"), // /locations/[id]
+  locationHub: app("aiVoice", "approvals", "locationHub", "locations"), // /locations/[id]
   locationChanges: app("approvals", "locationHub", "posts", "reviews"),
   locationHealth: app("locationHub"),
   locationMedia: app("locationHub", "posts", "reviews"),

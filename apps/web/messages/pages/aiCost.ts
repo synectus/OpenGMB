@@ -5,6 +5,8 @@ import { namespace } from "./define";
 // Hindi and Spanish are MACHINE DRAFTS.
 export default namespace({
   en: {
+    draftPrice: "Each draft uses AI credit: about {price} for a typical reply, taken from the account when the draft is written.",
+    draftFree: "Each draft counts toward this server's monthly AI limits. This server does not bill for AI.",
     title: "AI usage this month",
     off: "AI is not set up on this server, so no drafts can be written.",
     month: "UTC month {month}. Spend is counted when the AI answers, including drafts the guardrails blocked.",
@@ -25,6 +27,8 @@ export default namespace({
     reportSummaryOff: "AI is not set up on this server, so reports are made without a summary until it is.",
   },
   hi: {
+    draftPrice: "हर ड्राफ़्ट AI क्रेडिट इस्तेमाल करता है: एक सामान्य जवाब के लिए लगभग {price}, जो ड्राफ़्ट लिखे जाने पर खाते से कटता है।",
+    draftFree: "हर ड्राफ़्ट इस सर्वर की मासिक AI सीमा में गिना जाता है। यह सर्वर AI का बिल नहीं लेता।",
     title: "इस महीने AI उपयोग",
     off: "इस सर्वर पर AI सेट नहीं है, इसलिए ड्राफ्ट नहीं लिखे जा सकते।",
     month: "UTC माह {month}। खर्च तब गिना जाता है जब AI जवाब देता है, गार्डरेल से रोके गए ड्राफ्ट भी।",
@@ -45,6 +49,8 @@ export default namespace({
     reportSummaryOff: "इस सर्वर पर AI सेट नहीं है, इसलिए सेट होने तक रिपोर्ट बिना सारांश के बनती हैं।",
   },
   es: {
+    draftPrice: "Cada borrador usa crédito de IA: unos {price} por una respuesta típica, que se toma de la cuenta cuando se escribe el borrador.",
+    draftFree: "Cada borrador cuenta para los límites mensuales de IA de este servidor. Este servidor no cobra por la IA.",
     title: "Uso de IA este mes",
     off: "La IA no está configurada en este servidor, así que no se pueden escribir borradores.",
     month: "Mes UTC {month}. El gasto se cuenta cuando la IA responde, incluidos los borradores bloqueados por las barreras.",

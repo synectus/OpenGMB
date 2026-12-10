@@ -42,11 +42,14 @@ export function WorkspaceSettingsForm({
   initial,
   otherRules,
   canConfigure,
+  costNote = null,
 }: {
   initial: SettingsValues;
   /** autoApproveMinStars of every other workspace the caller can see, for the chip preview. */
   otherRules: (4 | 5 | null)[];
   canConfigure: boolean;
+  /** What one AI draft costs, in words; rendered on the server (money text is staff-only) and null for roles that cannot see it. */
+  costNote?: string | null;
 }) {
   const t = useTranslations("settings.replyForm");
   const tf = useTimeFormat();
@@ -87,6 +90,20 @@ export function WorkspaceSettingsForm({
         </p>
       )}
       <fieldset disabled={!canConfigure || pending} className="flex flex-col gap-4">
+        <Section title={t("arrivalTitle")}>
+          <label className="flex items-center gap-2.5 text-sm">
+            <input
+              type="checkbox"
+              className={check}
+              checked={form.draftOnArrival}
+              onChange={(e) => set({ draftOnArrival: e.target.checked })}
+            />
+            {t("arrivalLabel")}
+          </label>
+          <p className="text-[13px] text-muted-foreground">{t("arrivalHelp")}</p>
+          {costNote && <p className="text-[13px] font-semibold">{costNote}</p>}
+        </Section>
+
         <Section title={t("profile")}>
           <div role="radiogroup" aria-label={t("profile")} className="grid gap-2 sm:grid-cols-3">
             {PROFILES.map((p) => {
@@ -208,19 +225,6 @@ export function WorkspaceSettingsForm({
             {t("genericOnly")}
           </label>
           <p className="text-[13px] text-muted-foreground">{t("genericHelp")}</p>
-        </Section>
-
-        <Section title={t("arrivalTitle")}>
-          <label className="flex items-center gap-2.5 text-sm">
-            <input
-              type="checkbox"
-              className={check}
-              checked={form.draftOnArrival}
-              onChange={(e) => set({ draftOnArrival: e.target.checked })}
-            />
-            {t("arrivalLabel")}
-          </label>
-          <p className="text-[13px] text-muted-foreground">{t("arrivalHelp")}</p>
         </Section>
 
         <section

@@ -445,6 +445,8 @@ export const locations = pgTable(
     addressSummary: text("address_summary"),
     /** OM3: Google's primary category id at import, e.g. `categories/gcid:dentist`. Null for rows imported before it was kept. */
     primaryCategory: text("primary_category"),
+    /** OM6: the owner's extra instructions for AI reply drafts of this location. They add to the workspace voice; empty = none. */
+    aiReplyInstructions: text("ai_reply_instructions").notNull().default(""),
     status: text("status", { enum: locationStatus }).notNull().default("active"),
     importedAt: timestamp("imported_at", { withTimezone: true }),
     /** Stored coordinates (resolved once at onboarding; refreshed only when the storefront address changes). Null until resolved. */

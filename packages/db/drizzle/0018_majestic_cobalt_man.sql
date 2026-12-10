@@ -1,0 +1,1 @@
+ALTER TABLE "locations" ADD COLUMN "ai_reply_instructions" text DEFAULT '' NOT NULL;

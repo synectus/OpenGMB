@@ -1,5 +1,5 @@
 import type { AnyAction } from "../registry";
-import { aiClientCapSet, aiDraftText, aiUsageGet, aiVoiceGet, aiVoiceUpdate } from "./ai";
+import { aiClientCapSet, aiDraftText, aiUsageGet, aiVoiceGet, aiVoiceGetLocation, aiVoiceSetLocation, aiVoiceUpdate } from "./ai";
 import { aiDraftReplies, aiDraftReply } from "./aiReplies";
 import { aiDraftBusinessDescription, aiDraftServiceDescription } from "./aiDescriptions";
 import { aiDraftPost, aiDraftPostVariants, aiPostIdeas } from "./aiPosts";
@@ -703,6 +703,8 @@ export const actions: readonly AnyAction[] = [
   aiDraftPost,
   aiDraftPostVariants,
   aiVoiceGet,
+  aiVoiceGetLocation,
+  aiVoiceSetLocation,
   aiVoiceUpdate,
   aiClientCapSet,
   aiUsageGet,
@@ -757,7 +759,7 @@ export { mcpProposalsApply, mcpProposalsCancel, mcpProposalsList } from "./mcpPr
 export { monitoringOverview } from "./monitoring";
 export { systemStatus } from "./system";
 export { searchEverything } from "./search";
-export { aiClientCapSet, aiDraftText, aiUsageGet, aiVoiceGet, aiVoiceUpdate } from "./ai";
+export { aiClientCapSet, aiDraftText, aiUsageGet, aiVoiceGet, aiVoiceGetLocation, aiVoiceSetLocation, aiVoiceUpdate } from "./ai";
 export { aiDraftReplies, aiDraftReply } from "./aiReplies";
 export { reviewsClassifyTopics, reviewsTopicTrends, reviewTopicsSetAuto, reviewTopicsStatus } from "./reviewTopics";
 export { aiDraftBusinessDescription, aiDraftServiceDescription } from "./aiDescriptions";
