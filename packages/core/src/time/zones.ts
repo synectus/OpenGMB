@@ -1,4 +1,10 @@
+import { ZONE_COUNTRY } from "../config/zone-countries";
 import { AU_STATE_TIME_ZONE, COUNTRY_DATE_FORMAT, COUNTRY_TIME_ZONE, US_STATE_TIME_ZONE } from "../config/time-zones";
+
+/** The country (ISO code) a zone belongs to, or null when we do not know (UTC, Etc/ zones, unknown names). */
+export function zoneCountry(zone: string): string | null {
+  return ZONE_COUNTRY[zone] ?? null;
+}
 
 /** Zones the runtime knows, plus UTC and Asia/Kolkata (supportedValuesOf lists neither; it has Asia/Calcutta). */
 const EXTRA = ["UTC", "Asia/Kolkata"];

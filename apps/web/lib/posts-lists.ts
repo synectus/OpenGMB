@@ -3,7 +3,7 @@
 import type { postsCalendar, postsGet, postsGoogleList } from "@opengmb/core";
 import { enumLabel, statusWords } from "./labels";
 import { localParts, wallToUtc, zonedWallToUtc } from "@opengmb/core/time";
-import type { TimeFormat } from "./time-format";
+import { postWhere, type TimeFormat, type Where } from "./time-format";
 import { failureLabel } from "./failure-labels";
 
 type Out<T extends { handler: (...a: never[]) => unknown }> = Awaited<ReturnType<T["handler"]>>;
@@ -80,7 +80,7 @@ export function typePills(t: T, posts: { topicType: string }[], current: PostTyp
 export function nextSendCell(t: T, p: PostView, tf: TimeFormat): string {
   switch (p.status) {
     case "scheduled":
-      return p.scheduledFor ? tf.dateTime(p.scheduledFor, p.workspaceId) : "·";
+      return p.scheduledFor ? tf.dateTime(p.scheduledFor, postWhere(p)) : "·";
     case "publishing":
       return t("card.nextSendNow");
     case "approved":
@@ -93,7 +93,7 @@ export function nextSendCell(t: T, p: PostView, tf: TimeFormat): string {
         .filter((v): v is string => !!v)
         .sort()
         .at(-1);
-      return last ? t("card.sentOn", { date: tf.date(last, p.workspaceId) }) : "·";
+      return last ? t("card.sentOn", { date: tf.date(last, postWhere(p)) }) : "·";
     }
     default:
       return "·";
@@ -179,7 +179,7 @@ export function targetRows(p: PostView, tf: TimeFormat): TargetRow[] {
   return p.targets.map((t) => ({
     id: t.id,
     location: t.locationName,
-    occurrence: `${t.occurrence + 1}${t.publishedAt ? ` · ${tf.dateTime(t.publishedAt, p.workspaceId)}` : ""}`,
+    occurrence: `${t.occurrence + 1}${t.publishedAt ? ` · ${tf.dateTime(t.publishedAt, postWhere(p))}` : ""}`,
     status: t.status === "pending" && p.status === "publishing" ? "publishing" : t.status,
     reason: t.error ? failureLabel(t.error) : "",
     googleHref:
@@ -202,7 +202,7 @@ export type CardState = {
 
 /** What a post card says in each state; buttons come from `post.can` in the component. */
 export function cardState(t: T, p: PostView, tf: TimeFormat): CardState {
-  const at = (iso: string | null) => (iso ? tf.dateTime(iso, p.workspaceId) : "");
+  const at = (iso: string | null) => (iso ? tf.dateTime(iso, postWhere(p)) : "");
   const agent = p.createdSurface === "mcp";
   const drafted = { text: t("card.draftedAt", { who: draftedLine(t, p), date: at(p.createdAt) }), tone: agent ? ("agent" as const) : ("plain" as const) };
   const none: CardState = { provenance: null, note: null, foot: null, meta: null, schedule: false };
@@ -324,7 +324,7 @@ const p2 = (n: number) => String(n).padStart(2, "0");
 const keyOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** The sentence under the schedule form. Mirrors only the maths that is exact; null until the start is valid. `at` and `until` are read in the client's zone. */
-export function describeSchedule(t: T, d: ScheduleDraft, tf: TimeFormat, ws?: string): string | null {
+export function describeSchedule(t: T, d: ScheduleDraft, tf: TimeFormat, ws?: Where): string | null {
   const where = t("sched.where", { count: d.locations });
   const late = t("sched.late");
   if (d.mode === "now") return t("sched.sendsNow", { where, late });
@@ -398,7 +398,7 @@ export const KIND = {
 } as const;
 export const DAY_VISIBLE = 3;
 
-export const entryTime = (e: CalendarEntry, tf: TimeFormat, ws?: string): string => tf.time(e.at, ws ?? e.workspaceId); // across clients, each entry reads in its own client's zone
+export const entryTime = (e: CalendarEntry, tf: TimeFormat, ws?: string): string => tf.time(e.at, ws ?? postWhere(e)); // each entry reads in its own locations' zone (TZ1)
 export const entryAria = (t: T, e: CalendarEntry, tf: TimeFormat, ws?: string): string =>
   t("cal.entryAria", {
     time: entryTime(e, tf, ws),
@@ -426,7 +426,7 @@ export function dayCells(
 ): DayCell[][] {
   const byDay = new Map<string, CalendarEntry[]>();
   for (const e of [...entries].sort((a, b) => a.at.localeCompare(b.at))) {
-    const k = tf.dayKey(e.at, ws ?? e.workspaceId);
+    const k = tf.dayKey(e.at, ws ?? postWhere(e));
     byDay.set(k, [...(byDay.get(k) ?? []), e]);
   }
   const [y, m, d0] = startKey.split("-").map(Number) as [number, number, number];

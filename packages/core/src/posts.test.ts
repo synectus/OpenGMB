@@ -696,6 +696,24 @@ describe("scheduling (fake clock)", () => {
     expect(await codeOf(run(org.manager, "posts.cancel", { id: id2 }))).toBe("CONFLICT");
   });
 
+  it("TZ1: onlyIfOpen cancels a draft but leaves a post that was submitted, approved or scheduled elsewhere in the meantime (the race)", async () => {
+    const mk = async () =>
+      (await run<{ post: Post }>(org.manager, "posts.createDraft", { workspaceId: org.a, locationIds: [loc.id], topicType: "STANDARD", summary: `Race ${tok()}.` })).post;
+    const open = await mk();
+    expect((await run<{ post: Post }>(org.manager, "posts.cancel", { id: open.id, onlyIfOpen: true })).post.status).toBe("cancelled");
+
+    // a colleague submits it in another tab: the screen still thinks it is a draft
+    const submitted = await mk();
+    await run(org.manager, "posts.submit", { id: submitted.id });
+    expect(await codeOf(run(org.manager, "posts.cancel", { id: submitted.id, onlyIfOpen: true }))).toBe("CONFLICT");
+    expect((await rowOf(submitted.id)).status).toBe("pending_approval");
+    // without the guard the same call would have cancelled it
+    const scheduled = await approvedPost(org, org.a, [loc.id]);
+    await run(org.manager, "posts.schedule", { id: scheduled, scheduledFor: future(3 * hour).toISOString() });
+    expect(await codeOf(run(org.manager, "posts.cancel", { id: scheduled, onlyIfOpen: true }))).toBe("CONFLICT");
+    expect((await rowOf(scheduled)).status).toBe("scheduled");
+  });
+
   it("a draft can be cancelled; the past is refused", async () => {
     const { post } = await run<{ post: Post }>(org.manager, "posts.createDraft", {
       workspaceId: org.a,

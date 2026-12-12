@@ -9,7 +9,7 @@ export const BULK_COLUMNS = [
   { key: "summary", names: ["summary", "text", "post", "body", "message"], required: true, help: "The post text. Variables: {name} {city} {phone} {address} {website}." },
   { key: "ctaType", names: ["cta_type", "cta", "button"], required: false, help: "Book, Order, Shop, Learn more, Sign up or Call." },
   { key: "ctaUrl", names: ["cta_url", "url", "link", "buttonurl"], required: false, help: "Button link (https). Not used with CALL." },
-  { key: "scheduled", names: ["scheduled", "schedule", "scheduledfor", "sendat"], required: false, help: "Send time to remember on the draft: YYYY-MM-DD HH:MM in the client's time zone." },
+  { key: "scheduled", names: ["scheduled", "schedule", "scheduledfor", "sendat"], required: false, help: "Send time to remember on the draft: YYYY-MM-DD HH:MM in the time zone of the row's location (the client's when it has none)." },
   { key: "imageUrl", names: ["image_url", "image", "photo"], required: false, help: "One image link (https)." },
   { key: "eventTitle", names: ["event_title"], required: false, help: "EVENT and OFFER posts: the title." },
   { key: "eventStartDate", names: ["event_start_date", "eventstart"], required: false, help: "EVENT and OFFER posts: YYYY-MM-DD." },

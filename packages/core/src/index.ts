@@ -47,6 +47,7 @@ export * from "./locations/import";
 export * from "./locations/moved-email";
 export * from "./locations/center";
 export * from "./locations/center-backfill";
+export * from "./locations/time-zone";
 export * from "./guardrails";
 export * from "./account-breaks";
 export * from "./config/account-breaks";

@@ -102,6 +102,7 @@ const GOOGLE_MEDIA = "accounts/1/locations/1/media/1";
 const GOOGLE_LINK = "locations/1/placeActionLinks/1";
 const INPUT_PATCH: Record<string, Record<string, unknown>> = {
   "workspaces.setTimeSettings": { timeZone: "UTC" },
+  "locations.timeZone.set": { timeZone: "UTC" },
   "locations.import": {
     locations: [{ accountName: "accounts/1", locationName: "locations/1" }],
   },

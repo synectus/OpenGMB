@@ -5,6 +5,7 @@ import { AccessError, authorize, workspaceScope } from "../actor";
 import { CoreError } from "../errors";
 import { postLanguageInput } from "../posts/language";
 import { DATE_FORMATS } from "../config/time-zones";
+import { reconcileDerivedZones } from "../locations/time-zone";
 import { isValidTimeZone } from "../time/zones";
 import { defineAction } from "../registry";
 
@@ -298,6 +299,8 @@ export const workspacesSetTimeSettings = defineAction({
       })
       .where(eq(workspaces.id, before.id))
       .returning();
+    // TZ1: a zone chosen by hand outranks ambiguous address zones in its own country: work the locations out again.
+    if (input.timeZone !== undefined) await reconcileDerivedZones(tx, before.id);
     await audit({
       action: "workspace.time_settings_set",
       entityType: "workspace",

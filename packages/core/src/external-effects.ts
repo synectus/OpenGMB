@@ -110,6 +110,8 @@ export const INTERNAL_ACTIONS: ReadonlySet<string> = new Set([
   "locationPages.set",
   "locations.center.clearManual",
   "locations.center.set",
+  "locations.timeZone.reset",
+  "locations.timeZone.set",
   "locations.healthcheckSkip",
   "mcp.proposals.apply",
   "mcp.proposals.cancel",

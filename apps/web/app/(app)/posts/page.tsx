@@ -337,6 +337,7 @@ async function Compose({
     .map((l) => ({
       id: l.id,
       title: l.title ?? l.name,
+      timeZone: l.timeZone,
       addressSummary: l.addressSummary,
       phone: l.phone,
     }));

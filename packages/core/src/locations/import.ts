@@ -9,6 +9,7 @@ import { tryEnqueueLocationCenter } from "./center";
 import { createGoogleClient } from "../google/factory";
 import type { GoogleLocation } from "../google/client";
 import { addressSummary, fetchAllLocations } from "./google";
+import { refreshLocationTimeZone } from "./time-zone";
 import { claimStateFor, googleAccessIsProof, notifyLocationMoved, type ClaimState } from "./claim";
 import { LOCATION_MOVED_EMAIL_QUEUE, type LocationMove } from "./moved-email";
 import { deletedOrgIds } from "../account-state";
@@ -230,7 +231,10 @@ export async function processLocationImport(
 
     // First reviews sync + performance backfill for a new or re-linked location, in this same
     // transaction: the jobs exist iff the change does. The worker (not this transaction) talks to Google.
-    const queueInitialSyncs = async (x: Tx, locationId: string, trigger: string) => {
+    const queueInitialSyncs = async (x: Tx, locationId: string, trigger: string, g: GoogleLocation) => {
+      // TZ1: the location's own time zone follows its address (a manual one is kept).
+      const [row] = await x.select({ id: locations.id, orgId: locations.orgId, workspaceId: locations.workspaceId, timeZone: locations.timeZone, timeZoneSource: locations.timeZoneSource }).from(locations).where(eq(locations.id, locationId));
+      if (row) await refreshLocationTimeZone(x, row, g.storefrontAddress);
       await requestReviewSync(x, {
         orgId: req.orgId,
         locationId,
@@ -324,7 +328,7 @@ export async function processLocationImport(
             ...why,
           },
         });
-        await queueInitialSyncs(x, inactive.id, tookOver ? "location_claim" : "location_reactivate");
+        await queueInitialSyncs(x, inactive.id, tookOver ? "location_claim" : "location_reactivate", g);
         return { result: tookOver ? "taken_over" : "reactivated", id: inactive.id };
       }
       const [row] = await x
@@ -366,7 +370,7 @@ export async function processLocationImport(
           requestedBy: req.requestedBy,
         },
       });
-      await queueInitialSyncs(x, row.id, tookOver ? "location_claim" : "location_import");
+      await queueInitialSyncs(x, row.id, tookOver ? "location_claim" : "location_import", g);
       first.g ??= g;
       return { result: tookOver ? "taken_over" : "imported", id: row.id };
     };
@@ -513,7 +517,7 @@ export async function processLocationImport(
               requestedBy: req.requestedBy,
             },
           });
-          await queueInitialSyncs(tx, act.id, "location_relink");
+          await queueInitialSyncs(tx, act.id, "location_relink", g);
           out("relinked", act.id);
         }
         continue;

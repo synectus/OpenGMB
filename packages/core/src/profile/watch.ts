@@ -19,6 +19,7 @@ import { recipientsForLocation } from "../notifications";
 import { clientFor } from "../reviews/reply-jobs";
 import { sha256, workerAudit } from "../reviews/reply-state";
 import { addressHash, tryEnqueueLocationCenter } from "../locations/center";
+import { refreshLocationTimeZone } from "../locations/time-zone";
 import { fetchProfile } from "./fetch";
 import { eligibleFields, planAutoRevert, runAutoRevert } from "./autoRevert";
 import {
@@ -278,6 +279,8 @@ export async function processProfileSnapshot(
     // Stored coordinates follow the address: look them up again only when the address differs from
     // the one they were resolved for. A location never resolved (no hash) is the backfill's job, and a
     // manual centre is never replaced (the job itself refuses it).
+    // TZ1: the location's time zone follows the address read here (null until the first read; a manual zone is kept).
+    await refreshLocationTimeZone(tx, loc, snapshot.fields.storefrontAddress);
     const nowHash = addressHash(snapshot.fields.storefrontAddress);
     if (nowHash && loc.centerAddressHash && loc.centerAddressHash !== nowHash && loc.centerSource !== "manual") {
       await tryEnqueueLocationCenter(tx, { locationId: loc.id, reason: "address_changed" });

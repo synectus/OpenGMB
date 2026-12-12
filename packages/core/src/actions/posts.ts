@@ -11,6 +11,8 @@ import type { GoogleLocalPost } from "../google/client";
 import type { GuardrailResult } from "../guardrails";
 import { enqueueJob } from "../jobs";
 import { roleHasPermission } from "../permissions";
+import { commonZone, effectiveZone } from "../time/location-zone";
+import { locationEffectiveZones, postEffectiveZone } from "../locations/time-zone";
 import { postLanguageInput } from "../posts/language";
 import { syncGooglePosts } from "../posts/google-sync";
 import { googleOnlyPosts } from "../posts/scope";
@@ -55,6 +57,8 @@ const targetOut = z.object({
   publishedAt: z.string().nullable(),
   /** A reason code (e.g. google_http_400, guardrail_blocked:P.phone); never Google's body. */
   error: z.string().nullable(),
+  /** TZ1: the zone this location's post times are read in (its own, else the client's). */
+  timeZone: z.string(),
 });
 
 const recurrenceOut = z.object({
@@ -111,6 +115,8 @@ const postOut = z.object({
   createdSurface: z.string(),
   /** The next (or, once sent, last) due time for a scheduled post. */
   scheduledFor: z.string().nullable(),
+  /** TZ1: the zone this post's times are scheduled and shown in: the zone its locations share, else the client's. */
+  timeZone: z.string(),
   recurrence: recurrenceOut.nullable(),
   /** Index of the current/next occurrence (0 = the first send). */
   occurrence: z.number().int(),
@@ -140,20 +146,21 @@ const postOut = z.object({
 const iso = (d: Date | null) => d?.toISOString() ?? null;
 const NOT_FOUND = () => new AccessError("NOT_FOUND", "Post not found", { reason: "not_found_in_workspace", resource: "post" });
 
-type TargetJoined = typeof postTargets.$inferSelect & { locationName: string };
+type TargetJoined = typeof postTargets.$inferSelect & { locationName: string; timeZone: string; workspaceZone: string };
 
 async function targetsFor(tx: Tx, postIds: string[]): Promise<Map<string, TargetJoined[]>> {
   const map = new Map<string, TargetJoined[]>();
   if (postIds.length === 0) return map;
   const rows = await tx
-    .select({ t: postTargets, locationName: locations.name })
+    .select({ t: postTargets, locationName: locations.name, locationZone: locations.timeZone, workspaceZone: workspaces.timeZone })
     .from(postTargets)
     .innerJoin(locations, eq(locations.id, postTargets.locationId))
+    .innerJoin(workspaces, eq(workspaces.id, locations.workspaceId))
     .where(inArray(postTargets.postId, postIds))
     .orderBy(asc(postTargets.occurrence), asc(locations.name), asc(postTargets.id));
-  for (const { t, locationName } of rows) {
+  for (const { t, locationName, locationZone, workspaceZone } of rows) {
     const list = map.get(t.postId) ?? [];
-    list.push({ ...t, locationName });
+    list.push({ ...t, locationName, timeZone: effectiveZone(locationZone, workspaceZone), workspaceZone });
     map.set(t.postId, list);
   }
   return map;
@@ -203,6 +210,7 @@ function toPostOut(
     cancelledByName: nameOf(r.cancelledBy),
     createdSurface: r.createdSurface,
     scheduledFor: iso(r.scheduledFor),
+    timeZone: commonZone(targets.map((t) => t.timeZone)) ?? targets[0]?.workspaceZone ?? "UTC",
     recurrence: (r.recurrence as Recurrence | null) ?? null,
     occurrence: r.occurrence,
     submittedAt: iso(r.submittedAt),
@@ -222,6 +230,7 @@ function toPostOut(
       googlePostName: t.googlePostName,
       publishedAt: iso(t.publishedAt),
       error: t.error,
+      timeZone: t.timeZone,
     })),
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
@@ -447,7 +456,7 @@ export async function insertDraft(
 export const postsCreateDraft = defineAction({
   name: "posts.createDraft",
   description:
-    "Create a draft Google Business Profile post for one or more locations of a workspace. topicType STANDARD (summary, optional CTA and one image), EVENT (event title + start/end dates, times optional), OFFER (event plus optional couponCode, redeemOnlineUrl, termsConditions; Google ignores a CTA on offers) or ALERT (alertType COVID_19; Google has disabled new COVID_19 alerts). callToAction actionType BOOK, ORDER, SHOP, LEARN_MORE, SIGN_UP (all need an https url) or CALL (no url; uses the location's phone). media: one image by URL (uploads are not built yet). Do not put phone numbers in the summary. The draft is not sent anywhere: call posts.submit, which runs the guardrails. Content problems do not fail this call; posts.check shows them. language: the post's language, a BCP 47 code (en, es, fr, de, it, pt, nl, vi, zh, ko, ja, ar, hi, gu); omitted = the workspace's default post language (workspaces.list defaultPostLanguage). Sent to Google as languageCode. A bilingual post is two posts. scheduledFor (optional, ISO datetime with offset, not in the past) is the send time picked in Compose: it is only remembered on the draft and shown to the approver, nothing is sent until a person approves the post in OpenGMB, which sends it at this time (or now when none is set).",
+    "Create a draft Google Business Profile post for one or more locations of a workspace. topicType STANDARD (summary, optional CTA and one image), EVENT (event title + start/end dates, times optional), OFFER (event plus optional couponCode, redeemOnlineUrl, termsConditions; Google ignores a CTA on offers) or ALERT (alertType COVID_19; Google has disabled new COVID_19 alerts). callToAction actionType BOOK, ORDER, SHOP, LEARN_MORE, SIGN_UP (all need an https url) or CALL (no url; uses the location's phone). media: one image by URL (uploads are not built yet). Do not put phone numbers in the summary. The draft is not sent anywhere: call posts.submit, which runs the guardrails. Content problems do not fail this call; posts.check shows them. language: the post's language, a BCP 47 code (en, es, fr, de, it, pt, nl, vi, zh, ko, ja, ar, hi, gu); omitted = the workspace's default post language (workspaces.list defaultPostLanguage). Sent to Google as languageCode. A bilingual post is two posts. scheduledFor (optional, ISO datetime with offset, not in the past) is the send time picked in Compose: it is only remembered on the draft and shown to the approver, nothing is sent until a person approves the post in OpenGMB, which sends it at this time (or now when none is set). The instant is the wall time in the time zone of the post's locations (locations.list timeZone), not the client's or the caller's; a post is one instant, so for locations in different zones make one post per zone to keep the same local time.",
   input: createDraftInput,
   output: z.object({ post: postOut }),
   permission: "review:draft",
@@ -797,7 +806,6 @@ async function scheduleApproved(
       ...(r.until !== undefined ? { until: new Date(r.until).toISOString() } : {}),
       ...(r.count !== undefined ? { count: r.count } : {}),
       anchor: start.toISOString(),
-      timeZone: await workspaceTimeZone(tx, post.workspaceId),
     };
   }
   if (input.locationIds) {
@@ -807,9 +815,12 @@ async function scheduleApproved(
       await validateLocations(tx, actor, post.workspaceId, input.locationIds),
     );
   }
-  if ((await pendingLocationIds(tx, post.id, post.occurrence)).length === 0) {
+  const targetIds = await pendingLocationIds(tx, post.id, post.occurrence);
+  if (targetIds.length === 0) {
     throw new CoreError("INVALID_INPUT", "Post has no locations");
   }
+  // TZ1: a series keeps the local clock time of its locations' zone (the client's when they have none or differ).
+  if (recurrence) recurrence.timeZone = await postEffectiveZone(tx, post.workspaceId, targetIds);
   let row = await transitionPost(tx, {
     post,
     to: "scheduled",
@@ -842,7 +853,7 @@ async function scheduleApproved(
 export const postsSchedule = defineAction({
   name: "posts.schedule",
   description:
-    "Schedule or send a post that is already approved (a legacy post approved before approving sent it, or a failed one: a new post is sent by posts.approve itself). Needs approval rights; a client approver cannot change the time, repeat or locations. Google's native scheduling is not used: Synectus keeps the schedule and a worker sweeps every minute, sending posts that are due (so a send can be up to about a minute late). Omit scheduledFor, or pass sendNow true, to send now (sendNow and scheduledFor together are refused; the worker is queued in this call, nothing is sent to Google inside it). scheduledFor is an ISO datetime with offset (an instant), not in the past. recurrence { freq weekly|monthly, interval (default 1), and until (inclusive, ISO) and/or count (total sends including the first) } repeats it; one of until or count is required; a series keeps the same local clock time in the workspace's time zone (workspaces.list timeZone) across daylight-saving changes. locationIds optionally replaces the target locations. The worker runs the guardrails again for each location right before sending; one location failing does not stop the others. Poll posts.get for per-location results.",
+    "Schedule or send a post that is already approved (a legacy post approved before approving sent it, or a failed one: a new post is sent by posts.approve itself). Needs approval rights; a client approver cannot change the time, repeat or locations. Google's native scheduling is not used: Synectus keeps the schedule and a worker sweeps every minute, sending posts that are due (so a send can be up to about a minute late). Omit scheduledFor, or pass sendNow true, to send now (sendNow and scheduledFor together are refused; the worker is queued in this call, nothing is sent to Google inside it). scheduledFor is an ISO datetime with offset (an instant), not in the past. recurrence { freq weekly|monthly, interval (default 1), and until (inclusive, ISO) and/or count (total sends including the first) } repeats it; one of until or count is required; a series keeps the same local clock time in the time zone of its locations (locations.list timeZone; the client's zone when they have none or differ) across daylight-saving changes. locationIds optionally replaces the target locations. The worker runs the guardrails again for each location right before sending; one location failing does not stop the others. Poll posts.get for per-location results.",
   input: z.object({
     id: z.uuid(),
     scheduledFor: z.iso.datetime({ offset: true }).optional(),
@@ -873,14 +884,21 @@ export const postsSchedule = defineAction({
 export const postsCancel = defineAction({
   name: "posts.cancel",
   description:
-    "Cancel a post that has not been sent: draft, blocked, pending_approval, approved or scheduled (a recurring series stops; posts already published stay on Google, a person removes them in OpenGMB). A post that is being sent right now (publishing) cannot be cancelled: CONFLICT.",
-  input: z.object({ id: z.uuid() }),
+    "Cancel a post that has not been sent: draft, blocked, pending_approval, approved or scheduled (a recurring series stops; posts already published stay on Google, a person removes them in OpenGMB). A post that is being sent right now (publishing) cannot be cancelled: CONFLICT. onlyIfOpen true cancels only a draft or blocked post (CONFLICT for any other status, nothing changes).",
+  input: z.object({
+    id: z.uuid(),
+    /** Cancel only if the post is still a draft or blocked (a screen cleaning up a draft it made, which may have been submitted or approved elsewhere since): otherwise CONFLICT and nothing changes. */
+    onlyIfOpen: z.boolean().optional(),
+  }),
   output: z.object({ post: postOut }),
   permission: "review:publish",
   kind: "write",
   approval: "own_flow",
   async handler({ tx, actor, audit }, input) {
     const post = await loadPost(tx, actor, input.id, "review:publish");
+    if (input.onlyIfOpen && post.status !== "draft" && post.status !== "blocked") {
+      throw new CoreError("CONFLICT", `The post is ${post.status} now, not a draft: it was left as it is`);
+    }
     if (!postCapabilities(actor, post.status).canCancel) {
       throw new CoreError("CONFLICT", `A ${post.status} post cannot be cancelled`);
     }
@@ -1064,6 +1082,8 @@ export const postsList = defineAction({
 });
 
 const calendarEntry = z.object({
+  /** TZ1: the zone this entry's time is shown in: the zone its locations share, else the client's. */
+  timeZone: z.string(),
   postId: z.string(),
   workspaceId: z.string(),
   occurrence: z.number().int(),
@@ -1091,7 +1111,7 @@ const calendarEntry = z.object({
 export const postsCalendar = defineAction({
   name: "posts.calendar",
   description:
-    "Calendar entries between from (inclusive) and to (exclusive), at most 366 days apart: scheduled sends, projected future occurrences of recurring posts (expanded only inside the window, respecting until/count), and past sends (published, failed or skipped, grouped per post and occurrence with per-status location counts), plus posts made outside OpenGMB that are live on Google (kind google, on their Google date). Optional workspaceId, and optional locationIds (up to 500) or groupId to keep only entries that touch those locations. Entry times are ISO instants. truncated is true if the entry cap (1000) was hit.",
+    "Calendar entries between from (inclusive) and to (exclusive), at most 366 days apart: scheduled sends, projected future occurrences of recurring posts (expanded only inside the window, respecting until/count), and past sends (published, failed or skipped, grouped per post and occurrence with per-status location counts), plus posts made outside OpenGMB that are live on Google (kind google, on their Google date). Optional workspaceId, and optional locationIds (up to 500) or groupId to keep only entries that touch those locations. Entry times are ISO instants; timeZone is the zone to show an entry in (the zone its locations share, else the client's). truncated is true if the entry cap (1000) was hit.",
   input: z.object({
     from: z.iso.datetime({ offset: true }),
     to: z.iso.datetime({ offset: true }),
@@ -1124,7 +1144,8 @@ export const postsCalendar = defineAction({
       input.workspaceId ? eq(posts.workspaceId, input.workspaceId) : undefined,
     );
     const max = POST_LIMITS.calendarMaxEntries;
-    const entries: z.input<typeof calendarEntry>[] = [];
+    type Entry = Omit<z.input<typeof calendarEntry>, "timeZone">;
+    const entries: Entry[] = [];
     const preview = (s: string) => Array.from(s).slice(0, 80).join("");
     const none = { published: 0, failed: 0, skipped: 0, deleted: 0 };
 
@@ -1184,7 +1205,7 @@ export const postsCalendar = defineAction({
         ),
       )
       .orderBy(asc(when));
-    const groups = new Map<string, z.input<typeof calendarEntry>>();
+    const groups = new Map<string, Entry>();
     for (const { t, p, at } of sent) {
       const key = `${p.id}:${t.occurrence}`;
       let g = groups.get(key);
@@ -1245,7 +1266,20 @@ export const postsCalendar = defineAction({
         : new Set((await tx.select({ id: locations.id }).from(locations).where(inArray(locations.id, narrow))).map((r) => r.id));
     const kept = wanted ? entries.filter((e) => e.locationIds.some((id) => wanted.has(id))) : entries;
     kept.sort((a, b) => a.at.localeCompare(b.at) || a.postId.localeCompare(b.postId));
-    return { entries: kept.slice(0, max), truncated: kept.length > max };
+    const shown = kept.slice(0, max);
+    const zones = await locationEffectiveZones(tx, shown.flatMap((e) => e.locationIds));
+    const wsZones = new Map(
+      shown.length
+        ? (await tx.select({ id: workspaces.id, timeZone: workspaces.timeZone }).from(workspaces).where(inArray(workspaces.id, [...new Set(shown.map((e) => e.workspaceId))]))).map((w) => [w.id, w.timeZone] as const)
+        : [],
+    );
+    return {
+      entries: shown.map((e) => ({
+        ...e,
+        timeZone: commonZone(e.locationIds.flatMap((id) => zones.get(id) ?? [])) ?? wsZones.get(e.workspaceId) ?? "UTC",
+      })),
+      truncated: kept.length > max,
+    };
   },
 });
 

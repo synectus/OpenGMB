@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, locationImports, workspaces } from "@opengmb/db";
+import { createDb, locationImports, locations, workspaces } from "@opengmb/db";
 import { PgBoss } from "pg-boss";
 import { MockGoogleClient } from "./google/mock-client";
 import { LOCATION_IMPORT_QUEUE, processLocationImport } from "./locations/import";
@@ -96,6 +96,21 @@ describe("workspace time zone", () => {
     const [fr] = await db.insert(workspaces).values({ orgId: org.orgId, name: `F-${uniq()}` }).returning();
     await importFrom(fr!.id, [{ regionCode: "FR" }]);
     expect(await formatOf(fr!.id)).toBe("YYYY-MM-DD/default");
+  });
+
+  it("TZ1: each imported location gets its own zone from its own address, whatever the workspace's zone is", async () => {
+    const [w] = await db.insert(workspaces).values({ orgId: org.orgId, name: `L-${uniq()}` }).returning();
+    await db.update(workspaces).set({ timeZone: "America/Chicago", timeZoneSource: "manual" }).where(eq(workspaces.id, w!.id));
+    const r = await importFrom(w!.id, [{ regionCode: "AU", administrativeArea: "WA" }, { regionCode: "IN", administrativeArea: "Gujarat" }, { regionCode: "FR" }]);
+    const zones = await Promise.all(
+      r.map(async (x) => (await db.select().from(locations).where(eq(locations.id, x.locationId!)))[0]!),
+    );
+    expect(zones.map((l) => [l.timeZone, l.timeZoneSource])).toEqual([
+      ["Australia/Perth", "derived"],
+      ["Asia/Kolkata", "derived"],
+      [null, null], // unknown address: the workspace's zone applies
+    ]);
+    expect(await zoneOf(w!.id)).toBe("America/Chicago/manual");
   });
 
   it("uses the state for AU and US", async () => {

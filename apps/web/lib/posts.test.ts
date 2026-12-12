@@ -23,7 +23,9 @@ import {
   sendTimeProblem,
   sentBackLine,
   toContent,
+  zoneGroups,
 } from "./posts";
+import { effectiveZone } from "@opengmb/core/time";
 import { tEn } from "./posts-test-t";
 
 describe("view tabs", () => {
@@ -261,5 +263,34 @@ describe("the send time picked in Compose", () => {
     const f = initialForm({ ...seed, scheduledFor: "2027-11-06T14:30:00.000Z" }, "en", chicago);
     expect(f.sendAt).toBe("2027-11-06T09:30");
     expect(initialForm(seed, "en", chicago).sendAt).toBe("");
+  });
+});
+
+describe("one post per time zone (TZ1)", () => {
+  it("groups the picked locations by zone, in the order the zones first appear; none picked reads in the client's zone", () => {
+    expect(
+      zoneGroups(
+        [
+          { id: "syd1", timeZone: "Australia/Sydney" },
+          { id: "per", timeZone: "Australia/Perth" },
+          { id: "syd2", timeZone: "Australia/Sydney" },
+        ],
+        "America/Chicago",
+      ),
+    ).toEqual([
+      { zone: "Australia/Sydney", locationIds: ["syd1", "syd2"] },
+      { zone: "Australia/Perth", locationIds: ["per"] },
+    ]);
+    expect(zoneGroups([], "America/Chicago")).toEqual([{ zone: "America/Chicago", locationIds: [] }]);
+  });
+  it("sends the same wall time to each group as that zone's own instant", () => {
+    const g = zoneGroups([{ id: "a", timeZone: "Australia/Sydney" }, { id: "b", timeZone: "Australia/Perth" }], "UTC");
+    expect(g.map((x) => sendTimeInstant("2099-12-01T09:00", x.zone))).toEqual(["2099-11-30T22:00:00.000Z", "2099-12-01T01:00:00.000Z"]);
+  });
+  it("09:00 for a Kolkata location in a Chicago client is 03:30 UTC; Sydney keeps 09:00 across the October clock change", () => {
+    expect(sendTimeInstant("2026-12-01T09:00", effectiveZone("Asia/Kolkata", "America/Chicago"))).toBe("2026-12-01T03:30:00.000Z");
+    expect(sendTimeInstant("2026-12-01T09:00", effectiveZone(null, "America/Chicago"))).toBe("2026-12-01T15:00:00.000Z");
+    expect(sendTimeInstant("2026-10-03T09:00", "Australia/Sydney")).toBe("2026-10-02T23:00:00.000Z"); // +10
+    expect(sendTimeInstant("2026-10-05T09:00", "Australia/Sydney")).toBe("2026-10-04T22:00:00.000Z"); // +11
   });
 });

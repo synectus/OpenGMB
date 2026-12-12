@@ -142,6 +142,17 @@ export function sendTimeProblem(t: T, sendAt: string, zone: string, now: number 
   return null;
 }
 
+/** TZ1: the locations picked, grouped by the zone their post times are read in (a post is one instant, so one post per group), in the order the zones first appear. */
+export function zoneGroups(selected: { id: string; timeZone: string }[], fallbackZone: string): { zone: string; locationIds: string[] }[] {
+  const groups: { zone: string; locationIds: string[] }[] = [];
+  for (const l of selected) {
+    const g = groups.find((x) => x.zone === l.timeZone);
+    if (g) g.locationIds.push(l.id);
+    else groups.push({ zone: l.timeZone, locationIds: [l.id] });
+  }
+  return groups.length ? groups : [{ zone: fallbackZone, locationIds: [] }];
+}
+
 const opt = (v: string) => (v.trim() ? v.trim() : undefined);
 const clean = <T extends Record<string, unknown>>(o: T) =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;

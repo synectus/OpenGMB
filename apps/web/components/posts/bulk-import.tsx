@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { posts_bulkCreateDrafts, posts_bulkPreview } from "../../app/_generated/actions";
 import { postsHref } from "../../lib/posts";
+import { postWhere } from "../../lib/time-format";
 import { runCall } from "../post-card";
 import { useTimeFormat } from "../time-format-provider";
 import { Badge, buttonClass, ErrorText, inputClass, Panel, secondaryButtonClass } from "../ui";
@@ -14,6 +15,8 @@ type Row = {
   topicType: string | null;
   summary: string;
   scheduledFor: string | null;
+  /** The zone the row's scheduled time was read in: its location's. */
+  timeZone: string;
   errors: string[];
   warnings: string[];
 };
@@ -159,7 +162,7 @@ export function BulkImport({
                   {r.topicType && <Badge>{r.topicType.toLowerCase()}</Badge>}
                   {r.errors.length > 0 ? <Badge tone="danger">{t("bulk.error")}</Badge> : <Badge tone="success">{t("bulk.ready")}</Badge>}
                   {r.scheduledFor && (
-                    <span className="text-muted-foreground">{t("bulk.sendTime", { time: tf.dateTime(r.scheduledFor, workspaceId) })}</span>
+                    <span className="text-muted-foreground">{t("bulk.sendTime", { time: tf.dateTime(r.scheduledFor, postWhere({ workspaceId, timeZone: r.timeZone })) })}</span>
                   )}
                 </div>
                 {r.summary && <p className="whitespace-pre-wrap break-words text-foreground">{r.summary}</p>}

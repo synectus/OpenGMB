@@ -22,6 +22,7 @@ import { editChangeRows } from "../../lib/post-edit-rows";
 import { Pill } from "../page-parts";
 import { Violations } from "../reply-panel";
 import { ReviewStars } from "../review-stars";
+import { postWhere } from "../../lib/time-format";
 import { getTimeFormat } from "../../lib/time-format-server";
 import { ErrorText } from "../ui";
 import { PostContentPreview } from "../posts/post-content-preview";
@@ -223,7 +224,7 @@ async function PostDetail({ item, redirectTo }: { item: ApprovalItem; redirectTo
       <Dl
         rows={[
           [t("locations"), itemLocationsText(item)],
-          [t("send"), post.scheduledFor ? t("sendAfterApproval", { when: formatApprovalTime(tf, post.scheduledFor, item.workspaceId) }) : t("notScheduled")],
+          [t("send"), post.scheduledFor ? t("sendAfterApproval", { when: formatApprovalTime(tf, post.scheduledFor, postWhere(post)) }) : t("notScheduled")],
           [
             t("draftedByLabel"),
             `${draftedByName(t, item)} · ${formatApprovalTime(tf, post.createdAt, item.workspaceId)}`,

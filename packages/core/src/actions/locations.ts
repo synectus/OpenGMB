@@ -18,6 +18,7 @@ import { IMPORT_MAX_LOCATIONS, LOCATION_IMPORT_QUEUE, importItem, importResult }
 import { claimStatesFor } from "../locations/claim";
 import { locationStats } from "../locations/stats";
 import { defineAction } from "../registry";
+import { effectiveZone } from "../time/location-zone";
 
 const statusEnum = z.enum(locationStatus);
 
@@ -34,6 +35,10 @@ const locationOut = z.object({
   importedAt: z.string().nullable(),
   /** Google was disconnected (connection_id cleared) and the location has not been re-imported yet. */
   needsRelink: z.boolean(),
+  /** TZ1: the zone this location's post times are scheduled and shown in (its own, else the client's). */
+  timeZone: z.string(),
+  /** derived: picked from the address; manual: set by hand; null: no zone of its own (the client's applies). */
+  timeZoneSource: z.enum(["derived", "manual"]).nullable(),
   groups: z.array(z.object({ id: z.string(), name: z.string() })),
 });
 
@@ -57,7 +62,7 @@ async function requireWorkspace(tx: Tx, actor: Actor, workspaceId: string) {
 export const locationsList = defineAction({
   name: "locations.list",
   description:
-    "List locations the caller can see, newest first, with their groups. needsRelink is true when Google was disconnected and the location must be re-imported to re-link it. Optional filters: workspaceId, groupId, status (active|inactive). Optional locationIds (up to 500) for specific locations. Client roles only see their own workspaces.",
+    "List locations the caller can see, newest first, with their groups. needsRelink is true when Google was disconnected and the location must be re-imported to re-link it. timeZone is the IANA zone the location's post times are scheduled and shown in (picked from its address, or set with locations.timeZone.set; the client's zone while it has none), timeZoneSource says which. Optional filters: workspaceId, groupId, status (active|inactive). Optional locationIds (up to 500) for specific locations. Client roles only see their own workspaces.",
   input: z.object({
     workspaceId: z.uuid().optional(),
     groupId: z.uuid().optional(),
@@ -104,6 +109,11 @@ export const locationsList = defineAction({
           )
           .orderBy(asc(locationGroups.name))
       : [];
+    const wsZone = new Map(
+      rows.length
+        ? (await tx.select({ id: workspaces.id, timeZone: workspaces.timeZone }).from(workspaces).where(inArray(workspaces.id, [...new Set(rows.map((r) => r.workspaceId))]))).map((w) => [w.id, w.timeZone] as const)
+        : [],
+    );
     return {
       locations: rows.map((l) => ({
         id: l.id,
@@ -117,6 +127,8 @@ export const locationsList = defineAction({
         status: l.status,
         importedAt: l.importedAt?.toISOString() ?? null,
         needsRelink: l.connectionId === null && l.googleLocationId !== null,
+        timeZone: effectiveZone(l.timeZone, wsZone.get(l.workspaceId) ?? "UTC"),
+        timeZoneSource: l.timeZoneSource,
         groups: memberships
           .filter((m) => m.locationId === l.id)
           .map((m) => ({ id: m.id, name: m.name })),

@@ -9,6 +9,7 @@ import { ProfileEditor } from "../../../../../components/profile-editor";
 import { CategorySuggestionsPanel } from "../../../../../components/profile/category-suggestions-panel";
 import { GoogleManagers } from "../../../../../components/profile/google-managers";
 import { AutoRevertPanel } from "../../../../../components/profile/auto-revert-panel";
+import { LocationTimeZone } from "../../../../../components/profile/location-time-zone";
 import { MapPosition } from "../../../../../components/profile/map-position";
 import { HowEditsWork } from "../../../../../components/profile/side-panels";
 import { sectionClass } from "../../../../../components/profile/section";
@@ -37,14 +38,16 @@ export default async function LocationProfilePage({ params }: { params: Promise<
   const { id } = await params;
   if (!UUID.test(id)) notFound();
   const { role } = await actorContextFor(userId);
-  const [r, vr, pr, cr, mc, ar] = await Promise.all([
+  const [r, vr, pr, cr, mc, ar, lz] = await Promise.all([
     profile_get({ locationId: id }),
     verification_state({ locationId: id }),
     placeActions_list({ locationId: id }),
     profile_changeSets_list({ locationId: id, limit: 10 }),
     locations_center_get({ locationId: id }),
     profile_autoRevert_get({ locationId: id }),
+    locations_list({ locationIds: [id] }),
   ]);
+  const zoneRow = lz.ok ? (lz.data as Handler<typeof locationsList>).locations[0] : undefined;
   const autoRevert = ar.ok ? (ar.data as Handler<typeof profileAutoRevertGet>) : null;
   if (!r.ok && r.error.code === "NOT_FOUND") notFound();
   const data = r.ok ? (r.data as Handler<typeof profileGet>) : null;
@@ -114,6 +117,14 @@ export default async function LocationProfilePage({ params }: { params: Promise<
             googleDenied={places?.googleAccessDenied ?? false}
             loadError={pr.ok ? null : `${pr.error.code}: ${pr.error.message}`}
           />
+          {zoneRow && (
+            <LocationTimeZone
+              locationId={id}
+              timeZone={zoneRow.timeZone}
+              source={zoneRow.timeZoneSource}
+              canEdit={roleHasPermission(role, "workspace:manage")}
+            />
+          )}
           <MapPosition
             locationId={id}
             center={mc.ok ? (mc.data as Handler<typeof locationsCenterGet>) : null}

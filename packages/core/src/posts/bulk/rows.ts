@@ -5,7 +5,8 @@ import { BULK_COLUMNS, columnId, type BulkColumnKey } from "./columns";
 import { parseCsv } from "./csv";
 import { resolveVariables, type LocationVars } from "./variables";
 
-export type BulkLocation = { id: string; name: string; title: string | null; vars: LocationVars };
+/** `timeZone`: the location's own zone; its row's `scheduled` time is read in it, else in the client's zone. */
+export type BulkLocation = { id: string; name: string; title: string | null; vars: LocationVars; timeZone?: string | null };
 
 export type BulkRowDraft = {
   locationId: string;
@@ -24,6 +25,8 @@ export type BulkRow = {
   line: number;
   locationName: string | null;
   errors: string[];
+  /** The zone this row's `scheduled` time is read in: its location's, else the client's. */
+  timeZone: string;
   /** Set only when `errors` is empty. */
   draft: BulkRowDraft | null;
 };
@@ -168,12 +171,13 @@ export function buildBulkRows(text: string, ctx: Ctx): BulkParse {
           }
         : null;
 
+    const rowZone = loc?.timeZone || ctx.timeZone;
     let scheduledFor: string | null = null;
     const when = get("scheduled");
     if (when) {
       const m = SCHEDULED.exec(when);
-      const at = m ? zonedWallToUtc(`${m[1]}T${m[2]}`, ctx.timeZone) : null;
-      if (!at) errors.push(`scheduled must be a real time like 2026-12-01 09:00 (YYYY-MM-DD HH:MM) in ${ctx.timeZone}`);
+      const at = m ? zonedWallToUtc(`${m[1]}T${m[2]}`, rowZone) : null;
+      if (!at) errors.push(`scheduled must be a real time like 2026-12-01 09:00 (YYYY-MM-DD HH:MM) in ${rowZone}`);
       else if (at.getTime() < ctx.now.getTime() - GRACE_MS) errors.push("scheduled is in the past");
       else scheduledFor = at.toISOString();
     }
@@ -185,6 +189,7 @@ export function buildBulkRows(text: string, ctx: Ctx): BulkParse {
     return {
       line: rec.line,
       locationName: loc ? (loc.title ?? loc.name) : null,
+      timeZone: rowZone,
       errors,
       draft:
         errors.length === 0 && loc

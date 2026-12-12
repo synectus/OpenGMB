@@ -2,7 +2,7 @@
 // value formatting and chip text. Client-safe: only a type comes from core (erased at build).
 import type { approvalsQueue } from "@opengmb/core";
 import { plainValue, profileFieldLabel } from "./labels";
-import type { TimeFormat } from "./time-format";
+import type { TimeFormat, Where } from "./time-format";
 
 export type ApprovalItem = Awaited<ReturnType<typeof approvalsQueue.handler>>["items"][number];
 export type ItemType = ApprovalItem["type"];
@@ -202,7 +202,7 @@ export function fieldLabel(field: string): string {
 }
 
 /** `2026-10-17 09:12` in the client's zone (`ws` is the row's workspace); "" for null. */
-export const formatApprovalTime = (tf: TimeFormat, iso: string | null, ws?: string | null): string =>
+export const formatApprovalTime = (tf: TimeFormat, iso: string | null, ws?: Where): string =>
   iso ? tf.dateTime(iso, ws) : "";
 
 /** `5 m`, `2 h`, `3 d`. `now` is passed in so a server render and its hydration agree. */

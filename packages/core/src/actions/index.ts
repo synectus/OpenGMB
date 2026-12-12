@@ -125,6 +125,7 @@ export {
 } from "./healthcheck";
 export { locationsOverview } from "./locationOverview";
 export { locationsCenterClearManual, locationsCenterGet, locationsCenterSet } from "./locationCenter";
+export { locationsTimeZoneReset, locationsTimeZoneSet } from "./locationTimeZone";
 export { postImagesDelete, postImagesList, postImagesRename, postImagesRenderBranded } from "./postImages";
 export { postImagesAddStock, postImagesGenerate, postImagesSearchStock, postImagesSources } from "./postImageSources";
 export { postsBulkCreateDrafts, postsBulkPreview } from "./postsBulk";
@@ -344,6 +345,7 @@ import {
 } from "./healthcheck";
 import { locationsOverview } from "./locationOverview";
 import { locationsCenterClearManual, locationsCenterGet, locationsCenterSet } from "./locationCenter";
+import { locationsTimeZoneReset, locationsTimeZoneSet } from "./locationTimeZone";
 import { postImagesDelete, postImagesList, postImagesRename, postImagesRenderBranded } from "./postImages";
 import { postImagesAddStock, postImagesGenerate, postImagesSearchStock, postImagesSources } from "./postImageSources";
 import {
@@ -694,6 +696,8 @@ export const actions: readonly AnyAction[] = [
   locationsCenterGet,
   locationsCenterSet,
   locationsCenterClearManual,
+  locationsTimeZoneSet,
+  locationsTimeZoneReset,
   mcpProposalsList,
   mcpProposalsApply,
   mcpProposalsCancel,

@@ -41,6 +41,7 @@ const target = (o: Partial<PostView["targets"][number]> = {}): PostView["targets
   googlePostName: null,
   publishedAt: null,
   error: null,
+  timeZone: "UTC",
   ...o,
 });
 const post = (o: Partial<PostView> = {}): PostView =>
@@ -320,6 +321,7 @@ describe("describeSchedule", () => {
 
 describe("calendar", () => {
   const e = (day: number, kind: CalendarEntry["kind"], n = 0): CalendarEntry => ({
+    timeZone: "UTC",
     postId: `p${day}-${n}`,
     workspaceId: "w1",
     occurrence: 0,
@@ -370,11 +372,13 @@ describe("calendar", () => {
       ],
       workspaceId: "w1",
     });
-    const late = { ...e(19, "scheduled"), at: "2026-10-19T22:00:00.000Z", workspaceId: "w2" };
+    const late = { ...e(19, "scheduled"), at: "2026-10-19T22:00:00.000Z", workspaceId: "w2", timeZone: "Asia/Kolkata" };
     const weeks = dayCells(tEn, [late], "2026-10-19", 1, "2026-10", two);
     expect(weeks[0]!.find((d) => d.key === "2026-10-20")!.visible).toHaveLength(1);
     expect(entryAria(tEn, late, two)).toContain("03:30,");
-    expect(entryAria(tEn, { ...late, workspaceId: "w1" }, two)).toContain("22:00,");
+    expect(entryAria(tEn, { ...late, workspaceId: "w1", timeZone: "UTC" }, two)).toContain("22:00,");
+    // TZ1: a location in another zone than its client reads in its own, labelled
+    expect(entryAria(tEn, { ...late, workspaceId: "w1", timeZone: "Australia/Perth" }, two)).toContain("06:00 AWST,");
   });
   it("a post made on Google is titled by its event title, else its text, cut", () => {
     expect(googlePostTitle(tEn, { eventTitle: "Open day", summary: "x" })).toBe("Open day");

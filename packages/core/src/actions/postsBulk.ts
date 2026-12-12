@@ -26,6 +26,7 @@ async function loadBulkLocations(tx: Tx, actor: Actor, workspaceId: string): Pro
       title: locations.title,
       phone: locations.phone,
       addressSummary: locations.addressSummary,
+      timeZone: locations.timeZone,
     })
     .from(locations)
     .where(
@@ -59,6 +60,7 @@ async function loadBulkLocations(tx: Tx, actor: Actor, workspaceId: string): Pro
     id: r.id,
     name: r.name,
     title: r.title,
+    timeZone: r.timeZone,
     vars: {
       name: r.title ?? r.name,
       city: cityFromAddress(r.addressSummary),
@@ -91,6 +93,8 @@ const rowOut = z.object({
   /** The post text with its variables filled in (cut to 400 characters). */
   summary: z.string(),
   scheduledFor: z.string().nullable(),
+  /** TZ1: the zone this row's scheduled time was read in: its location's, else the client's. */
+  timeZone: z.string(),
   /** A row with errors cannot be created. */
   errors: z.array(z.string()),
   /** Guardrail findings: the draft is still created, but cannot be submitted until they are fixed. */
@@ -101,7 +105,7 @@ const PREVIEW_CHARS = 400;
 
 export const postsBulkPreview = defineAction({
   name: "posts.bulkPreview",
-  description: `Dry-run a bulk post import. csv is the text of a CSV file with a header row (get the columns from the Import page's template): location (name or id), type (STANDARD default, EVENT, OFFER), summary, optional cta_type, cta_url, scheduled (YYYY-MM-DD HH:MM in the client's time zone, remembered on the draft only), image_url, event_title, event_start_date, event_end_date, event_start_time, event_end_time, coupon_code, redeem_url, terms. Variables {name}, {city}, {phone}, {address}, {website} in any text are filled from each row's location; an unknown variable or one with no stored value for that location is a row error (never left blank). At most ${BULK_POST_LIMITS.maxRows} rows. Writes nothing. Returns per-row errors (the row cannot be created) and warnings (guardrail findings: the draft would exist but could not be submitted, for example a phone number written into the text). fileErrors means the file itself cannot be read and no rows are listed.`,
+  description: `Dry-run a bulk post import. csv is the text of a CSV file with a header row (get the columns from the Import page's template): location (name or id), type (STANDARD default, EVENT, OFFER), summary, optional cta_type, cta_url, scheduled (YYYY-MM-DD HH:MM in the time zone of the row's location, or the client's when it has none; the same wall time in two zones is two different instants; remembered on the draft only), image_url, event_title, event_start_date, event_end_date, event_start_time, event_end_time, coupon_code, redeem_url, terms. Variables {name}, {city}, {phone}, {address}, {website} in any text are filled from each row's location; an unknown variable or one with no stored value for that location is a row error (never left blank). At most ${BULK_POST_LIMITS.maxRows} rows. Writes nothing. Returns per-row errors (the row cannot be created) and warnings (guardrail findings: the draft would exist but could not be submitted, for example a phone number written into the text). fileErrors means the file itself cannot be read and no rows are listed.`,
   input: z.object(inputShape),
   output: z.object({
     timeZone: z.string(),
@@ -136,6 +140,7 @@ export const postsBulkPreview = defineAction({
         topicType: r.draft?.topicType ?? null,
         summary: (r.draft?.summary ?? "").slice(0, PREVIEW_CHARS),
         scheduledFor: r.draft?.scheduledFor ?? null,
+        timeZone: r.timeZone,
         errors: r.errors,
         warnings,
       });

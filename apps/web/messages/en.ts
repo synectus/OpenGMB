@@ -228,7 +228,7 @@ const en = {
     languageHint: "Saved on this device. Reviews, posts and Google data stay in their own language.",
     displayHint: "Also in the account menu. Saved on this device.",
     times: "Times",
-    timesValue: "Follow each client's time zone, set in Settings > Reply settings",
+    timesValue: "Follow each client's time zone, set in Settings > Reply settings. Post times follow the location's own zone, set on its profile",
     dates: "Dates",
     datesValue: "Follow each client's date format, set in the same place",
     organization: "Organization",

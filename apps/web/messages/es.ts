@@ -229,7 +229,7 @@ const es: Messages = {
     languageHint: "Se guarda en este dispositivo. Las reseñas, publicaciones y datos de Google se quedan en su propio idioma.",
     displayHint: "También en el menú de la cuenta. Se guarda en este dispositivo.",
     times: "Horas",
-    timesValue: "Siguen la zona horaria de cada cliente, que se define en Ajustes > Ajustes de respuestas",
+    timesValue: "Siguen la zona horaria de cada cliente, que se define en Ajustes > Ajustes de respuestas. Las horas de las publicaciones siguen la zona de cada ubicación, que se define en su perfil",
     dates: "Fechas",
     datesValue: "Siguen el formato de fecha de cada cliente, que se define en el mismo lugar",
     organization: "Organización",

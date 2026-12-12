@@ -363,6 +363,7 @@ export const postLanguages = [
 ] as const;
 
 export const timeZoneSources = ["default", "derived", "manual"] as const;
+export const locationTimeZoneSources = ["derived", "manual"] as const;
 export const dateFormats = ["YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY"] as const;
 
 export const workspaces = pgTable(
@@ -443,6 +444,13 @@ export const locations = pgTable(
     /** Primary phone from Google; used by reply templates. */
     phone: text("phone"),
     addressSummary: text("address_summary"),
+    /**
+     * TZ1: IANA zone this location's post times are scheduled and shown in. Null = not known: the workspace's zone applies.
+     * Validated by core's isValidTimeZone.
+     */
+    timeZone: text("time_zone"),
+    /** derived: from the storefront address (kept in step with it by import and the nightly profile read); manual: set by an owner or admin, never replaced. Null while time_zone is null. */
+    timeZoneSource: text("time_zone_source", { enum: locationTimeZoneSources }),
     /** OM3: Google's primary category id at import, e.g. `categories/gcid:dentist`. Null for rows imported before it was kept. */
     primaryCategory: text("primary_category"),
     /** OM6: the owner's extra instructions for AI reply drafts of this location. They add to the workspace voice; empty = none. */

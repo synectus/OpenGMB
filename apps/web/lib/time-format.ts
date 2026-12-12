@@ -22,6 +22,15 @@ export type TimeFormatData = {
   workspaceId: string | null;
 };
 
+/**
+ * What a time is read in. A workspace id (its client's zone), or, for a post, the post's own zone (TZ1: its
+ * locations' zone, which may differ from the client's) with the workspace it belongs to for the date format.
+ */
+export type Where = string | null | undefined | { workspaceId: string; timeZone: string };
+/** A post's `Where`: the zone its locations share (post.timeZone), else its client's. */
+export const postWhere = (p: { workspaceId: string; timeZone?: string | null }): Where =>
+  p.timeZone ? { workspaceId: p.workspaceId, timeZone: p.timeZone } : p.workspaceId;
+
 const FALLBACK = { timeZone: "UTC", dateFormat: "YYYY-MM-DD" as DateFormat };
 
 export type TimeFormat = ReturnType<typeof makeTimeFormat>;
@@ -42,33 +51,37 @@ export function makeTimeFormat(data: TimeFormatData) {
       ? data.zones[0]
       : undefined;
 
-  const pick = (ws?: string | null): { timeZone: string; dateFormat: DateFormat } =>
+  const pickWorkspace = (ws?: string | null): { timeZone: string; dateFormat: DateFormat } =>
     (ws ? byId.get(ws) : undefined) ?? pageZone ?? shared ?? FALLBACK;
-  const labelled = mixed;
+  const pick = (ws?: Where): { timeZone: string; dateFormat: DateFormat } =>
+    ws && typeof ws === "object" ? { timeZone: ws.timeZone, dateFormat: pickWorkspace(ws.workspaceId).dateFormat } : pickWorkspace(ws);
+  /** Labelled ("10:30 IST") when clients differ in zone, and whenever a post's zone is not its client's. */
+  const isLabelled = (ws?: Where) =>
+    mixed || (!!ws && typeof ws === "object" && ws.timeZone !== pickWorkspace(ws.workspaceId).timeZone);
 
   return {
     mixed,
     /** The zone a row is shown in. */
-    zone: (ws?: string | null) => pick(ws).timeZone,
-    dateFormat: (ws?: string | null) => pick(ws).dateFormat,
+    zone: (ws?: Where) => pick(ws).timeZone,
+    dateFormat: (ws?: Where) => pick(ws).dateFormat,
     /** "2026-10-19 05:00", or "2026-10-19 05:00 IST" when clients differ in zone. */
-    dateTime: (iso: string | number | Date, ws?: string | null) =>
-      isMissingTimestamp(iso) ? UNKNOWN_DATE : formatDateTime(iso, pick(ws), labelled),
+    dateTime: (iso: string | number | Date, ws?: Where) =>
+      isMissingTimestamp(iso) ? UNKNOWN_DATE : formatDateTime(iso, pick(ws), isLabelled(ws)),
     /** The date alone, in the client's date format. */
-    date: (iso: string | number | Date, ws?: string | null) =>
+    date: (iso: string | number | Date, ws?: Where) =>
       isMissingTimestamp(iso) ? UNKNOWN_DATE : formatDate(iso, pick(ws)),
     /** "05:00", or "05:00 IST" when clients differ in zone. */
-    time: (iso: string | number | Date, ws?: string | null) =>
+    time: (iso: string | number | Date, ws?: Where) =>
       isMissingTimestamp(iso)
         ? UNKNOWN_DATE
-        : `${formatTime(iso, pick(ws).timeZone)}${labelled ? ` ${zoneLabel(pick(ws).timeZone, iso)}` : ""}`,
+        : `${formatTime(iso, pick(ws).timeZone)}${isLabelled(ws) ? ` ${zoneLabel(pick(ws).timeZone, iso)}` : ""}`,
     /** `YYYY-MM-DD` of the instant's day in the client's zone: a sortable key, not for display. */
-    dayKey: (iso: string | number | Date, ws?: string | null) => coreDayKey(iso, pick(ws).timeZone),
+    dayKey: (iso: string | number | Date, ws?: Where) => coreDayKey(iso, pick(ws).timeZone),
     /** Today's `YYYY-MM-DD` in the client's zone. */
-    today: (ws?: string | null) => coreDayKey(Date.now(), pick(ws).timeZone),
+    today: (ws?: Where) => coreDayKey(Date.now(), pick(ws).timeZone),
     /** A `YYYY-MM-DD` key in the client's date format. */
-    day: (key: string, ws?: string | null) => formatDayKey(key, pick(ws).dateFormat),
+    day: (key: string, ws?: Where) => formatDayKey(key, pick(ws).dateFormat),
     /** The short zone name ("IST") for a note, for example "Times are shown in IST". */
-    label: (ws?: string | null, at: string | number | Date = Date.now()) => zoneLabel(pick(ws).timeZone, at),
+    label: (ws?: Where, at: string | number | Date = Date.now()) => zoneLabel(pick(ws).timeZone, at),
   };
 }

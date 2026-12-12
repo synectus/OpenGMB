@@ -148,6 +148,13 @@
       "when": 1796552030670,
       "tag": "0020_striped_frank_castle",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796899815129,
+      "tag": "0021_dazzling_dexter_bennett",
+      "breakpoints": true
     }
   ]
 }

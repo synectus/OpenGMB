@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import type { PostLanguage } from "@opengmb/core";
 import {
+  posts_cancel,
   posts_check,
   posts_createDraft,
   posts_submit,
@@ -27,10 +28,12 @@ import {
   sendTimeProblem,
   sentBackLine,
   toContent,
+  zoneGroups,
   type ComposeForm,
   type NoteKey,
 } from "../lib/posts";
 import { approvalsHref } from "../lib/approvals";
+import { afterCancel, composeHasWork, composeLocked, planSave, type SavedByZone } from "../lib/compose-posts";
 import { locationLabel } from "../lib/locations";
 import { ProvenanceChip } from "./approvals/provenance-chip";
 import { SchedulePicker } from "./schedule-picker";
@@ -53,7 +56,8 @@ const NOTE_CLASS = {
   info: "bg-info-bg text-info",
 } as const;
 
-export type ComposerLocation = { id: string; title: string; addressSummary?: string | null; phone?: string | null };
+/** `timeZone`: the zone this location's post times are read in (its own, else the client's). */
+export type ComposerLocation = { id: string; title: string; timeZone: string; addressSummary?: string | null; phone?: string | null };
 
 /**
  * Post editor for one workspace. posts.check runs ~500ms after each change; saving never needs a
@@ -87,26 +91,47 @@ export function PostComposer({
 }) {
   const router = useRouter();
   const tp = useTranslations("posts");
-  const zone = useTimeFormat().zone(workspaceId);
+  const workspaceZone = useTimeFormat().zone(workspaceId);
   const [form, setForm] = useState<ComposeForm>(() => ({
-    ...initialForm(post, defaultLanguage, zone),
+    ...initialForm(post, defaultLanguage, post?.timeZone ?? workspaceZone),
     ...(post ? {} : prefill),
   }));
   const [locationIds, setLocationIds] = useState(() => [
     ...new Set(post?.targets.map((t) => t.locationId) ?? []),
   ]);
   const [postId, setPostId] = useState(post?.id ?? null);
+  // TZ1: a post is one moment, so locations in different time zones are saved as one post per zone, each at the same
+  // local time. The post saved for each zone, by zone (lib/compose-posts.ts).
+  // A post made for locations in different zones (over MCP, or before time zones) has one moment and no zone of its own:
+  // until the time is changed, saving keeps that moment for every zone.
+  const mixed = !!post && new Set(post.targets.map((t) => t.timeZone)).size > 1;
+  const [timeTouched, setTimeTouched] = useState(false);
+  const keepInstant = mixed && !timeTouched ? (post?.scheduledFor ?? null) : null;
+  const [saved, setSaved] = useState<SavedByZone>(() =>
+    post && !mixed ? { [post.timeZone]: { id: post.id, status: post.status, own: false } } : {},
+  );
+  const groups = zoneGroups(
+    locations.filter((l) => locationIds.includes(l.id)),
+    workspaceZone,
+  );
+  // While the opened post's own moment is kept, the picker reads it in the client's zone and says so.
+  const zones = keepInstant ? [post!.timeZone] : groups.map((g) => g.zone);
   const [status, setStatus] = useState<string | null>(post?.status ?? null);
   const [checked, setChecked] = useState<GuardrailResult | null>(null);
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<NoteKey | null>(null);
+  const [kept, setKept] = useState<string | null>(null);
 
-  const set = <K extends keyof ComposeForm>(k: K, v: ComposeForm[K]) =>
+  const set = <K extends keyof ComposeForm>(k: K, v: ComposeForm[K]) => {
+    if (k === "sendAt") setTimeTouched(true);
     setForm((f) => ({ ...f, [k]: v }));
-  const submitted = status === "pending_approval";
+  };
+  const submitted = composeLocked(groups, saved);
   const locked = busy || submitted;
+  // Content is locked once every post is sent in, but the location boxes and Save stay usable while something is left to do.
+  const canAct = !busy && (!submitted || composeHasWork(groups, saved, post?.id ?? null));
   const count = counter(form.summary, maxChars);
   const badge = checked ? checkBadge(tp, checked) : null;
   const hasWarnings = (checked?.violations ?? []).some((v) => v.severity === "warn");
@@ -134,40 +159,87 @@ export function PostComposer({
     };
   }, [key, workspaceId]);
 
-  /** Create the draft, or update it once it exists; returns the saved post. */
-  async function save(): Promise<PostData | null> {
-    const timeProblem = sendTimeProblem(tp, form.sendAt, zone);
-    if (timeProblem) {
-      setError(timeProblem);
-      return null;
+  /**
+   * Create the draft (one per time zone), or update it once it exists. `posted`: the posts to submit; `kept`: zones whose
+   * post was already submitted, which keep that version (an edit here does not reach them); `notes`: drafts of zones no
+   * longer picked that were left as they are. Null on a problem.
+   */
+  async function save(): Promise<{ posted: PostData[]; kept: string[]; notes: string[] } | null> {
+    const plan = planSave(groups, saved, post?.id ?? null);
+    // A zone whose post is already submitted is not touched, so its time is not checked either.
+    for (const zone of keepInstant ? [post!.timeZone] : plan.groups.filter((g) => !g.skip).map((g) => g.zone)) {
+      const timeProblem = sendTimeProblem(tp, form.sendAt, zone);
+      if (timeProblem) {
+        setError(timeProblem);
+        return null;
+      }
     }
-    const scheduledFor = sendTimeInstant(form.sendAt, zone);
-    // An update sends null to clear a time saved earlier; a new post just has none.
-    const body = {
-      ...toContent(form),
-      language: form.language,
-      locationIds,
-      ...(scheduledFor || postId ? { scheduledFor } : {}),
-    };
-    const r = await runCall<{ post: PostData }>(() =>
-      postId
-        ? posts_updateDraft({ id: postId, ...body })
-        : posts_createDraft({ workspaceId, ...body }),
-    );
-    if ("error" in r) {
-      setError(r.error);
-      return null;
+    const next: SavedByZone = { ...saved };
+    const out: PostData[] = [];
+    const notes: string[] = [];
+    // A zone no longer picked: its draft from this compose is cancelled, only while it is still a draft (the server checks:
+    // a colleague may have submitted or approved it since), so nothing is left behind and nothing live is cancelled.
+    for (const c of plan.cancel) {
+      const r = await runCall<{ post: PostData }>(() => posts_cancel({ id: c.id, onlyIfOpen: true })).catch((e: unknown) => ({
+        error: `ERROR: ${e instanceof Error ? e.message : "the request failed"}`,
+      }));
+      const error = "error" in r ? r.error : null;
+      const after = afterCancel(next, c.zone, error);
+      if (after[c.zone]) next[c.zone] = after[c.zone]!;
+      else delete next[c.zone];
+      if (error === null) continue;
+      if (error.startsWith("CONFLICT")) notes.push(tp("comp.cancelLeft", { zone: c.zone, reason: error }));
+      else notes.push(error);
     }
-    setPostId(r.data.post.id);
-    setStatus(r.data.post.status);
-    return r.data.post;
+    for (const g of plan.groups) {
+      if (g.skip) continue;
+      const scheduledFor = keepInstant ?? sendTimeInstant(form.sendAt, g.zone);
+      // An update sends null to clear a time saved earlier; a new post just has none.
+      const body = {
+        ...toContent(form),
+        language: form.language,
+        locationIds: g.locationIds.length ? g.locationIds : locationIds,
+        ...(scheduledFor || g.id ? { scheduledFor } : {}),
+      };
+      const id = g.id;
+      const r = await runCall<{ post: PostData }>(() =>
+        id ? posts_updateDraft({ id, ...body }) : posts_createDraft({ workspaceId, ...body }),
+      );
+      if ("error" in r) {
+        setError(r.error);
+        setSaved(next);
+        return null;
+      }
+      next[g.zone] = { id: r.data.post.id, status: r.data.post.status, own: next[g.zone]?.own ?? id === null };
+      out.push(r.data.post);
+    }
+    for (const zone of Object.keys(next)) if (!groups.some((g) => g.zone === zone) && !next[zone]!.own) delete next[zone];
+    setSaved(next);
+    const first = out[0] ?? null;
+    if (first) {
+      setPostId(first.id);
+      setStatus(first.status);
+    }
+    return { posted: out, kept: plan.groups.filter((g) => g.skip).map((g) => g.zone), notes };
+  }
+
+  /** What to tell the person about zones that were not saved: never "saved" for a save that changed nothing. */
+  function keptText(r: { posted: PostData[]; kept: string[]; notes: string[] }): string | null {
+    const parts = [...r.notes];
+    if (r.kept.length) parts.unshift(r.posted.length === 0 ? tp("comp.nothingChanged") : tp("comp.keepsSubmitted", { zones: r.kept.join(", ") }));
+    return parts.length ? parts.join(" ") : null;
   }
 
   async function saveDraft() {
     setBusy(true);
     setError(null);
     setNote(null);
-    if (await save()) setNote("saved");
+    setKept(null);
+    const r = await save();
+    if (r) {
+      setKept(keptText(r));
+      if (r.posted.length > 0) setNote("saved");
+    }
     setBusy(false);
   }
 
@@ -175,18 +247,34 @@ export function PostComposer({
     setBusy(true);
     setError(null);
     setNote(null);
-    const saved = await save();
-    if (saved) {
-      const r = await runCall<{ outcome: string; post: PostData; result: GuardrailResult }>(() =>
-        posts_submit({ id: saved.id, acknowledgeWarnings: ack }),
-      );
-      if ("error" in r) setError(r.error);
-      else {
+    setKept(null);
+    const result = await save();
+    const posted = result?.posted ?? [];
+    if (result) setKept(keptText(result));
+    if (result && posted.length > 0) {
+      for (const p of posted) {
+        const r = await runCall<{ outcome: string; post: PostData; result: GuardrailResult }>(() =>
+          posts_submit({ id: p.id, acknowledgeWarnings: ack }),
+        );
+        if ("error" in r) {
+          setError(r.error);
+          break;
+        }
         setChecked(r.data.result);
-        setStatus(r.data.post.status);
-        if (r.data.outcome === "blocked") setNote("blocked");
-        else if (r.data.outcome === "needs_acknowledgement") setNote("ack");
-        else {
+        setSaved((cur) => {
+          const zone = Object.keys(cur).find((z) => cur[z]!.id === p.id);
+          return zone ? { ...cur, [zone]: { ...cur[zone]!, status: r.data.post.status } } : cur;
+        });
+        if (p === posted[0]) setStatus(r.data.post.status);
+        if (r.data.outcome === "blocked") {
+          setNote("blocked");
+          break;
+        }
+        if (r.data.outcome === "needs_acknowledgement") {
+          setNote("ack");
+          break;
+        }
+        if (p === posted[posted.length - 1]) {
           setNote("submitted");
           router.refresh();
         }
@@ -200,18 +288,34 @@ export function PostComposer({
     setBusy(true);
     setError(null);
     setNote(null);
-    const saved = await save();
-    if (saved) {
-      const r = await runCall<{ outcome: string; post: PostData; result: GuardrailResult }>(() =>
-        posts_submit({ id: saved.id, acknowledgeWarnings: ack, approveNow: true }),
-      );
-      if ("error" in r) setError(r.error);
-      else {
+    setKept(null);
+    const result = await save();
+    const posted = result?.posted ?? [];
+    if (result) setKept(keptText(result));
+    if (result && posted.length > 0) {
+      for (const p of posted) {
+        const r = await runCall<{ outcome: string; post: PostData; result: GuardrailResult }>(() =>
+          posts_submit({ id: p.id, acknowledgeWarnings: ack, approveNow: true }),
+        );
+        if ("error" in r) {
+          setError(r.error);
+          break;
+        }
         setChecked(r.data.result);
-        setStatus(r.data.post.status);
-        if (r.data.outcome === "blocked") setNote("blocked");
-        else if (r.data.outcome === "needs_acknowledgement") setNote("ack");
-        else {
+        setSaved((cur) => {
+          const zone = Object.keys(cur).find((z) => cur[z]!.id === p.id);
+          return zone ? { ...cur, [zone]: { ...cur[zone]!, status: r.data.post.status } } : cur;
+        });
+        if (p === posted[0]) setStatus(r.data.post.status);
+        if (r.data.outcome === "blocked") {
+          setNote("blocked");
+          break;
+        }
+        if (r.data.outcome === "needs_acknowledgement") {
+          setNote("ack");
+          break;
+        }
+        if (p === posted[posted.length - 1]) {
           setNote(r.data.post.status === "scheduled" ? "scheduled" : "sent");
           router.refresh();
         }
@@ -524,7 +628,7 @@ export function PostComposer({
                     type="checkbox"
                     className="size-[18px] accent-primary"
                     checked={on}
-                    disabled={locked}
+                    disabled={!canAct}
                     onChange={(e) =>
                       setLocationIds((ids) =>
                         e.target.checked ? [...ids, l.id] : ids.filter((x) => x !== l.id),
@@ -544,9 +648,13 @@ export function PostComposer({
             value={form.sendAt}
             onChange={(v) => set("sendAt", v)}
             workspaceId={workspaceId}
+            zones={zones}
+            fixLocationId={groups[0]?.locationIds[0] ?? null}
             disabled={locked}
             clearable
           />
+          {keepInstant && <span className={hint}>{tp("comp.mixedKeep")}</span>}
+          {groups.length > 1 && !keepInstant && <span className={hint}>{tp("comp.splitNote", { count: groups.length })}</span>}
           <span className={hint}>
             {tp("comp.sendTimeHint")}
           </span>
@@ -556,7 +664,7 @@ export function PostComposer({
           <button
             type="button"
             className={secondaryButtonClass}
-            disabled={locked || locationIds.length === 0}
+            disabled={!canAct || locationIds.length === 0}
             onClick={saveDraft}
           >
             {tp("comp.saveDraft")}
@@ -564,7 +672,7 @@ export function PostComposer({
           <button
             type="button"
             className={canApprove ? secondaryButtonClass : buttonClass}
-            disabled={locked || locationIds.length === 0}
+            disabled={!canAct || locationIds.length === 0}
             onClick={submit}
           >
             {tp("comp.submit")}
@@ -573,7 +681,7 @@ export function PostComposer({
             <button
               type="button"
               className={buttonClass}
-              disabled={locked || locationIds.length === 0}
+              disabled={!canAct || locationIds.length === 0}
               onClick={postNow}
             >
               {form.sendAt ? tp("comp.schedule") : tp("comp.postNow")}
@@ -592,6 +700,11 @@ export function PostComposer({
             className={`rounded-control px-3 py-2 text-sm ${NOTE_CLASS[noteShown.tone]}`}
           >
             {tp(`note.${note}`)}
+          </p>
+        )}
+        {kept && (
+          <p role="status" className="rounded-control bg-warn-bg px-3 py-2 text-sm text-warn">
+            {kept}
           </p>
         )}
         <ErrorText message={error} />

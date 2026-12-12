@@ -25,6 +25,7 @@ import {
   type ScheduleDraft,
   type Tone,
 } from "../lib/posts-lists";
+import { postWhere } from "../lib/time-format";
 import { useTimeFormat } from "./time-format-provider";
 import { SchedulePicker } from "./schedule-picker";
 import { PublishedEdit } from "./posts/published-edit";
@@ -93,7 +94,8 @@ function ScheduleForm({
 }) {
   const t = useTranslations("posts");
   const tf = useTimeFormat();
-  const zone = tf.zone(post.workspaceId);
+  const where = postWhere(post); // TZ1: the zone of the post's locations
+  const zone = tf.zone(where);
   // A time picked in Compose is kept on the draft: offer it, unless it has passed since.
   const picked = post.scheduledFor ? utcToWall(post.scheduledFor, zone) : "";
   const usable = picked !== "" && sendTimeProblem(t, picked, zone) === null;
@@ -132,7 +134,7 @@ function ScheduleForm({
     until,
     locations,
   };
-  const sentence = describeSchedule(t, draft, tf, post.workspaceId);
+  const sentence = describeSchedule(t, draft, tf, where);
 
   return (
     <fieldset className="flex flex-col gap-2 rounded-xl border border-border bg-muted p-3 text-sm">
@@ -154,6 +156,8 @@ function ScheduleForm({
           value={at}
           onChange={setAt}
           workspaceId={post.workspaceId}
+          zones={[post.timeZone]}
+          fixLocationId={post.targets[0]?.locationId ?? null}
         />
       )}
       {mode === "recurring" && (

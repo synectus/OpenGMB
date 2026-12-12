@@ -9,6 +9,13 @@
  * A country with several zones takes its most populated one unless the state/territory says better.
  * US states with two zones use the zone that covers most of the state.
  */
+/**
+ * TZ1: US states that span two time zones. The address gives one zone per state, which is wrong for part of each (El Paso in
+ * Texas, east Tennessee, west Kentucky, the Florida panhandle, north Idaho, east Oregon, ...): where the client's zone was
+ * chosen by hand, a location in one of these states gets no derived zone of its own.
+ */
+export const MULTI_ZONE_US_STATES: readonly string[] = ["TX", "TN", "KY", "FL", "ID", "OR", "ND", "SD", "NE", "KS", "IN", "MI"];
+
 export const COUNTRY_TIME_ZONE: Record<string, string> = {
   IN: "Asia/Kolkata",
   AU: "Australia/Sydney",

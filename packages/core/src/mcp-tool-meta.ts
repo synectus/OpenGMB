@@ -85,7 +85,7 @@ export const DESTRUCTIVE_ACTIONS: ReadonlySet<string> = new Set([
   "locationGroups.delete", "reviewRequests.cancel", "citations.deleteCustom", "replyTemplates.delete", "postImages.delete",
   "postTemplates.delete", "posts.cancel", "posts.cancelEdit", "geogrid.configs.delete", "geogrid.byoKey.delete", "rankings.untrack",
   "reports.definitions.delete", "reports.share.revoke", "profile.cancel", "members.remove", "members.resetTwoFactor",
-  "branding.removeLogo", "profile.changes.revert", "locations.center.clearManual", "mcp.proposals.cancel",
+  "branding.removeLogo", "profile.changes.revert", "locations.center.clearManual", "locations.timeZone.reset", "mcp.proposals.cancel",
   // Runs whatever write was proposed
   "mcp.proposals.apply",
   // Looks like a draft but reaches outside (reviewed 2026-11-12): reviewReplies.submit can auto-approve and auto-publish to Google
@@ -129,7 +129,7 @@ export const NON_DESTRUCTIVE_ACTIONS: ReadonlySet<string> = new Set([
   "geogrid.byoKey.verify", "rankings.setFavorite", "performance.backfill", "profile.propose", "profile.reject",
   "onboarding.update", "aiSwitch.update", "aiNotice.acknowledge", "branding.update", "profile.changes.accept",
   "profile.changes.dismiss", "suspension.cases.create", "suspension.cases.update", "locations.healthcheckSkip",
-  "locations.center.set", "aiVoice.update", "aiVoice.setLocation", "aiUsage.setClientCap", 
+  "locations.center.set", "locations.timeZone.set", "aiVoice.update", "aiVoice.setLocation", "aiUsage.setClientCap", 
   // SEO2: saving keywords to a list is free and additive
   "seo.lists.save",
   // SEO5: saving a site is free and additive

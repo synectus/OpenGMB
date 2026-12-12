@@ -12,8 +12,8 @@ export async function CalendarView({ ws, carry, narrow, month }: { ws?: string; 
   const tf = await getTimeFormat(carry);
   const g = calendarGrid(month, tf, ws);
   const r = await posts_calendar({
-    from: g.start.toISOString(),
-    to: g.end.toISOString(),
+    from: g.fetchFrom.toISOString(),
+    to: g.fetchTo.toISOString(),
     workspaceId: ws,
     ...narrow,
   });
