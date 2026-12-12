@@ -4,6 +4,7 @@ import { isPublicPath } from "./lib/public-paths";
 import { checkPublicLimit } from "./lib/public-limits";
 import { buildCsp } from "./lib/security-headers";
 import { PUBLIC_HOME_PATH } from "./lib/public-home";
+import { signInUrlFor } from "@opengmb/core/owner-feed";
 import { isMainHost, isProductSitePath, requestHost } from "./lib/request-host";
 import { isHostedBearerPath, shouldNoindex, stagingGate } from "./lib/site-edition";
 
@@ -31,10 +32,12 @@ export function proxy(request: NextRequest) {
     return new NextResponse("Not found", { status: 404 });
   }
   // "/" is the app home for signed-in people and the public product page for everyone else.
-  const publicHomePath = request.nextUrl.pathname === "/" && signedOut && !customHost ? PUBLIC_HOME_PATH : null;
+  // OM8: "/" with a review in the query is an email or push link to a reply card, not the product page: it goes to sign-in and comes back.
+  const deepLink = request.nextUrl.pathname === "/" && request.nextUrl.searchParams.has("review");
+  const publicHomePath = request.nextUrl.pathname === "/" && signedOut && !customHost && !deepLink ? PUBLIC_HOME_PATH : null;
   const publicHome = publicHomePath !== null;
   if (!publicHome && !isPublicPath(request.nextUrl.pathname) && signedOut) {
-    return NextResponse.redirect(new URL("/sign-in", request.url));
+    return NextResponse.redirect(new URL(signInUrlFor(request.nextUrl.pathname + request.nextUrl.search), request.url));
   }
   // FB2: the admin feedback screenshot (a route handler, hosted only) sends its own Content-Security-Policy, "default-src 'none'; sandbox".
   // The page policy below would replace it, so that one path passes through with nothing added. The route checks the platform admin itself.

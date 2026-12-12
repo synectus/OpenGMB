@@ -27,6 +27,7 @@ import { BulkReplyView } from "../../../components/reviews/bulk-reply-view";
 import { ExportDialog } from "../../../components/reviews/export-dialog";
 import { RequestsView } from "../../../components/reviews/requests-view";
 import { ReviewsTabs } from "../../../components/reviews/reviews-tabs";
+import { FocusTarget } from "../../../components/focus-target";
 import { ReplyPanel, type ReplyData, type TemplateOption } from "../../../components/reply-panel";
 import { ReplyAnyway } from "../../../components/reply-anyway";
 import { ReviewStars } from "../../../components/review-stars";
@@ -84,6 +85,8 @@ type Search = {
   sort?: string;
   cursor?: string;
   review?: string;
+  /** OM8: "reply" (from an email or push link) puts the keyboard in the reply box of the selected review. */
+  focus?: string;
   /** Team-only filter: "me" (assigned to me) or "overdue". */
   assign?: string;
   /** A5: a review topic id, and a sentiment (that topic's, or the overall one without a topic). */
@@ -980,6 +983,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
                         )}
                       />
                     )}
+                    {first(sp.focus) === "reply" && <FocusTarget selector="[data-reply-panel] textarea:not([disabled]):not([readonly])" fallback="[data-reply-panel]" />}
                     <ReplyPanel
                       key={selected.id}
                       reviewId={selected.id}

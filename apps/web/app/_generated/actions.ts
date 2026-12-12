@@ -394,6 +394,11 @@ export async function reviewReplies_list(input: unknown = {}) {
   return runAction("reviewReplies.list", input);
 }
 
+/** reviewReplies.list for up to 25 reviews in one call: for each review the caller can see, all reply revisions newest first, with the same can.* flags and review block. Reviews that do not exist or are outside the caller's workspaces are left out of items (no error), so compare reviewId. Use it to show the state of a page of reviews at once. */
+export async function reviewReplies_listMany(input: unknown = {}) {
+  return runAction("reviewReplies.listMany", input);
+}
+
 /** Approval and attention queue: replies in one status (pending_approval, blocked, failed, approved or conflict) across the workspaces the caller can see (or one workspaceId), at active locations, oldest update first. Each item carries the reply (with guardrail result and can.* flags) and the review it answers. limit 1-100 (default 25); pass nextCursor as cursor for the next page. locationIds or groupId (one of them) narrow it to those locations or that group's active locations, as in approvals.queue. */
 export async function reviewReplies_listQueue(input: unknown = {}) {
   return runAction("reviewReplies.listQueue", input);
@@ -1352,6 +1357,11 @@ export async function aiVoice_get(input: unknown = {}) {
 /** The extra AI instructions for one location (empty = none). They are added to the client's brand voice for every reply draft of that location. restricted true means replies for this location are restricted (healthcare, legal or unknown category), so the instructions are not used. maxChars is the limit. Needs review:read. */
 export async function aiVoice_getLocation(input: unknown = {}) {
   return runAction("aiVoice.getLocation", input);
+}
+
+/** aiVoice.getLocation's restricted flag for up to 50 locations in one call: for each location the caller can see, whether AI replies are restricted there (healthcare, legal or unknown category, or a HIPAA or legal workspace). A location that does not exist or is outside the caller's workspaces is left out of items (no error). Needs review:read. */
+export async function aiVoice_restrictions(input: unknown = {}) {
+  return runAction("aiVoice.restrictions", input);
 }
 
 /** Set the extra AI instructions for one location, for example 'We are a family dental practice; mention that we validate parking.' Up to 500 characters; empty clears them. They ADD to the client's brand voice (aiVoice.update) and never replace it, and they apply to every AI reply draft for that location's reviews, except where replies are restricted (a healthcare, legal or unknown-category location, or a HIPAA or legal workspace): there they are saved but NOT used (aiVoice.getLocation says restricted). Line breaks become spaces; < > [ ] ` and quote marks are refused with INVALID_INPUT. Needs review:configure (owner, admin). */

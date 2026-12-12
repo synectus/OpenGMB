@@ -1,5 +1,5 @@
 import type { AnyAction } from "../registry";
-import { aiClientCapSet, aiDraftText, aiUsageGet, aiVoiceGet, aiVoiceGetLocation, aiVoiceSetLocation, aiVoiceUpdate } from "./ai";
+import { aiClientCapSet, aiDraftText, aiUsageGet, aiVoiceGet, aiVoiceGetLocation, aiVoiceRestrictions, aiVoiceSetLocation, aiVoiceUpdate } from "./ai";
 import { aiDraftReplies, aiDraftReply } from "./aiReplies";
 import { aiDraftBusinessDescription, aiDraftServiceDescription } from "./aiDescriptions";
 import { aiDraftPost, aiDraftPostVariants, aiPostIdeas } from "./aiPosts";
@@ -74,6 +74,7 @@ export {
   reviewRepliesCreateDraft,
   reviewRepliesDeletePublished,
   reviewRepliesList,
+  reviewRepliesListMany,
   reviewRepliesListQueue,
   reviewRepliesPublish,
   reviewRepliesReject,
@@ -276,6 +277,7 @@ import {
   reviewRepliesCreateDraft,
   reviewRepliesDeletePublished,
   reviewRepliesList,
+  reviewRepliesListMany,
   reviewRepliesListQueue,
   reviewRepliesPublish,
   reviewRepliesReject,
@@ -515,6 +517,7 @@ export const actions: readonly AnyAction[] = [
   citationsCheckAll,
   reviewRepliesCheck,
   reviewRepliesList,
+  reviewRepliesListMany,
   reviewRepliesListQueue,
   reviewRepliesCreateDraft,
   reviewRepliesUpdateDraft,
@@ -707,6 +710,7 @@ export const actions: readonly AnyAction[] = [
   aiDraftPostVariants,
   aiVoiceGet,
   aiVoiceGetLocation,
+  aiVoiceRestrictions,
   aiVoiceSetLocation,
   aiVoiceUpdate,
   aiClientCapSet,
@@ -762,7 +766,7 @@ export { mcpProposalsApply, mcpProposalsCancel, mcpProposalsList } from "./mcpPr
 export { monitoringOverview } from "./monitoring";
 export { systemStatus } from "./system";
 export { searchEverything } from "./search";
-export { aiClientCapSet, aiDraftText, aiUsageGet, aiVoiceGet, aiVoiceGetLocation, aiVoiceSetLocation, aiVoiceUpdate } from "./ai";
+export { aiClientCapSet, aiDraftText, aiUsageGet, aiVoiceGet, aiVoiceGetLocation, aiVoiceRestrictions, aiVoiceSetLocation, aiVoiceUpdate } from "./ai";
 export { aiDraftReplies, aiDraftReply } from "./aiReplies";
 export { reviewsClassifyTopics, reviewsTopicTrends, reviewTopicsSetAuto, reviewTopicsStatus } from "./reviewTopics";
 export { aiDraftBusinessDescription, aiDraftServiceDescription } from "./aiDescriptions";

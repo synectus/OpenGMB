@@ -2,6 +2,7 @@ import { notifications, type Tx } from "@opengmb/db";
 import { writeAudit } from "../audit";
 import { NEGATIVE_REVIEW_MAX_STARS } from "../config/review-alerts";
 import { recipientsForLocation } from "../notifications";
+import { reviewDeepLink } from "../owner-feed";
 import { pushToUsers } from "../push";
 import type { ReviewChange } from "./upsert";
 
@@ -70,7 +71,7 @@ export async function alertNegativeReviews(
       tx,
       loc.orgId,
       created.map((r) => r.userId),
-      { kind: REVIEW_NEGATIVE_KIND, title, link },
+      { kind: REVIEW_NEGATIVE_KIND, title, link, pushLink: reviewDeepLink(c.reviewId, false) },
     );
     await writeAudit(tx, {
       orgId: loc.orgId,

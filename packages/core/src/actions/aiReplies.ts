@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { locations, profileSnapshots, replyTemplates, workspaces, type Tx } from "@opengmb/db";
 import { AccessError, authorize, type Actor } from "../actor";
@@ -50,6 +50,24 @@ export function originalReviewText(comment: string): string {
  * `restricted`: healthcare, or the legal-ethics pack, or a profile that is not general. Used by the reply prompt and by the
  * per-location instructions (not used for a restricted location).
  */
+type RestrictionLoc = { id: string; orgId: string; workspaceId?: string; primaryCategory: string | null };
+type SnapshotData = { fields?: { categories?: { primaryCategory?: { name?: unknown }; additionalCategories?: { name?: unknown }[] } | null } } | undefined;
+
+/** The pure rule, so the single and the batch lookup cannot drift apart. */
+function restrictionOf(
+  primaryCategory: string | null | undefined,
+  snapshot: unknown,
+  hipaaWorkspace: boolean,
+  settings: { packs: string[]; profile: string },
+): { healthcare: boolean; restricted: boolean } {
+  const snapCats = (snapshot as SnapshotData)?.fields?.categories;
+  const categoryIds = [primaryCategory, snapCats?.primaryCategory?.name, ...(snapCats?.additionalCategories ?? []).map((c) => c?.name)].filter(
+    (c): c is string => typeof c === "string" && c.trim() !== "",
+  );
+  const healthcare = settings.packs.includes("hipaa") || hipaaWorkspace || categoryIds.length === 0 || categoryIds.some((c) => isHealthcareCategory(c));
+  return { healthcare, restricted: healthcare || settings.packs.includes("legal_ethics") || settings.profile !== "general" };
+}
+
 export async function replyRestriction(
   tx: Tx,
   loc: { id: string; orgId: string; primaryCategory: string | null } | null,
@@ -57,8 +75,6 @@ export async function replyRestriction(
   settings: { packs: string[]; profile: string },
 ): Promise<{ healthcare: boolean; restricted: boolean }> {
   const [ws] = await tx.select({ hipaa: workspaces.hipaaCoveredEntity }).from(workspaces).where(eq(workspaces.id, workspaceId));
-  // When unsure, lock (the OM3 rule): the location's category ids are its own column plus the newest profile snapshot's primary and
-  // additional categories (the source loadBusinessFacts reads). Any healthcare id restricts; no category anywhere is unknown, which restricts too.
   const [snap] = loc
     ? await tx
         .select({ data: profileSnapshots.data })
@@ -67,13 +83,31 @@ export async function replyRestriction(
         .orderBy(desc(profileSnapshots.takenAt))
         .limit(1)
     : [];
-  const snapCats = (snap?.data as { fields?: { categories?: { primaryCategory?: { name?: unknown }; additionalCategories?: { name?: unknown }[] } | null } } | undefined)?.fields?.categories;
-  const categoryIds = [loc?.primaryCategory, snapCats?.primaryCategory?.name, ...(snapCats?.additionalCategories ?? []).map((c) => c?.name)].filter(
-    (c): c is string => typeof c === "string" && c.trim() !== "",
-  );
-  const healthcare =
-    settings.packs.includes("hipaa") || (ws?.hipaa ?? false) || categoryIds.length === 0 || categoryIds.some((c) => isHealthcareCategory(c));
-  return { healthcare, restricted: healthcare || settings.packs.includes("legal_ethics") || settings.profile !== "general" };
+  return restrictionOf(loc?.primaryCategory, snap?.data, ws?.hipaa ?? false, settings);
+}
+
+/**
+ * `replyRestriction` for many locations with a fixed number of reads: one for the workspaces' HIPAA flags, one for the newest profile
+ * snapshot of every location, and the reply settings once per workspace. Same answers as the single lookup (replyBatch.test.ts).
+ */
+export async function replyRestrictions(tx: Tx, locs: (RestrictionLoc & { workspaceId: string })[]): Promise<Map<string, { healthcare: boolean; restricted: boolean }>> {
+  const out = new Map<string, { healthcare: boolean; restricted: boolean }>();
+  if (locs.length === 0) return out;
+  const wsIds = [...new Set(locs.map((l) => l.workspaceId))];
+  const [wsRows, snaps] = await Promise.all([
+    tx.select({ id: workspaces.id, hipaa: workspaces.hipaaCoveredEntity }).from(workspaces).where(inArray(workspaces.id, wsIds)),
+    tx
+      .selectDistinctOn([profileSnapshots.locationId], { locationId: profileSnapshots.locationId, orgId: profileSnapshots.orgId, data: profileSnapshots.data })
+      .from(profileSnapshots)
+      .where(inArray(profileSnapshots.locationId, locs.map((l) => l.id)))
+      .orderBy(profileSnapshots.locationId, desc(profileSnapshots.takenAt)),
+  ]);
+  const hipaa = new Map(wsRows.map((w) => [w.id, w.hipaa]));
+  const snapOf = new Map(snaps.map((s) => [`${s.orgId}/${s.locationId}`, s.data]));
+  const settingsOf = new Map<string, { packs: string[]; profile: string }>();
+  for (const id of wsIds) settingsOf.set(id, await getWorkspaceReplySettings(tx, id));
+  for (const l of locs) out.set(l.id, restrictionOf(l.primaryCategory, snapOf.get(`${l.orgId}/${l.id}`), hipaa.get(l.workspaceId) ?? false, settingsOf.get(l.workspaceId)!));
+  return out;
 }
 
 /** The model's draft for one review, through the same metering, caps and guardrails as ai.draftText. */

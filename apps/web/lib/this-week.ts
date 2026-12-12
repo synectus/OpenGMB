@@ -1,28 +1,11 @@
 // OM5: what Home's "This week" feed shows. Pure, so the choice of cards and buttons is tested without a page.
 
-/** Cards on Home; the rest is one link away on Reviews. */
-export const FEED_CAP = 5;
 /** Reviews fetched to fill the cards: reviews.list also returns failed publishes, which Home counts in its own bucket. */
 export const FEED_FETCH = 25;
 export const WEEK_DAYS = 7;
 
-/** A review a person still has to write or finish a reply for (reply-stage TO_ANSWER_STAGES). */
-const CARD_STAGES = ["needs_reply", "draft", "blocked"] as const;
-
-/**
- * The first FEED_CAP reviews to answer. Reviews rated 1 to `negativeMax` stars come first (they are the ones most worth an answer),
- * then the rest; each group keeps the order given (newest first). `more` is true when another waits beyond them.
- */
-export function feedItems<T extends { replyStage: string; rating: number | null }>(
-  items: T[],
-  hasNextPage: boolean,
-  negativeMax: number,
-): { cards: T[]; more: boolean } {
-  const answerable = items.filter((i) => (CARD_STAGES as readonly string[]).includes(i.replyStage));
-  const low = (i: T) => i.rating !== null && i.rating <= negativeMax;
-  const ordered = [...answerable.filter(low), ...answerable.filter((i) => !low(i))];
-  return { cards: ordered.slice(0, FEED_CAP), more: ordered.length > FEED_CAP || hasNextPage };
-}
+// The choice of cards lives in core so the morning digest links to the same reviews Home shows.
+export { FEED_CAP, feedItems } from "@opengmb/core/owner-feed";
 
 /** Both fetches (all reviews to answer, and the low-rated ones alone) merged without repeats, so a low-rated review older than the newest 25 is still pinned. */
 export function mergeById<T extends { id: string }>(...lists: T[][]): T[] {

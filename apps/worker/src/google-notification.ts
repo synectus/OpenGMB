@@ -7,6 +7,7 @@ import {
   emitReviewCreated,
   googleNotificationContent,
   pushToUsers,
+  reviewDeepLink,
   GoogleApiError,
   parseReviewName,
   PROFILE_CHANGED_KIND,
@@ -200,7 +201,7 @@ export async function processGoogleNotification(
         tx,
         row.orgId,
         created.map((r) => r.userId),
-        { kind, title, link: null },
+        { kind, title, link: null, pushLink: kind === generic.kind && review?.changes[0] ? reviewDeepLink(review.changes[0].reviewId, false) : null },
       );
     }
     await writeAudit(tx, {

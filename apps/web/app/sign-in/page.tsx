@@ -6,14 +6,15 @@ import { SignInForm } from "../../components/sign-in-form";
 import { LegalLinks } from "../../components/legal/legal-links";
 import { ErrorText, linkClass } from "../../components/ui";
 import { AuthCard } from "../../components/auth-card";
+import { safeNextPath } from "@opengmb/core/owner-feed";
 import { signUpHref } from "../../lib/sign-up-entry";
 
 export default async function SignInPage({
   searchParams,
 }: {
-  searchParams: Promise<{ verified?: string; blocked?: string }>;
+  searchParams: Promise<{ verified?: string; blocked?: string; next?: string }>;
 }) {
-  const { verified, blocked } = await searchParams;
+  const { verified, blocked, next } = await searchParams;
   const t = await getTranslations("auth");
   const tShell = await getTranslations("shell");
   await connection(); // Google availability is read from runtime env, not baked in at build
@@ -32,7 +33,7 @@ export default async function SignInPage({
       {blocked === "1" ? (
         <ErrorText message={t("accountBlocked")} />
       ) : null}
-      <SignInForm googleEnabled={await currentGoogleEnabled()} />
+      <SignInForm googleEnabled={await currentGoogleEnabled()} next={safeNextPath(next)} />
       {signUpHref ? (
         <p className="text-center text-sm text-foreground">
           {t("newToApp")}{" "}

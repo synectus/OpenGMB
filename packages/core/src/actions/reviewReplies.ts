@@ -11,7 +11,7 @@ import { enqueueJob } from "../jobs";
 import { roleHasPermission } from "../permissions";
 import { guardrailPreview } from "./previewUtil";
 import { defineAction, type ActionContext } from "../registry";
-import { decodeCursor, encodeCursor, assertReviewWritable, getReviewRow, type ReviewRow } from "../reviews/queries";
+import { decodeCursor, encodeCursor, assertReviewWritable, getReviewRow, scopeConditions, type ReviewRow } from "../reviews/queries";
 import { buildGuardrailContext } from "../reviews/reply-context";
 import { REPLY_DELETE_QUEUE, REPLY_PUBLISH_QUEUE } from "../reviews/reply-jobs";
 import {
@@ -697,22 +697,39 @@ export const reviewRepliesDeletePublished = defineAction({
   },
 });
 
+const listOut = z.object({
+  revisions: z.array(replyOut),
+  review: z.object({
+    hasGoogleReply: z.boolean(),
+    openRevisionId: z.string().nullable(),
+    canDraft: z.boolean(),
+    /** The caller may approve replies, so a draft they write can be posted in one step (submit, then approve). */
+    canApprove: z.boolean(),
+    canDeletePublished: z.boolean(),
+  }),
+});
+
+/** One review's revisions and what the caller may do next. `rows` are its reply rows, newest revision first. */
+function replyListFor(actor: Actor, review: { replyComment: string | null }, rows: ReplyRow[]): z.input<typeof listOut> {
+  const open = rows.find((r) => (OPEN_STATUSES as readonly string[]).includes(r.status));
+  return {
+    revisions: rows.map((r) => toReplyOut(actor, r)),
+    review: {
+      hasGoogleReply: review.replyComment !== null,
+      openRevisionId: open?.id ?? null,
+      canDraft: roleHasPermission(actor.role, "review:draft") && !open,
+      canApprove: roleHasPermission(actor.role, "review:approve"),
+      canDeletePublished: roleHasPermission(actor.role, "review:publish") && review.replyComment !== null,
+    },
+  };
+}
+
 export const reviewRepliesList = defineAction({
   name: "reviewReplies.list",
   description:
     "All reply revisions of one review, newest revision first, with each revision's status, guardrail result and what the caller may do next (can.edit/submit/approve/reject/publish). The review block says whether the caller can start a draft (canDraft: no open revision), approve replies (canApprove: approving posts, so submit then approve posts a draft in two calls), delete the Google reply, and whether a Google reply exists. Check this after a person publishes a reply.",
   input: z.object({ reviewId: z.uuid() }),
-  output: z.object({
-    revisions: z.array(replyOut),
-    review: z.object({
-      hasGoogleReply: z.boolean(),
-      openRevisionId: z.string().nullable(),
-      canDraft: z.boolean(),
-      /** The caller may approve replies, so a draft they write can be posted in one step (submit, then approve). */
-      canApprove: z.boolean(),
-      canDeletePublished: z.boolean(),
-    }),
-  }),
+  output: listOut,
   permission: "review:read",
   kind: "read",
   async handler({ tx, actor }, input) {
@@ -722,17 +739,36 @@ export const reviewRepliesList = defineAction({
       .from(reviewReplies)
       .where(and(eq(reviewReplies.reviewId, review.id), eq(reviewReplies.orgId, actor.orgId)))
       .orderBy(desc(reviewReplies.revision));
-    const open = rows.find((r) => (OPEN_STATUSES as readonly string[]).includes(r.status));
+    return replyListFor(actor, review, rows);
+  },
+});
+
+export const reviewRepliesListMany = defineAction({
+  name: "reviewReplies.listMany",
+  description:
+    "reviewReplies.list for up to 25 reviews in one call: for each review the caller can see, all reply revisions newest first, with the same can.* flags and review block. Reviews that do not exist or are outside the caller's workspaces are left out of items (no error), so compare reviewId. Use it to show the state of a page of reviews at once.",
+  input: z.object({ reviewIds: z.array(z.uuid()).min(1).max(25) }),
+  output: z.object({ items: z.array(listOut.extend({ reviewId: z.string() })) }),
+  permission: "review:read",
+  kind: "read",
+  async handler({ tx, actor }, input) {
+    const ids = [...new Set(input.reviewIds)];
+    const found = await tx
+      .select({ id: reviews.id, workspaceId: reviews.workspaceId, replyComment: reviews.replyComment })
+      .from(reviews)
+      .innerJoin(locations, eq(locations.id, reviews.locationId))
+      .where(and(...scopeConditions(actor), inArray(reviews.id, ids)));
+    if (found.length === 0) return { items: [] };
+    const rows = await tx
+      .select()
+      .from(reviewReplies)
+      .where(and(inArray(reviewReplies.reviewId, found.map((f) => f.id)), eq(reviewReplies.orgId, actor.orgId)))
+      .orderBy(desc(reviewReplies.revision));
     return {
-      revisions: rows.map((r) => toReplyOut(actor, r)),
-      review: {
-        hasGoogleReply: review.replyComment !== null,
-        openRevisionId: open?.id ?? null,
-        canDraft: roleHasPermission(actor.role, "review:draft") && !open,
-        canApprove: roleHasPermission(actor.role, "review:approve"),
-        canDeletePublished:
-          roleHasPermission(actor.role, "review:publish") && review.replyComment !== null,
-      },
+      items: found.map((f) => {
+        authorize(actor, "review:read", { workspaceId: f.workspaceId });
+        return { reviewId: f.id, ...replyListFor(actor, f, rows.filter((r) => r.reviewId === f.id)) };
+      }),
     };
   },
 });

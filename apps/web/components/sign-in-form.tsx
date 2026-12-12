@@ -1,9 +1,9 @@
 "use client";
-/* eslint-disable @next/next/no-location-assign-relative-destination -- full page load on purpose so server components see the new session cookie */
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useState, type FormEvent } from "react";
 import { authClient } from "../lib/auth-client";
+import { NEXT_KEY } from "../lib/sign-in-next";
 import { PasswordField } from "./password-field";
 import { buttonClass, ErrorText, Field, linkClass, secondaryButtonClass } from "./ui";
 
@@ -20,7 +20,7 @@ export function OrDivider() {
 }
 
 /** Never "Sign in with Google": the smoke test finds the "Sign in" button by substring. */
-export function GoogleButton() {
+export function GoogleButton({ next = "/" }: { next?: string }) {
   const t = useTranslations("auth");
   return (
     <button
@@ -29,7 +29,7 @@ export function GoogleButton() {
       onClick={() =>
         authClient.signIn.social({
           provider: "google",
-          callbackURL: "/",
+          callbackURL: next,
           errorCallbackURL: "/sign-in",
         })
       }
@@ -39,7 +39,8 @@ export function GoogleButton() {
   );
 }
 
-export function SignInForm({ googleEnabled }: { googleEnabled: boolean }) {
+/** `next`: where to go after signing in (already checked by safeNextPath on the server); a deep link from an email or push lands here. */
+export function SignInForm({ googleEnabled, next = "/" }: { googleEnabled: boolean; next?: string }) {
   const t = useTranslations("auth");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -51,6 +52,13 @@ export function SignInForm({ googleEnabled }: { googleEnabled: boolean }) {
     const f = new FormData(e.currentTarget);
     setPending(true);
     setError(null);
+    // A 2FA challenge leaves this page for /mfa/verify, which sends the person on to the same place.
+    try {
+      if (next !== "/") sessionStorage.setItem(NEXT_KEY, next);
+      else sessionStorage.removeItem(NEXT_KEY);
+    } catch {
+      /* storage blocked: the person lands on Home after the code */
+    }
     // On a 2FA challenge the client plugin's onTwoFactorRedirect navigates to /mfa/verify.
     const { data, error } = await authClient.signIn.email({
       email: String(f.get("email")),
@@ -64,7 +72,7 @@ export function SignInForm({ googleEnabled }: { googleEnabled: boolean }) {
     // In an OAuth flow the auth client follows { redirect, url } itself (to the consent page or the app).
     if (data && "redirect" in data && data.redirect) return;
     if (data && !("twoFactorRedirect" in data && data.twoFactorRedirect)) {
-      window.location.href = "/";
+      window.location.href = next;
     }
   }
 
@@ -75,7 +83,7 @@ export function SignInForm({ googleEnabled }: { googleEnabled: boolean }) {
     if (!email) return setError(t("enterEmailFirst"));
     setError(null);
     setLinkPending(true);
-    const { error } = await authClient.signIn.magicLink({ email, callbackURL: "/" });
+    const { error } = await authClient.signIn.magicLink({ email, callbackURL: next });
     setLinkPending(false);
     if (error) return setError(error.status === 429 ? (error.message ?? t("linkFailed")) : t("linkFailed"));
     setLinkNote(t("linkSent", { email }));
@@ -119,7 +127,7 @@ export function SignInForm({ googleEnabled }: { googleEnabled: boolean }) {
       {googleEnabled ? (
         <>
           <OrDivider />
-          <GoogleButton />
+          <GoogleButton next={next} />
         </>
       ) : null}
     </div>

@@ -1,7 +1,7 @@
 import "server-only";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { AuthError, orgForHost, orgIdsOfUser, requireAuthenticatedUser } from "@opengmb/core";
+import { AuthError, orgForHost, orgIdsOfUser, requireAuthenticatedUser, signInUrlFor } from "@opengmb/core";
 import { isUserBlocked } from "@opengmb/core/account-state";
 import { touchUserActive } from "@opengmb/core/admin-capture";
 import { getAuth, getDb } from "./auth";
@@ -26,7 +26,7 @@ export async function requireUser() {
     await touchUserActive(getDb(), user.userId);
     return user;
   } catch (e) {
-    if (e instanceof AuthError) redirect(e.code === "MFA_REQUIRED" ? "/mfa/setup" : "/sign-in");
+    if (e instanceof AuthError) redirect(e.code === "MFA_REQUIRED" ? "/mfa/setup" : signInUrlFor(h.get("x-pathname") ?? "/"));
     throw e;
   }
 }

@@ -69,3 +69,22 @@ export function pickMessages<M extends Record<string, unknown>>(all: M, names: r
     }),
   ) as Partial<M>;
 }
+
+/**
+ * `only` narrows a namespace of an already picked set to some of its top-level keys, for a route that uses a small part of a large
+ * namespace (Home uses reviews.reply and reviews.violations, not the whole Reviews page copy). A key `all` lacks throws, as above.
+ */
+export function narrowMessages<M extends Record<string, unknown>>(picked: M, only: Record<string, readonly string[]>): M {
+  const out: Record<string, unknown> = { ...picked };
+  for (const [ns, keys] of Object.entries(only)) {
+    const whole = out[ns] as Record<string, unknown> | undefined;
+    if (!whole) throw new Error(`messages: "${ns}" is not in the set, so it cannot be narrowed`);
+    out[ns] = Object.fromEntries(
+      keys.map((k) => {
+        if (!(k in whole)) throw new Error(`messages: unknown key "${ns}.${k}"`);
+        return [k, whole[k]];
+      }),
+    );
+  }
+  return out as M;
+}

@@ -1,11 +1,11 @@
 "use client";
-/* eslint-disable @next/next/no-location-assign-relative-destination -- full page load on purpose so server components see the new session cookie */
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useState, type FormEvent } from "react";
 import { backupCodesLeftAction } from "../app/mfa/verify/actions";
 import { isLowBackupCodes } from "../lib/account";
 import { authClient } from "../lib/auth-client";
+import { takeNext } from "../lib/sign-in-next";
 import { buttonClass, ErrorText, Field, linkClass } from "./ui";
 
 export function MfaVerifyForm() {
@@ -31,7 +31,7 @@ export function MfaVerifyForm() {
     }
     // In an OAuth flow the auth client follows { redirect, url } itself (to the consent page or the app).
     if (data && "redirect" in data && data.redirect) return;
-    window.location.href = "/";
+    window.location.href = takeNext();
   }
 
   if (lowLeft !== null) {

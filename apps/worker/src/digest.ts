@@ -29,6 +29,7 @@ import {
   type Db,
 } from "@opengmb/db";
 import { orgIsActive } from "@opengmb/core/account-state";
+import { ownerFeedOrgs, ownerReviewRows, renderOwnerDigest, type ReviewRef } from "./owner-digest";
 
 export { DIGEST_CRON, resendSendEmail };
 
@@ -104,6 +105,22 @@ export function renderDigest(
   return { subject: name ? `${oneLine(name, 100)}: ${items.length} new ${noun}` : `OpenGMB: ${items.length} new ${noun}`, html, text };
 }
 
+const REVIEW_KINDS = ["google.new_review", "review.negative"];
+
+/** The owner email for one person, or null when no review of theirs still needs a reply (they get the usual email) or the lookup failed. */
+export async function ownerEmail(db: Db, g: { orgId: string; items: { kind: string }[]; refs: ReviewRef[] }, appUrl: string) {
+  try {
+    const rows = await ownerReviewRows(db, g.orgId, g.refs);
+    if (rows.length === 0) return null;
+    const others = new Map<string, number>();
+    for (const i of g.items) if (!REVIEW_KINDS.includes(i.kind)) others.set(i.kind, (others.get(i.kind) ?? 0) + 1);
+    return renderOwnerDigest(rows, [...others].map(([k, n]) => ({ label: KIND_LABEL[k] ?? k, n })), appUrl);
+  } catch (e) {
+    console.error("[worker] owner digest lookup failed, sending the usual digest", e);
+    return null;
+  }
+}
+
 /**
  * Daily digest. One email per (org, user) with unread notifications from the previous 24h,
  * claimed by a notification_digests row for today's date in the user's digest zone (see digestZone)
@@ -133,6 +150,10 @@ export async function runDigest(db: Db, deps: DigestDeps): Promise<{ sent: numbe
       kind: notifications.kind,
       locationName: locations.name,
       zone: workspaces.timeZone,
+      sourceType: notifications.sourceType,
+      sourceId: notifications.sourceId,
+      resourceName: googleNotifications.resourceName,
+      resourceLocationId: googleNotifications.locationId,
     })
     .from(notifications)
     .innerJoin(users, eq(users.id, notifications.userId))
@@ -163,12 +184,18 @@ export async function runDigest(db: Db, deps: DigestDeps): Promise<{ sent: numbe
       email: string;
       items: { kind: string; locationName: string | null }[];
       zones: (string | null)[];
+      /** OM8: the reviews these notifications are about (the owner email links to each). */
+      refs: ReviewRef[];
     }
   >();
   for (const r of rows) {
     const key = `${r.orgId}/${r.userId}`;
-    const g = groups.get(key) ?? { orgId: r.orgId, userId: r.userId, email: r.email, items: [], zones: [] };
+    const g = groups.get(key) ?? { orgId: r.orgId, userId: r.userId, email: r.email, items: [], zones: [], refs: [] };
     g.items.push({ kind: r.kind, locationName: r.locationName });
+    // A negative review's notification names the review (`<id>:<time>`); a new one names Google's review at its location.
+    if (r.sourceType === "review" && r.sourceId) g.refs.push({ orgId: r.orgId, reviewId: r.sourceId.split(":")[0] });
+    else if (r.kind === "google.new_review" && r.resourceName && r.resourceLocationId)
+      g.refs.push({ orgId: r.orgId, locationId: r.resourceLocationId, googleReviewName: r.resourceName });
     g.zones.push(r.zone);
     groups.set(key, g);
   }
@@ -199,6 +226,13 @@ export async function runDigest(db: Db, deps: DigestDeps): Promise<{ sent: numbe
     }
     return a;
   };
+
+  // OM8: for these organizations Home shows the owner feed, so their people get the owner email when reviews wait for a reply.
+  // A failed lookup must not stop anyone's digest: nobody gets the owner variant this run, everyone gets the usual email.
+  const ownerOrgs = await ownerFeedOrgs(db, [...new Set([...groups.values()].map((g) => g.orgId))]).catch((e) => {
+    console.error("[worker] owner digest orgs lookup failed, sending the usual digest to everyone", e);
+    return new Set<string>();
+  });
 
   let sent = 0;
   let failed = 0;
@@ -231,10 +265,11 @@ export async function runDigest(db: Db, deps: DigestDeps): Promise<{ sent: numbe
     );
     try {
       const agency = clientPairs.has(`${g.orgId}/${g.userId}`) ? await agencyFor(g.orgId) : null;
+      const owner = !agency && ownerOrgs.has(g.orgId) ? await ownerEmail(db, g, deps.appUrl) : null;
       await deps.sendEmail({
         from: agency ? agency.from : deps.from,
         to: g.email,
-        ...renderDigest(g.items, agency ? agency.url : deps.appUrl, agency ? { brand: agency.brand.brand } : undefined),
+        ...(owner ?? renderDigest(g.items, agency ? agency.url : deps.appUrl, agency ? { brand: agency.brand.brand } : undefined)),
         ...(agency?.brand.attachments ? { attachments: agency.brand.attachments } : {}),
         idempotencyKey: `digest-${g.orgId}-${g.userId}-${digestDate}`,
       });

@@ -1,10 +1,12 @@
 import Link from "next/link";
+import { reviewDeepLink } from "@opengmb/core/owner-feed";
 import { getTranslations } from "next-intl/server";
-import type { aiVoiceGetLocation, reviewsAnalytics, reviewsList, reviewRepliesList } from "@opengmb/core";
+import type { aiVoiceRestrictions, reviewsAnalytics, reviewsList, reviewRepliesListMany } from "@opengmb/core";
 import { ageText, withWs } from "../../../lib/home";
 import { scopeFilter, type Scope } from "../../../lib/scope";
 import { FEED_FETCH, aiRestrictedFrom, feedItems, mergeById, weekRange } from "../../../lib/this-week";
-import { aiVoice_getLocation, reviewReplies_list, reviews_analytics, reviews_list } from "../../../app/_generated/actions";
+import { aiVoice_restrictions, reviewReplies_listMany, reviews_analytics, reviews_list } from "../../../app/_generated/actions";
+import { GoTo } from "../../focus-target";
 import { secondaryButtonClass } from "../../ui";
 import { FeedCard } from "./review-card";
 import type { ReplyData } from "../../reply-panel";
@@ -16,7 +18,7 @@ type Handler<T extends { handler: (...a: never[]) => unknown }> = Awaited<Return
  * (when one exists) and the buttons to post, edit or skip it. `waiting` is Home's own number of reviews to answer, so it
  * matches the sidebar badge. Every read here is the one the Reviews page makes, so scope and roles are the same.
  */
-export async function ThisWeek({ scope, waiting, now, locations, negativeMax, allClear }: { scope: Scope; waiting: number; now: number; locations: number; negativeMax: number; allClear: boolean }) {
+export async function ThisWeek({ focusId, scope, waiting, now, locations, negativeMax, allClear }: { focusId?: string; scope: Scope; waiting: number; now: number; locations: number; negativeMax: number; allClear: boolean }) {
   const t = await getTranslations("home.thisWeek");
   const th = await getTranslations("home");
   const ws = scope.urlWs ?? null;
@@ -32,20 +34,21 @@ export async function ThisWeek({ scope, waiting, now, locations, negativeMax, al
   const low = lowRes.ok ? (lowRes.data as Handler<typeof reviewsList>) : null;
   const { cards, more } = feedItems(mergeById(low?.items ?? [], list?.items ?? []), list?.nextCursor != null || low?.nextCursor != null, negativeMax);
 
-  // One read per card for its reply state and what this person may do, one per location for the AI restriction (FX15).
+  // A link to a reply card (OM8): when the card is not here, Reviews opens the same review.
+  if (focusId && !cards.some((c) => c.id === focusId)) return <GoTo href={withWs(reviewDeepLink(focusId, false), ws)} />;
+
+  // One read for every card's reply state and what this person may do, one for the AI restriction of their locations (FX15).
   const replies = new Map<string, ReplyData>();
   const restricted = new Map<string, boolean>();
-  await Promise.all([
-    ...cards.map(async (c) => {
-      const r = await reviewReplies_list({ reviewId: c.id });
-      if (r.ok) replies.set(c.id, r.data as Handler<typeof reviewRepliesList>);
-    }),
-    ...[...new Set(cards.map((c) => c.location.id))].map(async (id) => {
-      const r = await aiVoice_getLocation({ locationId: id });
-      // When the answer is unknown, hide the AI button: the safe side of a healthcare or legal restriction.
-      restricted.set(id, aiRestrictedFrom(r.ok ? { ok: true, data: r.data as Handler<typeof aiVoiceGetLocation> } : { ok: false }));
-    }),
-  ]);
+  if (cards.length > 0) {
+    const [repliesRes, restrictionsRes] = await Promise.all([
+      reviewReplies_listMany({ reviewIds: cards.map((c) => c.id) }),
+      aiVoice_restrictions({ locationIds: [...new Set(cards.map((c) => c.location.id))] }),
+    ]);
+    if (repliesRes.ok) for (const i of (repliesRes.data as Handler<typeof reviewRepliesListMany>).items) replies.set(i.reviewId, i);
+    // When the answer is unknown, hide the AI button: the safe side of a healthcare or legal restriction.
+    if (restrictionsRes.ok) for (const i of (restrictionsRes.data as Handler<typeof aiVoiceRestrictions>).items) restricted.set(i.locationId, aiRestrictedFrom({ ok: true, data: i }));
+  }
   const showLocation = locations > 1;
 
   return (
@@ -82,6 +85,7 @@ export async function ThisWeek({ scope, waiting, now, locations, negativeMax, al
               }}
               reply={replies.get(c.id) ?? { revisions: [], review: { hasGoogleReply: false, openRevisionId: null, canDraft: false, canApprove: false, canDeletePublished: false } }}
               aiRestricted={restricted.get(c.location.id) ?? true}
+              focus={c.id === focusId}
             />
           ))}
         </ul>

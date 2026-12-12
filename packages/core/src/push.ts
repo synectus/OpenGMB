@@ -103,7 +103,8 @@ export async function pushToUsers(
   db: Db | Tx,
   orgId: string,
   userIds: string[],
-  n: { kind: string; title: string; link: string | null },
+  /** `pushLink` (OM8): where a tap opens, when it differs from the bell's `link`; a review alert opens that review with the reply box ready. */
+  n: { kind: string; title: string; link: string | null; pushLink?: string | null },
   env: NodeJS.ProcessEnv = integrationEnv() as NodeJS.ProcessEnv,
 ): Promise<number> {
   const config = pushConfig(env);
@@ -117,7 +118,7 @@ export async function pushToUsers(
     const webpush = (await import("web-push")).default;
     const payload: PushPayload = {
       title: n.title,
-      url: n.link ?? (n.kind === APPROVAL_REQUESTED_KIND ? "/settings/notifications" : "/reviews"),
+      url: n.pushLink ?? n.link ?? (n.kind === APPROVAL_REQUESTED_KIND ? "/settings/notifications" : "/reviews"),
       tag: n.kind,
     };
     const body = JSON.stringify(payload);

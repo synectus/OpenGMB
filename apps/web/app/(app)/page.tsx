@@ -9,13 +9,14 @@ import { actorContextFor, currentViewAs, getAuth, getDb } from "../../lib/auth";
 import { requireUser } from "../../lib/guard";
 import { resumePath } from "../../lib/sign-up-entry";
 import { HIDDEN_SETUP_STEPS } from "../../lib/nav-private";
-import { ageText, autoApproveText, reviewsNeedingYou, hiddenSteps, homeMode, moreLocationsCount, parseHomeSearch, setupSteps, syncedText, type Counts, type Queue, type TypeFilter } from "../../lib/home";
+import { ageText, autoApproveText, withWs, reviewsNeedingYou, hiddenSteps, homeMode, moreLocationsCount, parseHomeSearch, setupSteps, syncedText, type Counts, type Queue, type TypeFilter } from "../../lib/home";
 import type { AccountKind } from "@opengmb/core/owner-mode";
 import { resumeWelcome } from "../../lib/owner-import";
 import { liveStatus } from "../../lib/live-status";
 import { attentionScope, type Scope } from "../../lib/scope";
 import { currentScope, scopeData } from "../../lib/scope-server";
 import { getTimeFormat } from "../../lib/time-format-server";
+import { GoTo } from "../../components/focus-target";
 import { ClientMessages } from "../../components/client-messages";
 import { AutoApproveChipView } from "../../components/auto-approve-chip-view";
 import { AgencyHome, Tiles } from "../../components/home/agency-home";
@@ -27,18 +28,24 @@ import { FirstDraft } from "../../components/home/first-draft";
 import type { FirstDraftState } from "../../lib/first-draft-click";
 import { geogridHref } from "../../lib/rank-tracking";
 import { reviewHref } from "../../lib/search-targets";
+import { reviewDeepLink } from "@opengmb/core/owner-feed";
 import { AllClear, ConnectGoogle, GoogleAccessLostNote, HomeSkeleton, LocationNotFoundNote, NewAccount, NoLocations, QueueError, RelinkNotes, WaitingToPublish } from "../../components/home/states";
 import { PageHeader, secondaryButtonClass } from "../../components/ui";
 import { attention_counts, attention_queue, googleConnections_list, onboarding_get } from "../_generated/actions";
 
 const QUEUE_LIMIT = 50;
 
-type HomeProps = { searchParams: Promise<{ ws?: string; type?: string }> };
+type HomeProps = { searchParams: Promise<{ ws?: string; type?: string; review?: string }> };
+
+// The feed cards use the reply box and its guardrail notes from the Reviews copy, nothing else of it (lib/client-messages.test.ts checks this list).
+const HOME_REVIEW_KEYS = { reviews: ["reply", "violations"] } as const;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // The home namespaces are sent for this page only, not for the whole (app) shell.
 export default function HomePage(props: HomeProps) {
   return (
-    <ClientMessages set="home">
+    <ClientMessages set="home" only={HOME_REVIEW_KEYS}>
       <Home {...props} />
     </ClientMessages>
   );
@@ -74,13 +81,15 @@ async function Home({ searchParams }: HomeProps) {
         <TrialWelcome role={role} />
       </Suspense>
       <Suspense fallback={<HomeSkeleton />}>
-        <HomeBody scope={scope} type={type} role={role} kind={kind} />
+        <HomeBody scope={scope} type={type} role={role} kind={kind} review={sp.review && UUID.test(sp.review) ? sp.review : undefined} />
       </Suspense>
     </div>
   );
 }
 
-async function HomeBody({ scope, type, role, kind }: { scope: Scope; type: TypeFilter; role: Role; kind: AccountKind | null }) {
+// `review`: a link from the morning email or a push opens that review's reply card. When Home has no card for it (answered since, past the five
+// shown, a narrower scope, a different layout) the link goes on to the Reviews page with the review selected.
+async function HomeBody({ scope, type, role, kind, review }: { scope: Scope; type: TypeFilter; role: Role; kind: AccountKind | null; review?: string }) {
   const t = await getTranslations("home");
   const tf = await getTimeFormat(scope.urlWs ?? undefined);
   const wsId = scope.workspaceId; // the queue and counts filter by workspace only
@@ -133,6 +142,7 @@ async function HomeBody({ scope, type, role, kind }: { scope: Scope; type: TypeF
   const clients = wsId ? 1 : q.setup.workspaces;
   // OM5: owner Home leads with the This week feed, which replaces the "reviews need you" card.
   const feed = mode === "owner" && roleHasPermission(role, "review:read");
+  if (review && !feed) return <GoTo href={withWs(reviewDeepLink(review, false), ws)} />;
   // FX10: everything narrows to a group or location except the caller's own agent proposals.
   const clientWide = (scope.kind === "group" || scope.kind === "location") && q.counts.proposals > 0;
   const meta =
@@ -175,7 +185,7 @@ async function HomeBody({ scope, type, role, kind }: { scope: Scope; type: TypeF
           {q.counts.total === 0 ? <AllClear active={scope.activeLocations} synced={synced} /> : null}
           {feed ? (
             <Suspense fallback={null}>
-              <ThisWeek scope={scope} waiting={reviewsNeedingYou(q.counts)} now={now} locations={scope.activeLocations} negativeMax={q.counts.negativeMaxStars} allClear={q.counts.total === 0} />
+              <ThisWeek focusId={review} scope={scope} waiting={reviewsNeedingYou(q.counts)} now={now} locations={scope.activeLocations} negativeMax={q.counts.negativeMaxStars} allClear={q.counts.total === 0} />
             </Suspense>
           ) : null}
           <OwnerHome q={q} feed={feed} ws={ws} now={now} canDismiss={roleHasPermission(role, "google:manage")} hidden={hidden} moreLocations={moreLocationsCount(scope.activeLocations, q.locations.length)} finishHref={kind === "own_business" && (q.setup.googleConnections === 0 || q.setup.locations === 0) ? "/welcome" : undefined} />

@@ -1,11 +1,12 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { reviewReplies_list, reviewReplies_submit, reviews_setNoReply } from "../../../app/_generated/actions";
 import { actionErrorCode } from "../../../lib/failure-labels";
 import { postNow } from "../../../lib/post-now";
 import { cardActions } from "../../../lib/this-week";
+import { FocusTarget } from "../../focus-target";
 import { ProblemNotice } from "../../problem-notice";
 import { ReplyPanel, type ReplyData } from "../../reply-panel";
 import { ReviewStars } from "../../review-stars";
@@ -28,7 +29,7 @@ type Phase = "view" | "edit" | "skipped" | "posting" | "sent";
  * person (`reply.review.canDraft`, `canApprove`), never from the role. With a draft it shows the draft and Post reply;
  * with none it offers Draft with AI (not where AI replies are restricted) and Write reply, because drafting is opt-in.
  */
-export function FeedCard({ review, reply, aiRestricted }: { review: FeedReview; reply: ReplyData; aiRestricted: boolean }) {
+export function FeedCard({ review, reply, aiRestricted, focus = false }: { review: FeedReview; reply: ReplyData; aiRestricted: boolean; focus?: boolean }) {
   const t = useTranslations("home.thisWeek");
   const router = useRouter();
   const open = reply.revisions.find((r) => ["draft", "pending_approval", "approved", "blocked", "failed"].includes(r.status)) ?? null;
@@ -39,6 +40,10 @@ export function FeedCard({ review, reply, aiRestricted }: { review: FeedReview; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
+  // The editor is still making or saving a draft: closing now would reload before the draft is saved and show the card without it.
+  const [panelBusy, setPanelBusy] = useState(false);
+  // Undo asks the server for fresh numbers; until they arrive the buttons wait, or a quick second "No reply needed" is dropped by that late refresh.
+  const [refreshing, startRefresh] = useTransition();
 
   const current = data.revisions.find((r) => r.status === "draft") ?? draft;
   const act = cardActions({
@@ -110,7 +115,7 @@ export function FeedCard({ review, reply, aiRestricted }: { review: FeedReview; 
     setBusy(false);
     if (!r.ok) return setError(actionErrorCode(r.error));
     setPhase(noReply ? "skipped" : "view");
-    if (!noReply) router.refresh();
+    if (!noReply) startRefresh(() => router.refresh());
   }
 
   if (phase === "skipped") {
@@ -128,12 +133,15 @@ export function FeedCard({ review, reply, aiRestricted }: { review: FeedReview; 
   return (
     <li
       data-review-id={review.id}
-      className={`flex flex-col gap-3 rounded-panel border border-l-4 border-border bg-card p-4 shadow-card ${review.rating !== null && review.rating <= 2 ? "border-l-bad" : ""}`}
+      aria-labelledby={`reviewer-${review.id}`}
+      tabIndex={-1}
+      className={`flex flex-col gap-3 rounded-panel border border-l-4 border-border bg-card p-4 shadow-card ${review.rating !== null && review.rating <= 2 ? "border-l-bad" : ""} ${focus ? "outline-2 outline-ring" : ""}`}
     >
+      {focus && <FocusTarget selector={`[data-review-id="${review.id}"] textarea:not([disabled]):not([readonly])`} fallback={`[data-review-id="${review.id}"]`} />}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <span className="flex flex-wrap items-center gap-2">
           <ReviewStars rating={review.rating} />
-          <span className="font-medium text-foreground">{review.reviewer}</span>
+          <span id={`reviewer-${review.id}`} className="font-medium text-foreground">{review.reviewer}</span>
         </span>
         <span className="text-xs text-muted-foreground">{review.meta}</span>
       </div>
@@ -164,41 +172,52 @@ export function FeedCard({ review, reply, aiRestricted }: { review: FeedReview; 
             autoDraft={autoDraft}
             hideAi={aiRestricted}
             saveAiDraft
+            onBusy={setPanelBusy}
             onPosted={(kind) => {
               setPhase(kind === "posted" ? "posting" : "sent");
               router.refresh();
             }}
           />
-          <button type="button" className="self-start text-sm font-semibold text-muted-foreground underline underline-offset-2" onClick={() => void closeEditor()}>
+          <button
+            type="button"
+            // aria-disabled, not disabled: the keyboard focus stays on the button, and the panel's "AI working" note says why it waits.
+            aria-disabled={panelBusy}
+            aria-describedby={panelBusy ? `reply-note-${review.id}` : undefined}
+            className={`self-start text-sm font-semibold text-muted-foreground underline underline-offset-2 ${panelBusy ? "opacity-50" : ""}`}
+            onClick={() => {
+              if (!panelBusy) void closeEditor();
+            }}
+          >
             {t("close")}
           </button>
         </>
       )}
 
       {phase === "view" && (
-        <div className="flex flex-wrap items-center gap-2">
+        // OM8: on a phone the buttons stay at the bottom of the screen while the card is in view (the same bar as the profile editor's).
+        <div data-card-bar className="flex flex-wrap items-center gap-2 max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:-mx-4 max-sm:-mb-4 max-sm:rounded-b-panel max-sm:border-t max-sm:border-border max-sm:bg-card max-sm:px-4 max-sm:py-3">
           {act.primary && (
-            <button type="button" className={buttonClass} disabled={busy} onClick={() => void post()}>
+            <button type="button" className={buttonClass} disabled={busy || refreshing} onClick={() => void post()}>
               {act.primary === "post" ? t("post") : t("sendForApproval")}
             </button>
           )}
           {act.edit && (
-            <button type="button" className={secondaryButtonClass} disabled={busy} onClick={() => void openEditor(false)}>
+            <button type="button" className={secondaryButtonClass} disabled={busy || refreshing} onClick={() => void openEditor(false)}>
               {t("edit")}
             </button>
           )}
           {act.draftWithAi && (
-            <button type="button" className={buttonClass} disabled={busy} onClick={() => void openEditor(true)}>
+            <button type="button" className={buttonClass} disabled={busy || refreshing} onClick={() => void openEditor(true)}>
               {t("draftWithAi")}
             </button>
           )}
           {act.write && (
-            <button type="button" className={secondaryButtonClass} disabled={busy} onClick={() => void openEditor(false)}>
+            <button type="button" className={secondaryButtonClass} disabled={busy || refreshing} onClick={() => void openEditor(false)}>
               {t("write")}
             </button>
           )}
           {act.noReply && (
-            <button type="button" className="inline-flex min-h-(--control-h) items-center px-3 text-sm font-semibold text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-50" disabled={busy} onClick={() => void mark(true)}>
+            <button type="button" className="inline-flex min-h-(--control-h) items-center px-3 text-sm font-semibold text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-50" disabled={busy || refreshing} onClick={() => void mark(true)}>
               {t("noReply")}
             </button>
           )}

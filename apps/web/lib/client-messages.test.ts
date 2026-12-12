@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { roleHasPermission } from "@opengmb/core";
 import { describe, expect, it } from "vitest";
 import { MESSAGES } from "../messages";
-import { CLIENT_NAMESPACES, MESSAGE_SETS, pickMessages } from "../messages/client";
+import { CLIENT_NAMESPACES, MESSAGE_SETS, narrowMessages, pickMessages } from "../messages/client";
 
 const root = join(__dirname, "..");
 
@@ -112,6 +112,73 @@ describe("client message namespaces", () => {
     const page = routeFiles.find((f) => f.endsWith("(app)/reviews/page.tsx"))!;
     expect(needs(page).has("reviewsTools")).toBe(true);
     expect(MESSAGE_SETS.audit as readonly string[]).not.toContain("reviewsTools");
+  });
+
+  // OM8: Home sends two keys of the Reviews copy, not all of it. Namespaces are checked above; this checks the keys, which
+  // nothing else would: a key missing from `only` renders as raw text in the browser.
+  describe("Home sends only the Reviews keys its components read", () => {
+    const homePage = join(appDir, "(app)", "page.tsx");
+    const declared = (/HOME_REVIEW_KEYS = \{ reviews: \[([^\]]*)\]/.exec(readFileSync(homePage, "utf8"))?.[1] ?? "")
+      .split(",")
+      .map((k) => k.trim().replace(/["']/g, ""))
+      .filter(Boolean);
+    const reach = (entry: string) => {
+      const seen = new Set<string>();
+      const visit = (f: string) => {
+        if (seen.has(f)) return;
+        seen.add(f);
+        for (const m of readFileSync(f, "utf8").matchAll(/(?:from\s*|import\s*\(\s*|import\s+)["']([^"']+)["']/g)) {
+          const r = resolveImport(f, m[1]!);
+          if (r && !/\.test\./.test(r)) visit(r);
+        }
+      };
+      visit(entry);
+      return [...seen];
+    };
+    const readers = reach(homePage).filter((f) => /useTranslations\(\s*["']reviews["']\s*\)/.test(readFileSync(f, "utf8")));
+    const used = new Set<string>();
+    const dynamic: string[] = [];
+    let names = 0;
+    for (const f of readers) {
+      const src = readFileSync(f, "utf8");
+      // Whatever the translator variable is called in this file (tr, t, ...): the keys are the first argument of its calls.
+      const vars = [...src.matchAll(/\bconst\s+(\w+)\s*=\s*useTranslations\(\s*["']reviews["']\s*\)/g)].map((m) => m[1]!);
+      names += vars.length;
+      for (const v of vars) {
+        for (const m of src.matchAll(new RegExp(`\\b${v}\\(\\s*(["'\`])([^"'\`]*)\\1?`, "g"))) used.add(m[2]!.split(".")[0]!);
+        if (new RegExp(`\\b${v}\\(\\s*[^"'\`\\s]`).test(src) || new RegExp(`\\b${v}\\(\\s*\`[^\`]*\\$\\{`).test(src)) dynamic.push(relative(root, f));
+      }
+    }
+
+    it("canary: the reply box is found as a reader, and the keys are read from it", () => {
+      console.log(`Home reads reviews in: ${readers.map((f) => relative(root, f)).join(", ")}; keys ${[...used].join(", ")}; declared ${declared.join(", ")}`);
+      expect(readers.some((f) => f.endsWith("components/reply-panel.tsx"))).toBe(true);
+      expect(used.has("reply")).toBe(true);
+      expect(declared.length).toBeGreaterThan(0);
+      // Canary for the variable-name detection: a reader whose translator was not found would hide its keys.
+      expect(names).toBeGreaterThanOrEqual(readers.length);
+      expect(names).toBeGreaterThan(0);
+    });
+    it("every key read is sent, no key is read dynamically, and each exists in en, hi and es", () => {
+      expect(dynamic).toEqual([]);
+      expect([...used].filter((k) => !declared.includes(k))).toEqual([]);
+      for (const l of ["en", "hi", "es"] as const) {
+        const sent = narrowMessages(pickMessages(MESSAGES[l], MESSAGE_SETS.home), { reviews: declared });
+        expect(Object.keys(sent.reviews as object).sort()).toEqual([...declared].sort());
+      }
+    });
+    it("narrowMessages keeps only the listed keys and throws on a key or namespace that is not there", () => {
+      const all = pickMessages(MESSAGES.en, ["common", "reviews"]);
+      expect(Object.keys(narrowMessages(all, { reviews: ["reply"] }).reviews as object)).toEqual(["reply"]);
+      expect(() => narrowMessages(all, { reviews: ["nope"] })).toThrow(/unknown key "reviews.nope"/);
+      expect(() => narrowMessages(all, { missing: ["a"] })).toThrow(/not in the set/);
+    });
+    it("sends less than the whole namespace", () => {
+      const whole = JSON.stringify(pickMessages(MESSAGES.en, ["reviews"])).length;
+      const part = JSON.stringify(narrowMessages(pickMessages(MESSAGES.en, ["reviews"]), { reviews: declared })).length;
+      console.log(`reviews namespace for Home: ${part} bytes instead of ${whole}`);
+      expect(part).toBeLessThan(whole);
+    });
   });
 
   it("every <ClientMessages set> names a real set, and every set is used", () => {

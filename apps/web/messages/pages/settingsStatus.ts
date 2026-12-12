@@ -142,9 +142,9 @@ export default namespace({
       none: "No notifications yet.",
       noneBody: "New reviews, approvals and profile changes appear here.",
       older: "Older",
-      pushTitle: "Alerts on this device",
+      pushTitle: "Get alerts on this device",
       pushBody:
-        "Get an alert on this device when a new review arrives or something waits for your approval. You only get alerts about the same things the bell shows you. The alert names the location, never the review.",
+        "Get an alert on this device when a new review arrives or something waits for your approval. Tap it to open that review. You only get alerts about the same things the bell shows you. The alert names the location, never the review. On an iPhone or iPad (iOS 16.4 or later), first add OpenGMB to your Home Screen, open it from there, then turn alerts on.",
       emailTitle: "Email preferences",
       notLive: "Not live",
       emailBody: "Choosing what reaches your inbox is not live yet. The table shows what OpenGMB does today.",
@@ -172,10 +172,10 @@ export default namespace({
       unreadPrefix: "Unread: ",
       push: {
         unsupported:
-          "This browser cannot show alerts. On an iPhone or iPad, add OpenGMB to your Home Screen first, then open it from there.",
+          "This browser cannot show alerts. On an iPhone or iPad (iOS 16.4 or later), add OpenGMB to your Home Screen first, open it from there, then come back to this page.",
         blocked:
           "Alerts are blocked for OpenGMB in this browser. Allow notifications for this site in the browser settings, then reload.",
-        turnOn: "Turn on alerts on this device",
+        turnOn: "Get alerts on this device",
         turningOn: "Turning on…",
         isOn: "Alerts are on for this device.",
         turnOff: "Turn off alerts on this device",
@@ -339,9 +339,9 @@ export default namespace({
       none: "अभी कोई सूचना नहीं।",
       noneBody: "नई समीक्षाएँ, मंज़ूरियाँ और प्रोफ़ाइल बदलाव यहाँ दिखेंगे।",
       older: "पुरानी",
-      pushTitle: "इस डिवाइस पर अलर्ट",
+      pushTitle: "इस डिवाइस पर अलर्ट पाएँ",
       pushBody:
-        "नई समीक्षा आने या किसी चीज़ को आपकी मंज़ूरी का इंतज़ार होने पर इस डिवाइस पर अलर्ट पाएँ। आपको वही अलर्ट मिलते हैं जो घंटी दिखाती है। अलर्ट में स्थान का नाम होता है, समीक्षा कभी नहीं।",
+        "नई समीक्षा आने या किसी चीज़ को आपकी मंज़ूरी का इंतज़ार होने पर इस डिवाइस पर अलर्ट पाएँ। अलर्ट पर टैप करने से वह समीक्षा खुलती है। आपको वही अलर्ट मिलते हैं जो घंटी दिखाती है। अलर्ट में स्थान का नाम होता है, समीक्षा कभी नहीं। iPhone या iPad (iOS 16.4 या उससे नया) पर पहले OpenGMB को होम स्क्रीन में जोड़ें, वहीं से खोलें, फिर अलर्ट चालू करें।",
       emailTitle: "ईमेल पसंद",
       notLive: "अभी चालू नहीं",
       emailBody: "इनबॉक्स में क्या आए, यह चुनना अभी चालू नहीं है। तालिका दिखाती है कि OpenGMB आज क्या करता है।",
@@ -369,10 +369,10 @@ export default namespace({
       unreadPrefix: "अनपढ़ी: ",
       push: {
         unsupported:
-          "यह ब्राउज़र अलर्ट नहीं दिखा सकता। iPhone या iPad पर पहले OpenGMB को होम स्क्रीन में जोड़ें, फिर वहीं से खोलें।",
+          "यह ब्राउज़र अलर्ट नहीं दिखा सकता। iPhone या iPad (iOS 16.4 या उससे नया) पर पहले OpenGMB को होम स्क्रीन में जोड़ें, वहीं से खोलें, फिर इस पेज पर लौटें।",
         blocked:
           "इस ब्राउज़र में OpenGMB के अलर्ट बंद हैं। ब्राउज़र सेटिंग्स में इस साइट की सूचनाएँ चालू करें, फिर रीलोड करें।",
-        turnOn: "इस डिवाइस पर अलर्ट चालू करें",
+        turnOn: "इस डिवाइस पर अलर्ट पाएँ",
         turningOn: "चालू हो रहा है…",
         isOn: "इस डिवाइस पर अलर्ट चालू हैं।",
         turnOff: "इस डिवाइस पर अलर्ट बंद करें",
@@ -536,9 +536,9 @@ export default namespace({
       none: "Aún no hay notificaciones.",
       noneBody: "Las reseñas nuevas, aprobaciones y cambios de perfil aparecen aquí.",
       older: "Anteriores",
-      pushTitle: "Alertas en este dispositivo",
+      pushTitle: "Recibe alertas en este dispositivo",
       pushBody:
-        "Recibe una alerta en este dispositivo cuando llegue una reseña nueva o algo espere tu aprobación. Solo recibes alertas de lo mismo que te muestra la campana. La alerta nombra la ubicación, nunca la reseña.",
+        "Recibe una alerta en este dispositivo cuando llegue una reseña nueva o algo espere tu aprobación. Tócala para abrir esa reseña. Solo recibes alertas de lo mismo que te muestra la campana. La alerta nombra la ubicación, nunca la reseña. En un iPhone o iPad (iOS 16.4 o posterior), primero añade OpenGMB a la pantalla de inicio, ábrelo desde allí y luego activa las alertas.",
       emailTitle: "Preferencias de correo",
       notLive: "Aún no activo",
       emailBody: "Elegir qué llega a tu bandeja de entrada aún no está activo. La tabla muestra lo que hace OpenGMB hoy.",
@@ -566,10 +566,10 @@ export default namespace({
       unreadPrefix: "Sin leer: ",
       push: {
         unsupported:
-          "Este navegador no puede mostrar alertas. En un iPhone o iPad, añade primero OpenGMB a la pantalla de inicio y ábrelo desde allí.",
+          "Este navegador no puede mostrar alertas. En un iPhone o iPad (iOS 16.4 o posterior), añade primero OpenGMB a la pantalla de inicio, ábrelo desde allí y vuelve a esta página.",
         blocked:
           "Las alertas de OpenGMB están bloqueadas en este navegador. Permite las notificaciones de este sitio en los ajustes del navegador y recarga.",
-        turnOn: "Activar alertas en este dispositivo",
+        turnOn: "Recibe alertas en este dispositivo",
         turningOn: "Activando…",
         isOn: "Las alertas están activadas en este dispositivo.",
         turnOff: "Desactivar alertas en este dispositivo",

@@ -9,7 +9,7 @@ import {
   workspaces,
   type Tx,
 } from "@opengmb/db";
-import { AccessError, authorize, type Actor } from "../actor";
+import { AccessError, authorize, workspaceScope, type Actor } from "../actor";
 import { AI_DEFAULTS } from "../config/ai-models";
 import { isPlatformAdmin } from "../config/platform-admin";
 import { marketForTimeZone } from "../config/writing-style";
@@ -27,7 +27,7 @@ import { platformSpentMicroUsd, workspaceCapMicroUsd } from "../ai/usage";
 import { buildSystemPrompt, DRAFT_PURPOSES, getBrandVoice, LOCATION_INSTRUCTIONS_BAD_CHARS, sanitizeLocationInstructions, type BrandVoice } from "../ai/voice";
 import { AI_LOCATION_INSTRUCTIONS } from "../config/ai-location-instructions";
 import { loadLocation } from "../locationOps/access";
-import { replyRestriction } from "./aiReplies";
+import { replyRestriction, replyRestrictions } from "./aiReplies";
 import { defineAction } from "../registry";
 import { workspaceTimeZone } from "./posts";
 
@@ -236,6 +236,33 @@ export const aiVoiceGetLocation = defineAction({
   kind: "read",
   async handler({ tx, actor }, input) {
     return toLocationInstructionsOut(tx, await loadLocation(tx, actor, input.locationId, "review:read"));
+  },
+});
+
+export const aiVoiceRestrictions = defineAction({
+  name: "aiVoice.restrictions",
+  description:
+    "aiVoice.getLocation's restricted flag for up to 50 locations in one call: for each location the caller can see, whether AI replies are restricted there (healthcare, legal or unknown category, or a HIPAA or legal workspace). A location that does not exist or is outside the caller's workspaces is left out of items (no error). Needs review:read.",
+  input: z.object({ locationIds: z.array(z.uuid()).min(1).max(50) }),
+  output: z.object({ items: z.array(z.object({ locationId: z.string(), restricted: z.boolean() })) }),
+  permission: "review:read",
+  kind: "read",
+  async handler({ tx, actor }, input) {
+    // One read for the locations (the caller's workspaces only; others are left out), then the shared batch rule.
+    const scope = workspaceScope(actor);
+    const rows = await tx
+      .select({ id: locations.id, orgId: locations.orgId, workspaceId: locations.workspaceId, primaryCategory: locations.primaryCategory })
+      .from(locations)
+      .where(
+        and(
+          eq(locations.orgId, actor.orgId),
+          inArray(locations.id, [...new Set(input.locationIds)]),
+          scope === "all" ? undefined : inArray(locations.workspaceId, scope),
+        ),
+      );
+    for (const r of rows) authorize(actor, "review:read", { workspaceId: r.workspaceId });
+    const found = await replyRestrictions(tx, rows);
+    return { items: rows.map((r) => ({ locationId: r.id, restricted: found.get(r.id)!.restricted })) };
   },
 });
 
