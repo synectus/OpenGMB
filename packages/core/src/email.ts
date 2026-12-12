@@ -11,6 +11,8 @@ export type EmailMessage = {
   idempotencyKey: string;
   /** Extra mail headers, e.g. List-Unsubscribe. Resend accepts a `headers` object. */
   headers?: Record<string, string>;
+  /** Where a reply goes (Resend `reply_to`). */
+  replyTo?: string;
   /** Inline images, referenced in the html as `cid:<contentId>`. `content` is base64. */
   attachments?: { filename: string; content: string; contentType: string; contentId: string }[];
 };
@@ -19,9 +21,10 @@ export type SendEmail = (msg: EmailMessage) => Promise<void>;
 /** Resend REST API: https://resend.com/docs/api-reference/emails/send-email */
 export function resendSendEmail(apiKey: string): SendEmail {
   return async (msg) => {
-    const { idempotencyKey, attachments, ...rest } = msg;
+    const { idempotencyKey, attachments, replyTo, ...rest } = msg;
     const body = {
       ...rest,
+      ...(replyTo ? { reply_to: replyTo } : {}),
       ...(attachments
         ? {
             attachments: attachments.map((a) => ({
@@ -212,6 +215,8 @@ function logoImg(brand: EmailBrand): string {
 export type EmailBlock =
   /** A bullet list, with an optional lead-in line. */
   | { list: string[]; label?: string }
+  /** A bullet list where each item is a line of text followed by its link (a link that is not http(s) is left as text only). */
+  | { links: Array<{ text: string; url: string }>; label?: string }
   /** Compact lines, one per row, tight spacing. */
   | { lines: string[] }
   /** Preformatted text: line breaks and spaces kept, no monospace. */
@@ -255,6 +260,14 @@ export function renderBrandedEmail(brand: EmailBrand, content: EmailContent) {
         (b.label ? p(b.label) : "") +
         `<ul class="ink" style="margin:0 0 16px;padding:0 0 0 22px;${body("16px/24px")}">` +
         b.list.map((i) => `<li style="margin:0 0 4px;${WRAP}">${e(i)}</li>`).join("") +
+        `</ul>`
+      );
+    }
+    if ("links" in b) {
+      return (
+        (b.label ? p(b.label) : "") +
+        `<ul class="ink" style="margin:0 0 16px;padding:0 0 0 22px;${body("16px/24px")}">` +
+        b.links.map((i) => `<li style="margin:0 0 8px;${WRAP}">${e(i.text)}${isHttpUrl(i.url) ? ` <a class="lnk" href="${e(i.url)}" style="${linkStyle}word-break:break-all">${e(i.url)}</a>` : ""}</li>`).join("") +
         `</ul>`
       );
     }
@@ -326,7 +339,13 @@ export function renderBrandedEmail(brand: EmailBrand, content: EmailContent) {
     `</td></tr></table></body></html>`;
 
   const bulletsOrLines = (b: EmailBlock): string[] =>
-    "list" in b ? [...(b.label ? [b.label] : []), ...b.list.map((i) => `- ${i}`)] : "lines" in b ? b.lines : [b.pre];
+    "list" in b
+      ? [...(b.label ? [b.label] : []), ...b.list.map((i) => `- ${i}`)]
+      : "links" in b
+        ? ["", ...(b.label ? [b.label] : []), ...b.links.map((i) => `- ${i.text} ${i.url}`), ""]
+        : "lines" in b
+          ? b.lines
+          : [b.pre];
   const text = [
     content.heading,
     "",

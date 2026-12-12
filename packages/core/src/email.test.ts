@@ -149,6 +149,18 @@ describe("renderBrandedEmail: blocks, footer, text part", () => {
       expect(text, s).toContain(s);
     }
   });
+  it("a links block renders each item as text and its http(s) link, escaped, and a bulleted line with the URL in the text part", () => {
+    const r = renderBrandedEmail(PLATFORM_EMAIL_BRAND, {
+      heading: "Head",
+      paragraphs: [],
+      blocks: [{ label: "Try:", links: [{ text: "A <b>thing</b>: it helps", url: "https://app.example.test/x?a=1&b=2" }, { text: "Bad link", url: "javascript:alert(1)" }] }],
+    });
+    expect(r.html).toContain("A &lt;b&gt;thing&lt;/b&gt;: it helps <a ");
+    expect(r.html).toContain('href="https://app.example.test/x?a=1&amp;b=2"');
+    expect(r.html).not.toContain("javascript:");
+    expect(r.html.match(/<li /g)?.length).toBe(2);
+    expect(r.text).toContain("Try:\n- A <b>thing</b>: it helps https://app.example.test/x?a=1&b=2\n- Bad link javascript:alert(1)");
+  });
   it("ends platform mail with the sender line and the app link when BETTER_AUTH_URL is http(s)", () => {
     const prev = process.env.BETTER_AUTH_URL;
     try {
@@ -347,5 +359,22 @@ describe("Resend failures are counted (OBS1)", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
     await resendSendEmail("re_test")(msg);
     expect(providerSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("Resend Reply-To", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const msg = { from: "a@x.test", to: "b@x.test", subject: "s", html: "h", text: "t", idempotencyKey: "k" };
+  const bodyOf = async (m: Parameters<ReturnType<typeof resendSendEmail>>[0]) => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await resendSendEmail("re_test")(m);
+    return JSON.parse((fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body) as Record<string, unknown>;
+  };
+  it("replyTo is sent as Resend's reply_to, and is absent when not set", async () => {
+    const withReply = await bodyOf({ ...msg, replyTo: "info@example.test" });
+    expect(withReply.reply_to).toBe("info@example.test");
+    expect(withReply).not.toHaveProperty("replyTo");
+    expect(await bodyOf(msg)).not.toHaveProperty("reply_to");
   });
 });
