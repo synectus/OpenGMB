@@ -31,14 +31,28 @@ const exp = (o: Awaited<ReturnType<typeof seed>>, input: Record<string, unknown>
   executeAction(db, o.owner, "reviews.export", input) as Promise<Out>;
 
 describe("reviews.export columns", () => {
-  it("without columns keeps the nine default columns, reviewer included", async () => {
+  it("without columns keeps every default column, reviewer included", async () => {
     const o = await seed();
     const { csv } = await exp(o);
     const header = csv.replace("﻿", "").split("\r\n")[0];
     expect(header).toBe(
-      "Review date (UTC),Location,Stars,Reviewer,Review,Reply,Reply date (UTC),Google reply state,Needs reply",
+      "Review date (UTC),Location,Stars,Reviewer,Review,Reply,Reply date (UTC),Google reply state,Needs reply,Removed from Google (UTC)",
     );
     expect(csv).toContain("Pat Reviewer");
+  });
+
+  it("FX16: the export keeps a review Google no longer has, with its removal time; needs reply says no", async () => {
+    const o = await seed();
+    const goneAt = new Date("2026-12-01T08:00:00Z");
+    await db.update(reviews).set({ goneAt }).where(eq(reviews.orgId, o.orgId));
+    const { csv, rowCount } = await exp(o);
+    expect(rowCount).toBe(1);
+    const row = csv.replace("\uFEFF", "").split("\r\n")[1]!;
+    expect(row).toContain("Pat Reviewer");
+    expect(row.endsWith(",no,2026-12-01T08:00:00.000Z")).toBe(true);
+    // A list never shows it.
+    const list = (await executeAction(db, o.owner, "reviews.list", { limit: 100 })) as { items: unknown[] };
+    expect(list.items).toHaveLength(0);
   });
 
   it("with columns emits only those, in canonical order, and leaves text and names out", async () => {

@@ -1,6 +1,7 @@
 // Pure helpers for scripts/gate.mjs. Counts come from JSON reports parsed with JSON.parse, never
 // from text matching, and a count of zero is an error: silence is never a pass.
 import { existsSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 
@@ -74,6 +75,32 @@ export function dbUrlFor(url, dbName) {
   const u = new URL(url);
   u.pathname = `/${dbName}`;
   return u.toString();
+}
+
+/**
+ * FX16: the pnpm arguments that migrate the gate's e2e database before Playwright starts its web servers (the mcp server reads
+ * its settings table at startup, before e2e/global-setup would migrate). Refuses any database but the exact e2e database the gate created, and any host but localhost.
+ */
+export function gateMigrateArgs(url, expectedDb) {
+  const u = new URL(url);
+  const name = decodeURIComponent(u.pathname.slice(1));
+  if (!/^syngmb_gate_\d+_e2e$/.test(name) || name !== expectedDb) {
+    throw new Error(`refusing to migrate ${name || "(no database)"}: not the gate's own e2e database (${expectedDb})`);
+  }
+  if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(u.hostname)) throw new Error(`refusing to migrate a database on ${u.hostname}: the gate only uses the local Postgres`);
+  return ["--filter", "@opengmb/db", "exec", "tsx", "src/migrate-cli.ts", url];
+}
+
+/**
+ * FX16: the environment every gate child process gets. The gate never reads a .env file (a developer's root .env may hold real
+ * keys, and the old gate merged all of it into the test runs). It starts from the process environment, drops DATABASE_URL (nothing
+ * may reach a real database by accident) and replaces the three secrets with fresh throwaway values.
+ */
+export function gateChildEnv(processEnv, secret = () => randomBytes(32).toString("base64")) {
+  const env = { ...processEnv };
+  delete env.DATABASE_URL;
+  for (const k of ["BETTER_AUTH_SECRET", "ENCRYPTION_KEY", "AUDIT_CHECKPOINT_KEY"]) env[k] = secret();
+  return env;
 }
 
 /** .env in dir, else in the main worktree (worktrees have no .env of their own). */

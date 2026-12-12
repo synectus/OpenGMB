@@ -95,7 +95,8 @@ export const OPEN_REPLY_STATUSES = ["draft", "pending_approval", "approved", "bl
 /** `stage` (replyStageSql, or stageSqlWithOpen(...)) is one of `stages`. */
 export const stageIn = (stage: SQL, stages: readonly ReplyStage[]) =>
   sql`(${stage} in (${sql.join(stages.map((s) => sql`${s}`), sql`, `)}))`;
-const inStages = (stages: readonly ReplyStage[]) => stageIn(replyStageSql, stages);
+// FX16: a review Google no longer has (gone_at) is in no stage a person has to act on.
+const inStages = (stages: readonly ReplyStage[]) => sql`(${reviews.goneAt} is null and ${stageIn(replyStageSql, stages)})`;
 
 /** Reviews a person has to act on: write, finish, fix or retry a reply. */
 export const needsYouSql = inStages(NEEDS_YOU_STAGES);

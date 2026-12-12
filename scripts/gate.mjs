@@ -14,12 +14,12 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseEnv } from "node:util";
 import {
   dbUrlFor,
   docsOnlyDecision,
-  findEnvFile,
   findReportLine,
+  gateChildEnv,
+  gateMigrateArgs,
   parsePlaywrightJson,
   parseVitestJson,
   requirePositive,
@@ -79,15 +79,13 @@ if (full) {
   log(decision.reason);
 }
 
-// 1. Environment: DATABASE_URL_TEST from .env (cwd, else the main worktree).
-const envFile = findEnvFile(root);
-const fileEnv = envFile ? parseEnv(readFileSync(envFile, "utf8")) : {};
-const baseUrl = process.env.DATABASE_URL_TEST ?? fileEnv.DATABASE_URL_TEST;
-if (!baseUrl) fail("DATABASE_URL_TEST is not set in the environment or in .env");
-log(`env from ${envFile ?? "process environment"} (values not printed)`);
+// 1. Environment: DATABASE_URL_TEST comes from the process environment only. The gate never reads a .env file (FX16: it used to
+// merge a developer's root .env, which may hold real keys, into every test run).
+const baseUrl = process.env.DATABASE_URL_TEST;
+if (!baseUrl) fail("DATABASE_URL_TEST is not set in the environment (the gate does not read .env files)");
+log("env from the process environment only (no .env file is read; secrets are throwaway)");
 // DATABASE_URL is deliberately dropped: nothing in the gate may reach a real database by accident.
-const childEnvBase = { ...fileEnv, ...process.env };
-delete childEnvBase.DATABASE_URL;
+const childEnvBase = gateChildEnv(process.env);
 
 // 2. The e2e lock (shared with other agents), held for the whole run. It is taken BEFORE the port
 // check: waiting for another gate-aware run is correct, and ports still busy once we hold the lock
@@ -224,6 +222,8 @@ try {
       DATABASE_URL_TEST: dbUrlFor(baseUrl, e2eDb),
       PLAYWRIGHT_JSON_OUTPUT_NAME: out,
     };
+    // FX16: Playwright starts the web and mcp servers BEFORE e2e/global-setup migrates, and the mcp server needs the tables at startup.
+    if (!run("pnpm", gateMigrateArgs(env.DATABASE_URL_TEST, e2eDb), { ...env, OPENGMB_GATE: "1" })) throw new Error("migrating the gate e2e database failed");
     const ok = run("pnpm", ["--filter", "@opengmb/web", "exec", "playwright", "test", "--reporter=json"], env);
     if (!existsSync(out)) throw new Error("playwright wrote no JSON report");
     const { tests, failed, skipped } = parsePlaywrightJson(readFileSync(out, "utf8"));

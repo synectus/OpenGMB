@@ -1,4 +1,4 @@
-import { and, desc, eq, exists, inArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { locationGroupMembers, locations, postTargets, posts, reviews } from "@opengmb/db";
@@ -108,6 +108,7 @@ export const searchEverything = defineAction({
               scope === "all" ? undefined : inArray(reviews.workspaceId, scope),
               input.workspaceId ? eq(reviews.workspaceId, input.workspaceId) : undefined,
               ...locFilter(reviews.locationId),
+              isNull(reviews.goneAt), // FX16
               sql`(${like(reviews.comment)} or (not ${reviews.reviewerIsAnonymous} and ${like(reviews.reviewerDisplayName)}))`,
             ),
           )

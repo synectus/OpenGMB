@@ -56,13 +56,13 @@ export async function locationPageData(db: Db, slug: string): Promise<PublicLoca
   const [agg] = await db
     .select({ n: sql<number>`count(${reviews.starRating})::int`, avg: sql<string | null>`avg(${reviews.starRating})` })
     .from(reviews)
-    .where(eq(reviews.locationId, loc.id));
+    .where(and(eq(reviews.locationId, loc.id), isNull(reviews.goneAt))); // FX16: Google no longer shows a gone review
   const shown = noText
     ? []
     : await db
         .select({ rating: reviews.starRating, comment: reviews.comment, reviewer: reviews.reviewerDisplayName, anon: reviews.reviewerIsAnonymous })
         .from(reviews)
-        .where(and(eq(reviews.locationId, loc.id), gte(reviews.starRating, minRating), isNotNull(reviews.comment), ne(reviews.comment, "")))
+        .where(and(eq(reviews.locationId, loc.id), isNull(reviews.goneAt), gte(reviews.starRating, minRating), isNotNull(reviews.comment), ne(reviews.comment, "")))
         .orderBy(desc(reviews.createTime))
         .limit(PAGE_MAX_REVIEWS);
 

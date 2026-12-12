@@ -1,4 +1,4 @@
-import { and, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { reviews } from "@opengmb/db";
 import { addDays, addMonths, monthOf, monthStart, monthsBetween, previousRange, type DayRange } from "../performance/dates";
 import type { Reader } from "../performance/queries";
@@ -39,6 +39,7 @@ const start = (day: string) => new Date(`${day}T00:00:00Z`);
 const inRange = (ids: string[], r: DayRange) =>
   and(
     inArray(reviews.locationId, ids),
+    isNull(reviews.goneAt), // FX16: Google no longer shows a gone review
     gte(reviews.createTime, start(r.from)),
     lt(reviews.createTime, start(addDays(r.to, 1))),
   );

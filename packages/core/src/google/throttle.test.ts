@@ -263,6 +263,19 @@ describe("throttled client: provider failures are counted (OBS1)", () => {
     expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "token_refresh", status: 400, payer: "customer" });
   });
 
+  it("FX16: a 404 on a question that expects it (is this review gone?) is not a provider failure; an unexpected 404 still is", async () => {
+    const { mock, g } = build();
+    mock.failNext(1, () => new GoogleApiError(404, {}), "getReview");
+    await g.getReview("accounts/1/locations/2/reviews/3", { expectNotFound: true }).catch(() => {});
+    expect(spy).not.toHaveBeenCalled();
+    mock.failNext(1, () => new GoogleApiError(404, {}), "getReview");
+    await g.getReview("accounts/1/locations/2/reviews/3").catch(() => {});
+    expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "api", status: 404, payer: "customer" });
+    mock.failNext(1, () => new GoogleApiError(403, {}), "getReview");
+    await g.getReview("accounts/1/locations/2/reviews/3", { expectNotFound: true }).catch(() => {});
+    expect(spy).toHaveBeenCalledWith({ provider: "google", operation: "api", status: 403, payer: "customer" });
+  });
+
   it("a 403 on a call is the customer's connection", async () => {
     const { mock, g } = build();
     mock.failNext(1, () => new GoogleApiError(403, {}));

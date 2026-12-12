@@ -162,7 +162,7 @@ function listFilters(input: z.infer<typeof exportInput>): ReviewFilters {
 export const reviewsExport = defineAction({
   name: "reviews.export",
   description:
-    "Export reviews as a CSV spreadsheet (UTF-8 with BOM, CRLF lines), newest first unless sort says otherwise, with the same filters, search (q), sort and visibility as reviews.list (workspaceId, locationIds, groupId, ratings, replied, from, to, q, sort; no paging). Columns: review date (UTC), location, stars, reviewer (Anonymous when hidden), review text, reply text, reply date, Google reply state, needs reply (yes/no, the same rule as the replied=false filter). Optional columns picks which columns to write (date, location, stars, reviewer, review, reply, replyDate, replyState, needsReply); they are written in that order; omitted means all nine. Leave out reviewer and review to export counts and ratings only. Capped at a fixed row maximum: truncated is true when more matched, so narrow the filters. Review text can contain patient details: the export is audited (reviews.exported) with filters and row count only, never the text.",
+    "Export reviews as a CSV spreadsheet (UTF-8 with BOM, CRLF lines), newest first unless sort says otherwise, with the same filters, search (q), sort and visibility as reviews.list (workspaceId, locationIds, groupId, ratings, replied, from, to, q, sort; no paging). Columns: review date (UTC), location, stars, reviewer (Anonymous when hidden), review text, reply text, reply date, Google reply state, needs reply (yes/no, the same rule as the replied=false filter, always no for a removed review), removed from Google (UTC; empty unless Google no longer has the review: removed reviews stay in the export as history). Optional columns picks which columns to write (date, location, stars, reviewer, review, reply, replyDate, replyState, needsReply, goneAt); they are written in that order; omitted means all ten. Leave out reviewer and review to export counts and ratings only. Capped at a fixed row maximum: truncated is true when more matched, so narrow the filters. Review text can contain patient details: the export is audited (reviews.exported) with filters and row count only, never the text.",
   input: exportInput,
   output: z.object({
     filename: z.string(),
@@ -175,7 +175,8 @@ export const reviewsExport = defineAction({
   kind: "read",
   async handler({ tx, actor, audit }, input) {
     const max = REVIEWS_CONFIG.exportMaxRows;
-    const rows = await queryReviews(tx, actor, listFilters(input), { limit: max + 1, sort: input.sort });
+    // FX16: the export keeps reviews Google no longer has (history), with the goneAt column; queues and lists never show them.
+    const rows = await queryReviews(tx, actor, { ...listFilters(input), includeGone: true }, { limit: max + 1, sort: input.sort });
     const truncated = rows.length > max;
     const page = truncated ? rows.slice(0, max) : rows;
     await audit({

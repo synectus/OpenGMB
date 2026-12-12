@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { healthcheckSkips, locations, reviews, searchKeywordsMonthly, users, type Db } from "@opengmb/db";
 import { authorize } from "../actor";
@@ -92,7 +92,7 @@ async function reviewStats(db: Db, locationId: string, now: Date): Promise<Healt
       newInWindow: sql<number>`(count(*) filter (where ${reviews.createTime} >= ${since}::timestamptz))::int`,
     })
     .from(reviews)
-    .where(eq(reviews.locationId, locationId));
+    .where(and(eq(reviews.locationId, locationId), isNull(reviews.goneAt))); // FX16: Google no longer shows a gone review
   return {
     total: r!.total,
     avgRating: r!.avg === null ? null : Number(r!.avg),

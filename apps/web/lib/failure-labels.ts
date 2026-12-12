@@ -76,6 +76,8 @@ const CODES: Record<string, Row> = {
   unexpected_error: row("somethingWrong", "retry"),
   google_rate_limited: row("rateLimited", "retry"),
   review_missing: row("reviewMissing", "remove_from_queue"),
+  // FX16: Google confirmed the review itself is gone; the revision is closed, so there is nothing to retry or remove.
+  review_gone: row("reviewRemoved", null),
   google_access_lost: row("accessLost", "reconnect_google"),
   google_location_not_found: row("profileNotFound", "relink_location"),
   google_fetch_failed: row("fetchFailed", "retry"),
@@ -154,7 +156,11 @@ export function failureProblem(code: string, ctx?: ProblemContext): Problem {
 
 /** The code to show for a refused action: CONFLICT "already being posted" has its own sentence, any other error keeps its code. */
 export const actionErrorCode = (e: { code: string; message: string }): string =>
-  e.code === "CONFLICT" && /already being posted/i.test(e.message) ? "already_posting" : e.code;
+  e.code === "CONFLICT" && /already being posted/i.test(e.message)
+    ? "already_posting"
+    : e.code === "CONFLICT" && /removed from Google/i.test(e.message)
+      ? "review_gone" // FX16
+      : e.code;
 
 /** Core's own action error codes: their own message is more exact than the generic sentence, so lists that have one keep it. */
 export const isActionCode = (code: string): boolean => /^[A-Z_]+$/.test(code) && code in CODES;

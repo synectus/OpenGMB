@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
 import {
   locations,
   postEdits,
@@ -135,6 +135,7 @@ export const replyWhere = (actor: Actor, scope: Scope, ws?: string, locationIds?
     // is pending approval, so the row itself is the pending one. Match that row only: matching every row of a
     // review that has a pending one also caught its published reply, so a pending edit counted twice (F9).
     eq(reviewReplies.status, "pending_approval"),
+    isNull(reviews.goneAt), // FX16: a review Google no longer has cannot take a reply
     scope === "all" ? undefined : inArray(reviewReplies.workspaceId, scope),
     ws ? eq(reviewReplies.workspaceId, ws) : undefined,
     locationIds ? inArray(reviews.locationId, locationIds) : undefined,

@@ -30,20 +30,22 @@ export const OPEN_STATUSES = [
  *                       | published | failed | blocked (publish job; guardrails run again)
  *                       | conflict (publish job found Google's reply changed since the draft)
  *   failed           -> approved (publish retry) | draft (sent back: it leaves the failed list, e.g. the review no longer exists on Google; reviewReplies.reject)
+ *   any open status  -> review_gone (FX16: Google confirmed the review itself is gone; every open revision is closed; terminal, not an open status)
  *   published        -> superseded (a newer revision published) | deleted (Google reply removed)
  *   conflict         -> (terminal, NOT an open status: resolve by opening a new revision, which
  *                       snapshots Google's current reply as its base)
  */
 export const TRANSITIONS: Record<ReplyStatus, readonly ReplyStatus[]> = {
-  draft: ["blocked", "pending_approval", "approved"],
-  blocked: ["draft"],
-  pending_approval: ["approved", "draft"],
-  approved: ["published", "failed", "blocked", "conflict", "draft"],
-  failed: ["approved", "draft"],
+  draft: ["blocked", "pending_approval", "approved", "review_gone"],
+  blocked: ["draft", "review_gone"],
+  pending_approval: ["approved", "draft", "review_gone"],
+  approved: ["published", "failed", "blocked", "conflict", "draft", "review_gone"],
+  failed: ["approved", "draft", "review_gone"],
   published: ["superseded", "deleted"],
   superseded: [],
   deleted: [],
   conflict: [],
+  review_gone: [],
 };
 
 /**

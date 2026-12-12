@@ -69,7 +69,7 @@ function Entry({ t, e, ws, wsId, tf }: { t: T; e: CalendarEntry; ws?: string; ws
         </span>
       </>
     );
-    const cls = `flex items-center gap-1 rounded px-1 py-0.5 text-xs ${KIND_CLASS.google}`;
+    const cls = `flex min-h-6 items-center gap-1 rounded px-1 py-0.5 text-xs ${KIND_CLASS.google}`;
     return e.searchUrl ? (
       <a href={e.searchUrl} target="_blank" rel="noreferrer" aria-label={aria} title={aria} className={cls}>
         {body}
@@ -85,7 +85,7 @@ function Entry({ t, e, ws, wsId, tf }: { t: T; e: CalendarEntry; ws?: string; ws
       href={postsHref({ view: "list", ws, post: e.postId })}
       aria-label={aria}
       title={aria}
-      className={`flex items-center gap-1 rounded px-1 py-0.5 text-xs ${KIND_CLASS[e.kind]}`}
+      className={`flex min-h-6 items-center gap-1 rounded px-1 py-0.5 text-xs ${KIND_CLASS[e.kind]}`}
     >
       <span aria-hidden>{KIND[e.kind].glyph}</span>
       <span className="truncate font-medium">
@@ -188,7 +188,7 @@ export function PostCalendar({
                   ))}
                   {d.rest.length > 0 && (
                     <details className="flex flex-col gap-1">
-                      <summary className="cursor-pointer text-xs font-semibold text-brand-text">
+                      <summary className="min-h-6 cursor-pointer py-1 text-xs font-semibold text-brand-text">
                         {t("cal.more", { count: d.rest.length })}
                       </summary>
                       <div className="mt-1 flex flex-col gap-1">

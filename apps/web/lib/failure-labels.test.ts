@@ -44,6 +44,7 @@ describe("lowercase stored codes keep their specific sentence; only uppercase co
   it("a refused publish or send-back keeps its own meaning", () => {
     expect(actionErrorCode({ code: "CONFLICT", message: "This reply is already being posted" })).toBe("already_posting");
     expect(actionErrorCode({ code: "CONFLICT", message: "Reply changed while it was being updated" })).toBe("CONFLICT");
+    expect(actionErrorCode({ code: "CONFLICT", message: "This review was removed from Google, so nothing can be written for it." })).toBe("review_gone"); // FX16
     expect(actionErrorCode({ code: "FORBIDDEN", message: "x" })).toBe("FORBIDDEN");
     expect(failureSentence("already_posting")).toBe("This reply is already being posted. Give it a minute.");
   });

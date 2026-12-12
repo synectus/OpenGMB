@@ -143,6 +143,7 @@ export async function processArrivalDraft(db: Db, reviewId: string): Promise<Arr
     // The person who switched it on must still hold review:draft for this client (removed or demoted: it stops).
     const review = roleHasPermission(actor.role, "review:draft") ? await getReviewRow(tx, actor, reviewId) : null;
     if (!review) return finish("skipped_no_actor");
+    if (review.goneAt) return finish("skipped_not_needed"); // FX16: Google no longer has it: no AI call
     if (review.replyStage !== "needs_reply") return finish("skipped_not_needed");
     if (!getAiModel(await aiEnvFresh())) return finish("skipped_ai_unavailable");
     if (!(await aiEnabledForOrg(tx, r.orgId))) return finish("skipped_ai_unavailable", null, { reason: "account_switch_off" });

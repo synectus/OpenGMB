@@ -38,7 +38,7 @@ import { reportProviderFailure } from "../monitoring/provider-failures";
 import { googleFailure } from "./failure";
 import { recordGoogleOutcome } from "../status-history/samples";
 import { reportLimitEvent } from "../limits/alerts";
-import { GoogleApiError, GoogleOrgLimitError, GoogleRateLimitError, GoogleRetriesExhaustedError } from "./errors";
+import { GoogleApiError, GoogleTokenRefreshError, GoogleOrgLimitError, GoogleRateLimitError, GoogleRetriesExhaustedError } from "./errors";
 import {
   LOCATION_EDIT_LIMIT,
   PostgresRateLimiter,
@@ -114,11 +114,16 @@ export class ThrottledGoogleClient {
    * ST1: counts the FINAL outcome of one logical call for the status page (live mode only): once, after retries,
    * not per attempt. Our own limits and other non-Google errors are not counted. The counting never throws into the call.
    */
-  private async run<T>(buckets: Bucket[], call: () => Promise<T>): Promise<T> {
+  private async run<T>(buckets: Bucket[], call: () => Promise<T>, opts: { expectNotFound?: boolean } = {}): Promise<T> {
     let result: T;
     try {
       result = await this.attempts(buckets, call);
     } catch (e) {
+      // FX16: the caller asked a question whose answer may be "not found" (is this review gone?): Google answered, so it is neither a failed call nor a provider failure.
+      if (opts.expectNotFound && e instanceof GoogleApiError && !(e instanceof GoogleTokenRefreshError) && e.status === 404) {
+        this.noteOutcome("ok");
+        throw e;
+      }
       // 429 retries used up: Google answered every time.
       const outcome = googleOutcome(e instanceof GoogleRetriesExhaustedError ? e.cause : e);
       if (outcome) this.noteOutcome(outcome);
@@ -226,8 +231,8 @@ export class ThrottledGoogleClient {
     );
   }
 
-  getReview(reviewName: string): Promise<GoogleReview> {
-    return this.run(this.project, () => this.inner.getReview(reviewName));
+  getReview(reviewName: string, opts: { expectNotFound?: boolean } = {}): Promise<GoogleReview> {
+    return this.run(this.project, () => this.inner.getReview(reviewName), opts);
   }
 
   /**

@@ -1,4 +1,4 @@
-import { and, asc, between, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, between, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import {
   locationDataAccess,
   locations,
@@ -367,6 +367,7 @@ export async function activity(
     .where(
       and(
         inArray(reviews.locationId, p.locationIds),
+        isNull(reviews.goneAt), // FX16
         gte(reviews.createTime, start),
         lt(reviews.createTime, end),
       ),

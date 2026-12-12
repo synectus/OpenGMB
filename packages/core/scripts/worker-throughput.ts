@@ -4,8 +4,6 @@
 //   ./apps/web/node_modules/.bin/tsx packages/core/scripts/worker-throughput.ts --db syngmb_scale_x
 // For each job it prints: requests, requests per location, the busiest minute against the 300 a minute
 // quota, and how long the cycle takes at the quota (the fake clock sleeps whenever the limiter says wait).
-import { readFileSync } from "node:fs";
-import { parseEnv } from "node:util";
 import { and, eq, gte, isNotNull, lt } from "drizzle-orm";
 import { PgBoss } from "pg-boss";
 import { createDb, googleRateWindows, locations, reviewSyncs } from "@opengmb/db";
@@ -20,14 +18,14 @@ import { REVIEW_SYNC_QUEUE, enqueueScheduledReviewSyncs, processReviewSync } fro
 import { PROFILE_SNAPSHOT_QUEUE, enqueueNightlyProfileSnapshots, processProfileSnapshot } from "../src/profile/watch";
 import { CUSTOMER_MEDIA_SCAN_QUEUE, enqueueCustomerMediaScans, processCustomerMediaScan } from "../src/media/customer";
 import { PERFORMANCE_SNAPSHOT_QUEUE, enqueueNightlySnapshots, processPerformanceSnapshot } from "../src/performance/snapshot";
-import { dbUrlFor, findEnvFile } from "../../../scripts/gate-lib.mjs";
+import { dbUrlFor } from "../../../scripts/gate-lib.mjs";
 
 const i = process.argv.indexOf("--db");
 const dbName = i < 0 ? undefined : process.argv[i + 1];
 if (!dbName || !/^syngmb_(test|scale)_/.test(dbName)) throw new Error("pass --db syngmb_test_* or syngmb_scale_*");
-const envFile = findEnvFile(process.cwd());
-const base = process.env.DATABASE_URL_TEST ?? (envFile ? parseEnv(readFileSync(envFile, "utf8")).DATABASE_URL_TEST : undefined);
-if (!base) throw new Error("DATABASE_URL_TEST is not set");
+// FX16: no .env file is read (a developer's root .env may hold real keys): DATABASE_URL_TEST comes from the shell.
+const base = process.env.DATABASE_URL_TEST;
+if (!base) throw new Error("DATABASE_URL_TEST is not set (no .env file is read)");
 process.env.GOOGLE_BUSINESS_API_MODE = "mock";
 const url = dbUrlFor(base, dbName);
 const { db, sql } = createDb(url);

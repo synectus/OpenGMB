@@ -14,7 +14,7 @@ import {
 import { AccessError, authorize, type Actor } from "../actor";
 import { CoreError } from "../errors";
 import { defineAction } from "../registry";
-import { getReviewRow, scopeConditions } from "../reviews/queries";
+import { assertReviewWritable, getReviewRow, scopeConditions } from "../reviews/queries";
 import { NEGATIVE_REVIEW_MAX_STARS } from "../config/review-alerts";
 import { NEEDS_YOU_STAGES, REPLY_STAGES, replyStageSql } from "../reviews/reply-stage";
 
@@ -42,10 +42,11 @@ const noteOut = z.object({
   createdAt: z.string(),
 });
 
-async function visibleReview(tx: Tx, actor: Actor, id: string) {
+async function visibleReview(tx: Tx, actor: Actor, id: string, write = true) {
   const row = await getReviewRow(tx, actor, id);
   if (!row) throw new AccessError("NOT_FOUND", "Review not found", { reason: "not_found_in_workspace", resource: "review" });
   authorize(actor, "review:draft", { workspaceId: row.workspaceId });
+  if (write) assertReviewWritable(row); // FX16: reads (notes list) stay open
   return row;
 }
 
@@ -321,7 +322,7 @@ export const reviewNotesList = defineAction({
   permission: "review:draft",
   kind: "read",
   async handler({ tx, actor }, input) {
-    const review = await visibleReview(tx, actor, input.reviewId);
+    const review = await visibleReview(tx, actor, input.reviewId, false);
     const rows = await tx
       .select({ n: reviewNotes, name: users.name })
       .from(reviewNotes)

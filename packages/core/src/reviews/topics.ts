@@ -1,7 +1,7 @@
 import { effectiveCapMicroUsd } from "../limits/ai-cap";
 import { aiEnabledForOrg, assertAiEnabled } from "../ai/switch";
 import { createHash } from "node:crypto";
-import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   aiUsage,
@@ -156,6 +156,7 @@ function pendingWhere(p: ClassifyParams) {
     eq(reviews.orgId, p.orgId),
     eq(reviews.workspaceId, p.workspaceId),
     eq(locations.status, "active"),
+    isNull(reviews.goneAt), // FX16: no AI spend on a review Google no longer has
     p.locationIds ? inArray(reviews.locationId, p.locationIds) : undefined,
     isNotNull(reviews.comment),
     sql`btrim(${reviews.comment}) <> ''`,

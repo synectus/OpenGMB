@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { gridCompetitorSnapshots, gridConfigs, locations, reviews } from "@opengmb/db";
 import { AccessError, authorize, workspaceScope } from "../actor";
@@ -59,7 +59,7 @@ export const reviewsCompetitorBenchmark = defineAction({
         recent: sql<number>`count(*) filter (where ${reviews.createTime} >= ${since}::timestamptz)::int`,
       })
       .from(reviews)
-      .where(and(eq(reviews.orgId, actor.orgId), eq(reviews.locationId, loc.id)));
+      .where(and(eq(reviews.orgId, actor.orgId), eq(reviews.locationId, loc.id), isNull(reviews.goneAt))); // FX16
     const ownOut = {
       name: loc.name,
       reviewCount: own?.count ?? 0,

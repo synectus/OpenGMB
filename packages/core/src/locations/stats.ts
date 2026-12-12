@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { profileChanges, reviews, suspensionCases, type Db, type Tx } from "@opengmb/db";
 import { needsYouSql, waitingToPublishSql } from "../reviews/reply-stage";
 
@@ -34,7 +34,7 @@ export async function locationStats(
       waiting: sql<number>`(count(*) filter (where ${waitingToPublishSql}))::int`,
     })
     .from(reviews)
-    .where(and(eq(reviews.orgId, orgId), inArray(reviews.locationId, ids)))
+    .where(and(eq(reviews.orgId, orgId), inArray(reviews.locationId, ids), isNull(reviews.goneAt)))
     .groupBy(reviews.locationId);
   const changes = await tx
     .select({ locationId: profileChanges.locationId, n: sql<number>`count(*)::int` })

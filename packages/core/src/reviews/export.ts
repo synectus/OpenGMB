@@ -3,7 +3,7 @@ import { rowNeedsYou } from "./reply-stage";
 
 const BOM = "﻿";
 
-/** Every column the export can carry, in the order they are written. The first nine are the long-standing default. */
+/** Every column the export can carry, in the order they are written. The first nine are the long-standing columns; FX16 added goneAt (when Google was found to no longer have the review, empty otherwise). */
 export const EXPORT_COLUMNS = [
   "date",
   "location",
@@ -14,6 +14,7 @@ export const EXPORT_COLUMNS = [
   "replyDate",
   "replyState",
   "needsReply",
+  "goneAt",
 ] as const;
 export type ExportColumn = (typeof EXPORT_COLUMNS)[number];
 
@@ -32,7 +33,8 @@ const COLUMNS: Record<ExportColumn, { header: string; cell: (r: ReviewRow) => st
     header: "Google reply state",
     cell: (r) => (r.replyComment === null ? null : r.replyState),
   },
-  needsReply: { header: "Needs reply", cell: (r) => (rowNeedsYou(r.replyStage) ? "yes" : "no") },
+  needsReply: { header: "Needs reply", cell: (r) => (!r.goneAt && rowNeedsYou(r.replyStage) ? "yes" : "no") },
+  goneAt: { header: "Removed from Google (UTC)", cell: (r) => r.goneAt?.toISOString() ?? null },
 };
 
 /**
@@ -50,7 +52,7 @@ export function csvField(v: string | number | null): string {
 /**
  * The reviews as a CSV string: UTF-8 BOM first (Excel needs it to read non-ASCII text as UTF-8), CRLF
  * line ends per RFC 4180, a header row, then one row per review in the order given. `columns` picks
- * which columns; they are always written in the canonical order above. Omitted = all nine.
+ * which columns; they are always written in the canonical order above. Omitted = all.
  */
 export function reviewsToCsv(rows: ReviewRow[], columns: readonly ExportColumn[] = EXPORT_COLUMNS): string {
   const picked = EXPORT_COLUMNS.filter((c) => columns.includes(c));

@@ -11,7 +11,7 @@ import { enqueueJob } from "../jobs";
 import { roleHasPermission } from "../permissions";
 import { guardrailPreview } from "./previewUtil";
 import { defineAction, type ActionContext } from "../registry";
-import { decodeCursor, encodeCursor, getReviewRow, type ReviewRow } from "../reviews/queries";
+import { decodeCursor, encodeCursor, assertReviewWritable, getReviewRow, type ReviewRow } from "../reviews/queries";
 import { buildGuardrailContext } from "../reviews/reply-context";
 import { REPLY_DELETE_QUEUE, REPLY_PUBLISH_QUEUE } from "../reviews/reply-jobs";
 import {
@@ -57,6 +57,7 @@ const replyOut = z.object({
     "deleted",
     "superseded",
     "conflict",
+    "review_gone",
   ]),
   createdBy: z.string(),
   createdSurface: z.string(),
@@ -155,6 +156,7 @@ async function loadReply(
   const review = await getReviewRow(tx, actor, reply.reviewId);
   if (!review) throw NOT_FOUND();
   authorize(actor, permission, { workspaceId: reply.workspaceId });
+  assertReviewWritable(review); // FX16
   return { reply, review };
 }
 
@@ -167,6 +169,7 @@ async function loadReview(
   const review = await getReviewRow(tx, actor, id);
   if (!review) throw new AccessError("NOT_FOUND", "Review not found", { reason: "not_found_in_workspace", resource: "review" });
   authorize(actor, permission, { workspaceId: review.workspaceId });
+  if (permission !== "review:read") assertReviewWritable(review); // FX16: reads stay open
   return review;
 }
 

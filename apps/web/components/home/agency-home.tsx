@@ -81,17 +81,17 @@ export function AgencyHome({
                   <li key={`${i.subject}:${i.id}`} className="flex flex-wrap items-center gap-3 px-4 py-3">
                     <div className="flex min-w-0 flex-1 flex-col">
                       <span className="flex flex-wrap items-baseline gap-2">
-                        <strong className="text-sm text-foreground">{itemTitle(i)}</strong>
+                        <strong className="min-w-0 break-words text-sm text-foreground">{itemTitle(i)}</strong>
                         <span className={`text-xs font-semibold ${i.kind === "failed" || i.kind === "negative_review" ? "text-bad" : "text-muted-foreground"}`}>
                           {t(`kind.${i.kind}`)}
                         </span>
                       </span>
-                      <span className="truncate text-xs text-muted-foreground">
+                      <span data-testid="attention-chip" className={`mt-1 w-fit max-w-full break-words rounded-2xl border px-2.5 py-0.5 text-xs font-semibold ${CHIP[c.tone]}`}>{c.text}</span>
+                      <span className="mt-1 truncate text-xs text-muted-foreground">
                         {itemWhere(i, t)}
                         {i.subject === "review" && i.detail ? ` · “${i.detail}”` : ""}
                       </span>
                     </div>
-                    <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${CHIP[c.tone]}`}>{c.text}</span>
                     <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">{ageText(i.at, now, t)}</span>
                     <Link href={link.href} className={link.primary ? buttonClass : secondaryButtonClass}>{link.label}</Link>
                   </li>

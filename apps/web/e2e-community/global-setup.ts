@@ -26,7 +26,7 @@ export default async function globalSetup() {
   if (owner.status !== 0) throw new Error(`the owner was not created (exit ${owner.status})`);
 
   // The worker runs the jobs behind imports and reports. Its own process group lets teardown stop tsx and node by PID.
-  const worker: ChildProcess = spawn("pnpm", ["exec", "tsx", "--env-file-if-exists=../../.env", "src/index.ts"], {
+  const worker: ChildProcess = spawn("pnpm", ["exec", "tsx", "src/index.ts"], {
     cwd: path.join(REPO, "apps/worker"),
     env: { ...serverEnv, NODE_OPTIONS: `${serverEnv.NODE_OPTIONS ?? ""} --require ${path.join(REPO, "scripts/block-public-network.cjs")}`.trim() },
     stdio: "ignore",

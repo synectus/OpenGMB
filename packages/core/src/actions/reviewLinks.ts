@@ -1,5 +1,5 @@
 // packages/core/src/actions/reviewLinks.ts
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { reviewLinkClicks, reviewLinks, reviews, workspaceReplySettings } from "@opengmb/db";
 import { clientForLocation, googleNames, loadLocation } from "../locationOps/access";
@@ -56,7 +56,7 @@ export const reviewLinksGet = defineAction({
         recent: sql<number>`(count(*) filter (where ${reviews.createTime} >= ${cutoff}::timestamptz))::int`,
       })
       .from(reviews)
-      .where(eq(reviews.locationId, loc.id));
+      .where(and(eq(reviews.locationId, loc.id), isNull(reviews.goneAt))); // FX16
     let suggestedPlaceId: string | null = null;
     if (!link) {
       try {

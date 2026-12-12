@@ -123,6 +123,17 @@ describe("draft on arrival", () => {
     expect(JSON.stringify(audit)).not.toContain("Waited a long time");
   });
 
+  it("FX16: a review that Google no longer has when the job runs is skipped before any model call", async () => {
+    const c = await mkCase();
+    add(c, { starRating: "TWO", comment: "Waited a long time." });
+    await syncLoc(c);
+    expect(await jobsFor(c)).toHaveLength(1);
+    await db.update(reviews).set({ goneAt: new Date() }).where(eq(reviews.locationId, c.l.row.id));
+    expect(await runJobs(c)).toEqual(["skipped_not_needed"]);
+    expect(modelCalls).toBe(0);
+    expect(await repliesFor(c)).toHaveLength(0);
+  });
+
   it("FX5: a refused (notes) answer is recorded as blocked and metered, with no retry and no second model call", async () => {
     const c = await mkCase();
     const notes = "The reviewer is Will? No. Wait, rules: no exclamation marks (none used). Let me check the length.";

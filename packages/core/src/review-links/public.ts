@@ -1,5 +1,5 @@
 // packages/core/src/review-links/public.ts
-import { and, desc, eq, gte, isNotNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { locations, reviewLinkClicks, reviewLinks, reviews, type Db } from "@opengmb/db";
 import { clip, googleReviewUrl, shortName, SLUG_RE, WIDGET_MAX_REVIEWS, WIDGET_MAX_TEXT, widgetNote, type ReviewLinkLayout, type ReviewLinkSource } from "./pure";
 
@@ -59,14 +59,14 @@ export async function widgetData(db: Db, slug: string): Promise<WidgetData | nul
   const [agg] = await db
     .select({ n: sql<number>`count(*)::int`, avg: sql<string | null>`avg(${reviews.starRating})` })
     .from(reviews)
-    .where(eq(reviews.locationId, link.locationId));
+    .where(and(eq(reviews.locationId, link.locationId), isNull(reviews.goneAt))); // FX16
   const shown =
     link.widgetLayout === "badge"
       ? []
       : await db
           .select({ rating: reviews.starRating, comment: reviews.comment, reviewer: reviews.reviewerDisplayName, anon: reviews.reviewerIsAnonymous })
           .from(reviews)
-          .where(and(eq(reviews.locationId, link.locationId), gte(reviews.starRating, link.widgetMinRating), isNotNull(reviews.comment), ne(reviews.comment, "")))
+          .where(and(eq(reviews.locationId, link.locationId), isNull(reviews.goneAt), gte(reviews.starRating, link.widgetMinRating), isNotNull(reviews.comment), ne(reviews.comment, "")))
           .orderBy(desc(reviews.createTime))
           .limit(WIDGET_MAX_REVIEWS);
   return {

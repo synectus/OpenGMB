@@ -16,6 +16,7 @@ import { emitReviewCreated } from "../webhooks/emit";
 import { enqueueArrivalDrafts } from "./draft-on-arrival";
 import { alertNegativeReviews } from "./negative-alert";
 import { upsertReviewsWithChanges } from "./upsert";
+import { confirmMissingReviews, markReviewGone, restoreListedReviews, type GoneClient } from "./gone";
 import { orgIsActive } from "../account-state";
 import { locationsInNotFoundBackoff, notFoundBackoffElapsed } from "./not-found";
 import { sanitizeMessage } from "../monitoring/sanitize";
@@ -369,6 +370,14 @@ async function processReviewSyncReviews(
     throw e;
   }
 
+  // FX16: after a COMPLETE list (not cut short by the page cap, not empty), stored reviews it no longer shows are suspects; each one
+  // is asked of Google with reviews.get and only a 404 marks it gone. Google calls stay outside the transaction.
+  const listedNames = fetched.reviews.map((r) => r.name);
+  const confirmedGone =
+    !fetched.truncated && listedNames.length > 0
+      ? (await confirmMissingReviews(db, client as GoneClient, loc, listedNames)).confirmed
+      : [];
+
   // Phase 2: one short transaction.
   return db.transaction(async (tx) => {
     // G7a: a location's first completed sync is an import, not news, so it sends no webhooks. Read
@@ -413,6 +422,9 @@ async function processReviewSyncReviews(
       return null;
     }
     const { inserted, updated, changes } = await upsertReviewsWithChanges(tx, loc, fetched.reviews);
+    let gone = 0;
+    await restoreListedReviews(tx, loc.id, listedNames);
+    for (const id of confirmedGone) if ((await markReviewGone(tx, id, "review_sync")).newlyMarked) gone++;
     await alertNegativeReviews(tx, loc, changes, { maxAgeDays: NEGATIVE_ALERT_MAX_AGE_DAYS });
     await emitReviewCreated(tx, loc, changes, { firstSync: !priorDone });
     // A2: queue one AI draft job per new unreplied review (when the workspace has it on). The jobs only
@@ -433,7 +445,7 @@ async function processReviewSyncReviews(
       action: "review_sync.completed",
       entityType: "review_sync",
       entityId: syncId,
-      after: { locationId: loc.id, requestedBy: sync.requestedBy, ...counts },
+      after: { locationId: loc.id, requestedBy: sync.requestedBy, ...counts, ...(gone > 0 ? { gone } : {}) },
     });
     return counts;
   });

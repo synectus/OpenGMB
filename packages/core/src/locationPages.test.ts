@@ -123,6 +123,21 @@ describe("locationPages.set and locationPageData", () => {
     await db.insert(reviewLinks).values({ orgId: org.orgId, workspaceId: org.a, locationId: loc.row.id, slug: `rl-${uniq()}`.slice(0, 40), googlePlaceId: "ChIJ-test-place-id_1", widgetLayout: "grid" });
     expect((await locationPageData(db, p.slug))!.data.reviews).toHaveLength(1);
   });
+  it("FX16: a review Google no longer has is left out of the public page's testimonials, count and average", async () => {
+    const { org, loc } = await setup();
+    const p = await set(org, loc, true);
+    await addReview(org, loc, { rating: 5, comment: "Still on Google" });
+    await addReview(org, loc, { rating: 4, comment: "Removed from Google" });
+    const before = (await locationPageData(db, p.slug))!.data;
+    expect(before.reviewCount).toBe(2); // denominator
+    expect(before.reviews).toHaveLength(2);
+    expect(before.rating).toBe(4.5);
+    await db.update(reviews).set({ goneAt: new Date() }).where(eq(reviews.comment, "Removed from Google"));
+    const after = (await locationPageData(db, p.slug))!.data;
+    expect(after.reviewCount).toBe(1);
+    expect(after.rating).toBe(5);
+    expect(after.reviews.map((r) => r.text)).toEqual(["Still on Google"]);
+  });
   it("needs location:manage to publish; clients can read, other workspaces see nothing", async () => {
     const { org, loc } = await setup();
     expect(await codeOf(kit.run(org.approverA, "locationPages.set", { locationId: loc.row.id, published: true }))).toBe("FORBIDDEN");

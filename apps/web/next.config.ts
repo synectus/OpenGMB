@@ -8,7 +8,8 @@ import { RETIRED_PAGE_REDIRECTS } from "./lib/site-edition";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 // forceReload: Next has already loaded apps/web/.env* and caches that result, so a plain call is a no-op.
-loadEnvConfig(repoRoot, process.env.NODE_ENV === "development", console, true);
+// FX16: the e2e servers set OPENGMB_NO_ROOT_ENV=1 so a developer's root .env (which may hold real keys) never reaches a test run.
+if (process.env.OPENGMB_NO_ROOT_ENV !== "1") loadEnvConfig(repoRoot, process.env.NODE_ENV === "development", console, true);
 
 const nextConfig: NextConfig = {
   // OBS1: always defined at build ("" when unset), so without a DSN the browser Sentry code is removed from the bundle, not just skipped.

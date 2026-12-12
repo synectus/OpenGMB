@@ -23,4 +23,13 @@ export const REVIEWS_CONFIG = {
    * a few MB, comfortably more than one workspace needs in one file. Narrow the filters to go further.
    */
   exportMaxRows: 10_000,
+  /**
+   * FX16: the most reviews one review sync re-checks with reviews.get after a complete list no longer shows them (each is marked gone
+   * only when Google answers not found for it). Our own choice, not a Google number: Google documents that pages after the first can
+   * occasionally miss reviews, so a missing review is only a suspect; the cap bounds the Google calls (one each) and the number of
+   * reviews one bad list could ever hide per run. The rest are suspects again at the next sync. A reply publish re-checks exactly one review.
+   */
+  goneRecheckPerSync: 10,
+  /** FX16: a review is asked of Google (reviews.get) at most once per this many days by the sync, so the same few suspects cannot use the cap every time. Our own choice. */
+  goneRecheckDays: 7,
 } as const;

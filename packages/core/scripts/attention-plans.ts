@@ -2,21 +2,19 @@
 // EXPLAIN (ANALYZE, BUFFERS) for every query the shell runs on each page (attention.counts), against a database
 // seeded by `pnpm scale`/seed.ts (name must be syngmb_test_* or syngmb_scale_*). Prints the SQL, then the plan.
 // Also prints the median wall time of the whole count over 7 runs.
-import { readFileSync } from "node:fs";
-import { parseEnv } from "node:util";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { countAttention } from "../src/attention";
 import type { Actor } from "../src/actor";
 import * as schema from "@opengmb/db";
 import { createDb } from "@opengmb/db";
-import { dbUrlFor, findEnvFile } from "../../../scripts/gate-lib.mjs";
+import { dbUrlFor } from "../../../scripts/gate-lib.mjs";
 
 const i = process.argv.indexOf("--db");
 const dbName = i < 0 ? undefined : process.argv[i + 1];
 if (!dbName || !/^syngmb_(test|scale)_/.test(dbName)) throw new Error("pass --db syngmb_test_* or syngmb_scale_*");
-const envFile = findEnvFile(process.cwd());
-const base = process.env.DATABASE_URL_TEST ?? (envFile ? parseEnv(readFileSync(envFile, "utf8")).DATABASE_URL_TEST : undefined);
-if (!base) throw new Error("DATABASE_URL_TEST is not set");
+// FX16: no .env file is read (a developer's root .env may hold real keys): DATABASE_URL_TEST comes from the shell.
+const base = process.env.DATABASE_URL_TEST;
+if (!base) throw new Error("DATABASE_URL_TEST is not set (no .env file is read)");
 const { sql } = createDb(dbUrlFor(base, dbName));
 const captured: { q: string; params: unknown[] }[] = [];
 const db = drizzle(sql, { schema, logger: { logQuery: (q, params) => void captured.push({ q, params }) } });

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -5,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import {
   dbUrlFor,
   docsOnlyDecision,
+  gateChildEnv,
+  gateMigrateArgs,
   findReportLine,
   parsePlaywrightJson,
   parseVitestJson,
@@ -89,5 +92,50 @@ describe("findReportLine", () => {
   });
   it("returns null when no test printed it (the spec did not run)", () => {
     expect(findReportLine(fixture("playwright-ok.json"), "[seo] ")).toBeNull();
+  });
+});
+
+describe("gateMigrateArgs", () => {
+  const db = "syngmb_gate_1796000000000_e2e";
+  const url = `postgres://u:p@localhost:54329/${db}`;
+  it("migrates exactly the e2e database the gate created, with the URL as the last argument", () => {
+    expect(gateMigrateArgs(url, db)).toEqual(["--filter", "@opengmb/db", "exec", "tsx", "src/migrate-cli.ts", url]);
+  });
+  it.each(["syngmb", "syngmb_test_fx16", "syngmb_gate_1_unit", "syngmb_gate_1_e2e_x", "syngmb_gate_1796000000001_e2e", ""])("refuses %j", (other) => {
+    expect(() => gateMigrateArgs(`postgres://u:p@localhost:54329/${other}`, db)).toThrow(/not the gate's own e2e database/);
+  });
+  it("refuses a remote host even for the right name", () => {
+    expect(() => gateMigrateArgs(`postgres://u:p@db.example.com:5432/${db}`, db)).toThrow(/only uses the local Postgres/);
+  });
+});
+
+describe("migrate-cli under the gate", () => {
+  it("refuses to fall back to DATABASE_URL or a .env file when no URL argument is given", () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const r = spawnSync("pnpm", ["--filter", "@opengmb/db", "exec", "tsx", "src/migrate-cli.ts"], {
+      cwd: path.join(here, ".."),
+      env: { ...process.env, OPENGMB_GATE: "1", DATABASE_URL: "postgres://u:p@localhost:1/never_touched" },
+      encoding: "utf8",
+    });
+    expect(r.status).not.toBe(0);
+    expect(`${r.stderr}${r.stdout}`).toContain("the gate must pass the database URL as the first argument");
+  }, 60_000);
+});
+
+describe("gateChildEnv", () => {
+  it("drops DATABASE_URL, replaces the three secrets, keeps the rest", () => {
+    let n = 0;
+    const env = gateChildEnv(
+      { DATABASE_URL: "postgres://prod", DATABASE_URL_TEST: "postgres://t", BETTER_AUTH_SECRET: "real", ENCRYPTION_KEY: "real", PATH: "/bin" },
+      () => `throwaway-${++n}`,
+    );
+    expect(env.DATABASE_URL).toBeUndefined();
+    expect(env.DATABASE_URL_TEST).toBe("postgres://t");
+    expect(env.PATH).toBe("/bin");
+    expect([env.BETTER_AUTH_SECRET, env.ENCRYPTION_KEY, env.AUDIT_CHECKPOINT_KEY]).toEqual(["throwaway-1", "throwaway-2", "throwaway-3"]);
+  });
+  it("the gate script reads no .env file", () => {
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "gate.mjs"), "utf8");
+    expect(src).not.toMatch(/findEnvFile|parseEnv|loadEnvFile|\.env["'`]/);
   });
 });

@@ -920,6 +920,153 @@ describe("publish-time conflict check (0a)", () => {
     expect(await processReplyPublish(db, b.id, { client })).toBe("published");
   });
 
+  // FX16: a publish 404 is a deleted review only when the location still reads fine AND reviews.get also says 404.
+  describe("FX16 review gone from Google", () => {
+    const gone404 = () => new GoogleApiError(404, { error: { status: "NOT_FOUND" } }, "Google API error 404");
+    /** A Google whose updateReply says 404; `get` and `list` decide the two follow-up checks. getReview answers normally until the publish write. */
+    function scripted(o: { list?: "ok" | "404" | "403"; recheck?: "404" | "ok" | "403" }) {
+      const seen = { list: 0, get: 0 };
+      let wrote = false;
+      const g = Object.assign(Object.create(mock) as MockGoogleClient, {
+        updateReply: async () => {
+          wrote = true;
+          throw gone404();
+        },
+        listReviews: async (a: string, l: string, opts?: { pageToken?: string; pageSize?: number }) => {
+          seen.list++;
+          if (o.list === "404") throw gone404();
+          if (o.list === "403") throw new GoogleApiError(403, {});
+          return mock.listReviews(a, l, opts);
+        },
+        getReview: async (name: string) => {
+          seen.get++;
+          if (wrote) {
+            if (o.recheck === "404") throw gone404();
+            if (o.recheck === "403") throw new GoogleApiError(403, {});
+          }
+          return mock.getReview(name);
+        },
+      });
+      return { client: new ThrottledGoogleClient(g, db), seen };
+    }
+    const goneAt = async (id: string) => (await reviewOf(id)).goneAt;
+
+    it("update 404, location reads fine, get also 404: the review is marked gone, the failed revision is closed as review_gone, both audited, hidden from lists", async () => {
+      const rev = await org.mkReview(loc);
+      const { id } = await approvedReply(org, rev.id);
+      const s = scripted({ list: "ok", recheck: "404" });
+      expect(await processReplyPublish(db, id, { client: s.client })).toBe("review_gone");
+      expect(await rowOf(id)).toMatchObject({ status: "review_gone", failureReason: "review_gone" });
+      expect(await goneAt(rev.id)).not.toBeNull();
+      expect(s.seen.list).toBe(1); // one probe
+      expect(s.seen.get).toBe(2); // the preflight, then the one re-check
+      const auditsFor = async (action: string, entityId: string) =>
+        db.select().from(auditLog).where(and(eq(auditLog.action, action), eq(auditLog.entityId, entityId)));
+      expect((await auditsFor("review.gone", rev.id))[0]!.after).toMatchObject({ gone: true, source: "reply_publish" });
+      expect((await auditsFor("review_reply.review_gone", id))[0]!.after).toMatchObject({ status: "review_gone" });
+      const list = await run<{ items: { id: string }[] }>(org.owner, "reviews.list", { locationIds: [loc.id], limit: 100 });
+      expect(list.items.map((i) => i.id)).not.toContain(rev.id);
+      // History kept: the review row and the reply row still exist, and a new reply can no longer be drafted from the queue (review hidden).
+      expect(await reviewOf(rev.id)).toMatchObject({ id: rev.id });
+    });
+
+    it("update 404 but the location itself is not found: plain google_http_404, review untouched, no get re-check", async () => {
+      const rev = await org.mkReview(loc);
+      const { id } = await approvedReply(org, rev.id);
+      const s = scripted({ list: "404", recheck: "404" });
+      expect(await processReplyPublish(db, id, { client: s.client })).toBe("failed");
+      expect(await rowOf(id)).toMatchObject({ status: "failed", failureReason: "google_http_404" });
+      expect(await goneAt(rev.id)).toBeNull();
+      expect(s.seen.get).toBe(1); // only the preflight
+    });
+
+    it("update 404 but get still returns the review: plain google_http_404, review untouched", async () => {
+      const rev = await org.mkReview(loc);
+      const { id } = await approvedReply(org, rev.id);
+      const s = scripted({ list: "ok", recheck: "ok" });
+      expect(await processReplyPublish(db, id, { client: s.client })).toBe("failed");
+      expect(await rowOf(id)).toMatchObject({ status: "failed", failureReason: "google_http_404" });
+      expect(await goneAt(rev.id)).toBeNull();
+    });
+
+    it("an error on the probe or the re-check leaves the plain failure", async () => {
+      for (const o of [{ list: "403", recheck: "404" }, { list: "ok", recheck: "403" }] as const) {
+        const rev = await org.mkReview(loc);
+        const { id } = await approvedReply(org, rev.id);
+        expect(await processReplyPublish(db, id, { client: scripted(o).client })).toBe("failed");
+        expect(await rowOf(id)).toMatchObject({ status: "failed", failureReason: "google_http_404" });
+        expect(await goneAt(rev.id)).toBeNull();
+      }
+    });
+
+    it("a review made under another Google account (the location moved) is never marked gone by a publish 404: plain google_http_404, no probe", async () => {
+      const rev = await org.mkReview(loc);
+      const { id } = await approvedReply(org, rev.id);
+      // The location was relinked to another Google account since this review was made: its name is not under the location any more.
+      await db.update(locations).set({ googleAccountName: "accounts/200000000000000000009" }).where(eq(locations.id, loc.id));
+      const s = scripted({ list: "ok", recheck: "404" });
+      const out = await processReplyPublish(db, id, { client: s.client });
+      await db.update(locations).set({ googleAccountName: loc.googleAccountName }).where(eq(locations.id, loc.id));
+      expect(out).toBe("failed");
+      expect(await rowOf(id)).toMatchObject({ status: "failed", failureReason: "google_http_404" });
+      expect(await goneAt(rev.id)).toBeNull();
+      expect(s.seen.list).toBe(0);
+    });
+
+    it("a review already marked gone still has its failed revision closed, and the job reports the reply's real status", async () => {
+      const rev = await org.mkReview(loc);
+      const { id } = await approvedReply(org, rev.id);
+      await db.update(reviews).set({ goneAt: new Date() }).where(eq(reviews.id, rev.id));
+      expect(await processReplyPublish(db, id, { client: scripted({ list: "ok", recheck: "404" }).client })).toBe("review_gone");
+      expect((await rowOf(id)).status).toBe("review_gone");
+    });
+
+    it("a gone review takes no reply, edit, submit, publish or AI draft (CONFLICT review_gone, also over MCP); reads still work", async () => {
+      const rev = await org.mkReview(loc);
+      const { reply } = await run<{ reply: Reply }>(org.owner, "reviewReplies.createDraft", { reviewId: rev.id, body: "Thank you so much." });
+      await db.update(reviews).set({ goneAt: new Date() }).where(eq(reviews.id, rev.id));
+      const mcp = { ...org.owner, surface: "mcp" as const, actorType: "api_token" as const };
+      const refused = async (p: Promise<unknown>) => {
+        try {
+          await p;
+        } catch (e) {
+          return e instanceof CoreError ? `${e.code}:${e.reason}` : String(e);
+        }
+        return "no error";
+      };
+      for (const actor of [org.owner, mcp]) {
+        expect(await refused(run(actor, "reviewReplies.createDraft", { reviewId: rev.id, body: "Another." }))).toBe("CONFLICT:review_gone");
+        expect(await refused(run(actor, "reviewReplies.updateDraft", { id: reply.id, body: "Edited." }))).toBe("CONFLICT:review_gone");
+        expect(await refused(run(actor, "reviewReplies.submit", { id: reply.id }))).toBe("CONFLICT:review_gone");
+        expect(await refused(run(actor, "reviewReplies.publish", { id: reply.id }))).toBe("CONFLICT:review_gone");
+        expect(await refused(run(actor, "ai.draftReply", { reviewId: rev.id }))).toBe("CONFLICT:review_gone");
+        expect(await refused(run(actor, "reviews.assign", { reviewId: rev.id, assigneeUserId: org.owner.userId }))).toBe("CONFLICT:review_gone");
+      }
+      const got = await run<{ review: { id: string } }>(org.owner, "reviews.get", { id: rev.id });
+      expect(got.review.id).toBe(rev.id);
+      await run(org.owner, "reviewReplies.list", { reviewId: rev.id });
+    });
+
+    it("a 400 or 403 never triggers the check", async () => {
+      const rev = await org.mkReview(loc);
+      const { id } = await approvedReply(org, rev.id);
+      const s = scripted({ list: "ok", recheck: "404" });
+      const g = Object.assign(Object.create(mock) as MockGoogleClient, {
+        updateReply: async () => {
+          throw new GoogleApiError(403, {});
+        },
+        listReviews: async () => {
+          s.seen.list++;
+          return { reviews: [] } as never;
+        },
+      });
+      expect(await processReplyPublish(db, id, { client: new ThrottledGoogleClient(g, db) })).toBe("failed");
+      expect(await rowOf(id)).toMatchObject({ failureReason: "google_http_403" });
+      expect(s.seen.list).toBe(0);
+      expect(await goneAt(rev.id)).toBeNull();
+    });
+  });
+
   it("with Google writes off, publish fails at once as google_writes_disabled and leaves no idempotency key", async () => {
     // The wrapper chain createGoogleClient builds for live mode with GOOGLE_BUSINESS_WRITES unset.
     const readOnly = new ThrottledGoogleClient(new ReadOnlyGoogleClient(mock), db);

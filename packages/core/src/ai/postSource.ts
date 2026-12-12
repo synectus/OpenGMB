@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNotNull } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, isNull } from "drizzle-orm";
 import { locations, profileSnapshots, reviews, type Tx } from "@opengmb/db";
 import type { Actor } from "../actor";
 import { marketForTimeZone } from "../config/writing-style";
@@ -104,6 +104,7 @@ export async function loadPostSource(
       .where(
         and(
           eq(reviews.locationId, locationId),
+          isNull(reviews.goneAt), // FX16
           isNotNull(reviews.comment),
           gte(reviews.starRating, 4),
           gte(reviews.createTime, since),

@@ -15,7 +15,7 @@ import { isHealthcareCategory } from "../config/healthcare-categories";
 import { PRIVACY_LINE } from "../guardrails";
 import { normalise } from "../guardrails/text";
 import { defineAction, type ActionContext } from "../registry";
-import { getReviewRow, type ReviewRow } from "../reviews/queries";
+import { assertReviewWritable, getReviewRow, type ReviewRow } from "../reviews/queries";
 import { buildGuardrailContext, recentLocationReplies } from "../reviews/reply-context";
 import { reviewerFirstName } from "../reviews/templates";
 import { decideApproval, getWorkspaceReplySettings } from "../reviews/workspace-settings";
@@ -197,6 +197,7 @@ export async function loadReview(tx: Tx, actor: Actor, id: string): Promise<Revi
   const review = await getReviewRow(tx, actor, id);
   if (!review) throw new AccessError("NOT_FOUND", "Review not found", { reason: "not_found_in_workspace", resource: "review" });
   authorize(actor, "review:draft", { workspaceId: review.workspaceId });
+  assertReviewWritable(review); // FX16
   return review;
 }
 
@@ -368,6 +369,7 @@ export const aiDraftReplies = defineAction({
           } catch {
             return item(reviewId, "skipped", { reason: "You can't draft replies for this client." });
           }
+          if (review.goneAt) return item(reviewId, "skipped", { reason: "This review was removed from Google." });
           if (review.replyStage !== "needs_reply") {
             return item(reviewId, "skipped", {
               reason: SKIP_REASON[review.replyStage] ?? "It already has a draft or a reply waiting.",

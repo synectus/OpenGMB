@@ -11,6 +11,7 @@ import { createGoogleClient } from "../google/factory";
 import { assertPassed, runGuardrails, type GuardrailResult } from "../guardrails";
 import { deferBlockedJob } from "../jobs";
 import { publishReply, removeGoogleReply, type ReplyWriter } from "./publish";
+import { googleSaysReviewGone, isUnderLocation, locationReadsFine, markReviewGone, type GoneClient } from "./gone";
 import { buildGuardrailContext } from "./reply-context";
 import { transitionReply, workerAudit, type ReplyRow } from "./reply-state";
 
@@ -66,9 +67,13 @@ export function googleFailure(e: unknown): string | null {
 type Target = {
   orgId: string;
   locationActive: boolean;
+  reviewId: string;
   reviewName: string;
   connectionId: string | null;
   linked: boolean;
+  /** Google account and location ids, for the FX16 "does the location still read fine" probe. */
+  account: string | null;
+  loc: string | null;
 };
 
 async function loadTarget(tx: Tx, reviewId: string): Promise<Target | null> {
@@ -88,9 +93,12 @@ async function loadTarget(tx: Tx, reviewId: string): Promise<Target | null> {
   return {
     orgId: row.orgId,
     locationActive: row.status === "active",
+    reviewId,
     reviewName: row.reviewName,
     connectionId: row.connectionId,
     linked: Boolean(row.account && row.loc),
+    account: row.account,
+    loc: row.loc,
   };
 }
 
@@ -131,6 +139,32 @@ function failReply(db: Db, replyId: string, reason: string) {
       })
     ).status;
   });
+}
+
+/**
+ * FX16: a publish that Google answered 404 is failed as before (`google_http_404`). If the location itself still reads fine from
+ * Google (a one-review list works; never when the location is the thing not found) AND reviews.get also says 404 for this review, the
+ * review is gone from Google: it is marked gone, kept, hidden from queues and counts, and this failed revision is closed as
+ * `review_gone`. Any other answer, or an error on either check, leaves the plain failure. One re-check per publish job.
+ */
+async function failPublish(
+  db: Db,
+  replyId: string,
+  reason: string,
+  client: ReplyWriter | null,
+  target: Target | null | undefined,
+) {
+  const status = await failReply(db, replyId, reason);
+  if (status !== "failed" || reason !== "google_http_404" || !client || !target?.account || !target.loc) return status;
+  // A review made under another Google account (the location moved) says nothing about the current account: plain failure.
+  if (!isUnderLocation({ googleAccountName: target.account, googleLocationId: target.loc }, target.reviewName)) return status;
+  const probe = client as unknown as GoneClient;
+  if (!(await locationReadsFine(probe, target.account, target.loc))) return status;
+  if ((await googleSaysReviewGone(probe, target.reviewName)) !== true) return status;
+  await db.transaction((tx) => markReviewGone(tx, target.reviewId, "reply_publish"));
+  // The real status of the reply, not an assumption: it is review_gone once its revision was closed.
+  const [now] = await db.select({ status: reviewReplies.status }).from(reviewReplies).where(eq(reviewReplies.id, replyId));
+  return now?.status ?? status;
 }
 
 /**
@@ -249,7 +283,7 @@ export async function processReplyPublish(
       );
     } catch (e) {
       const reason = googleFailure(e);
-      if (reason) return failReply(db, replyId, reason);
+      if (reason) return failPublish(db, replyId, reason, client, pre.target);
       if (deps.isFinalAttempt) await failReply(db, replyId, "unexpected_error");
       throw e;
     }
@@ -364,7 +398,7 @@ export async function processReplyPublish(
     );
   } catch (e) {
     const reason = googleFailure(e);
-    if (reason) return failReply(db, reply.id, reason);
+    if (reason) return failPublish(db, reply.id, reason, client, target);
     if (deps.isFinalAttempt) {
       await failReply(db, reply.id, "unexpected_error");
     }

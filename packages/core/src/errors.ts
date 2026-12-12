@@ -29,7 +29,8 @@ export type ErrorReason =
   | "role_not_allowed"
   | "ai_provider_error"
   | "healthcare_locked"
-  | "not_found_in_workspace";
+  | "not_found_in_workspace"
+  | "review_gone";
 
 /** `permission` is a permission name such as `review:approve`; `resource` is an entity type such as `location`. */
 export type ErrorDetail = { reason?: ErrorReason; permission?: string; resource?: string };

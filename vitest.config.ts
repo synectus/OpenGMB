@@ -1,8 +1,6 @@
-import { existsSync } from "node:fs";
 import { defineConfig } from "vitest/config";
 
-// Vitest does not load .env; CI supplies env directly, so the file is optional.
-if (existsSync(".env")) process.loadEnvFile(".env");
+// FX16: no .env file is read (a developer's root .env may hold real keys). The shell supplies DATABASE_URL_TEST and the throwaway secrets.
 
 export default defineConfig({
   // apps/web components import through its `@/` alias.

@@ -37,6 +37,7 @@ const HEADER = [
   "Reply date (UTC)",
   "Google reply state",
   "Needs reply",
+  "Removed from Google (UTC)",
 ];
 
 /** Minimal RFC 4180 parser, so the tests check what a spreadsheet would read back. */
@@ -225,6 +226,7 @@ describe("reviews.export", () => {
       "2026-09-02T10:30:00.000Z",
       "APPROVED",
       "no",
+      "",
     ]);
     expect(out.rowCount).toBe(1);
     expect(out.truncated).toBe(false);
@@ -235,7 +237,7 @@ describe("reviews.export", () => {
     const w = await org.mkLoc(org.a, "Anon");
     await mkReview(w, { anonymous: true, reviewer: "A Google User", rating: null, comment: null });
     const rows = parseCsv((await run(org.owner, { locationIds: [w.id] })).csv.slice(1));
-    expect(rows[1]!.slice(2)).toEqual(["", "Anonymous", "", "", "", "", "yes"]);
+    expect(rows[1]!.slice(2)).toEqual(["", "Anonymous", "", "", "", "", "yes", ""]);
   });
 
   it("respects the reviews.list filters, and replied=false includes REJECTED replies", async () => {
@@ -258,7 +260,7 @@ describe("reviews.export", () => {
     const rej = parseCsv(
       (await run(org.owner, { locationIds: [w.id], ratings: [2] })).csv.slice(1),
     );
-    expect(rej[1]!.slice(7)).toEqual(["REJECTED", "yes"]);
+    expect(rej[1]!.slice(7)).toEqual(["REJECTED", "yes", ""]);
   });
 
   it("client roles only get their own workspace; other orgs never leak", async () => {

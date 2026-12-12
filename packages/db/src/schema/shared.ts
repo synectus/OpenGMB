@@ -929,6 +929,10 @@ export const reviews = pgTable(
     noReplyAt: timestamp("no_reply_at", { withTimezone: true }),
     /** OM5: who marked it (user id), kept for the audit trail only. */
     noReplyBy: text("no_reply_by"),
+    /** FX16: when Google was found to no longer have this review (reviews.get answered not found). The row is kept for history; queues and counts skip it. Cleared if a later sync lists the review again. */
+    goneAt: timestamp("gone_at", { withTimezone: true }),
+    /** FX16: when the sync last asked Google (reviews.get) whether this review still exists, so one suspect cannot use the per-sync cap again and again. */
+    goneCheckedAt: timestamp("gone_checked_at", { withTimezone: true }),
     firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
     syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1272,11 +1276,12 @@ export const reviewReplyStatus = pgEnum("review_reply_status", [
   "deleted",
   "superseded",
   "conflict",
+  "review_gone",
 ]);
 
 /**
  * One row per reply REVISION of a review (revision 1, 2, ...). Terminal rows are `published`
- * (until replaced), `superseded`, `deleted` and `conflict` (Google changed after the draft); at most ONE row per review is open (draft,
+ * (until replaced), `superseded`, `deleted`, `conflict` (Google changed after the draft) and `review_gone` (FX16: the review itself is gone from Google); at most ONE row per review is open (draft,
  * pending_approval, approved, blocked, failed), enforced by a partial unique index. `body` is
  * reply text and may be derived from patient reviews: it is never copied into audit rows,
  * notifications or logs. `guardrail_result` is the latest GuardrailResult (rule ids, severities,
