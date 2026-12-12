@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { MockGoogleClient } from "@opengmb/core";
+import { GoogleApiError, GoogleTokenRefreshError, MockGoogleClient } from "@opengmb/core";
 import {
   auditLog,
   createDb,
@@ -171,6 +171,29 @@ describe("Pub/Sub review intake", () => {
     expect(
       await db.select().from(notifications).where(eq(notifications.userId, w.uid)),
     ).toHaveLength(1);
+  });
+
+  it("a revoked token (refresh refused, 400 invalid_grant) does not throw: processed, generic notification, no review stored", async () => {
+    const w = await world();
+    const name = w.mock.addReview(w.account, w.locationName, { comment: TEXT });
+    const id = await w.gn("NEW_REVIEW", name);
+    w.mock.failNext(1, () => new GoogleTokenRefreshError(400, { error: "invalid_grant" }));
+    await expect(processGoogleNotification(db, id, { client: w.mock })).resolves.toBeUndefined();
+    expect(await processed(id)).not.toBeNull();
+    expect(await reviewRows(w.loc.id)).toHaveLength(0);
+    const notes = await db.select().from(notifications).where(eq(notifications.userId, w.uid));
+    expect(notes.map((n) => n.title)).toEqual(["New review at Intake Clinic"]);
+  });
+
+  it("a 5xx from Google or the token endpoint still throws and leaves processed_at null (retryable)", async () => {
+    for (const err of [() => new GoogleApiError(503, null), () => new GoogleTokenRefreshError(502, null)]) {
+      const w = await world();
+      const name = w.mock.addReview(w.account, w.locationName, { comment: TEXT });
+      const id = await w.gn("NEW_REVIEW", name);
+      w.mock.failNext(1, err);
+      await expect(processGoogleNotification(db, id, { client: w.mock })).rejects.toThrow();
+      expect(await processed(id)).toBeNull();
+    }
   });
 
   it("an inactive location is marked processed and nothing is fetched, stored or notified", async () => {
