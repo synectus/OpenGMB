@@ -1,5 +1,5 @@
 import { AU_STATE_TIME_ZONE, MULTI_ZONE_US_STATES, US_STATE_TIME_ZONE } from "../config/time-zones";
-import { zoneCountry, zoneForAddress } from "./zones";
+import { stateCode, zoneCountry, zoneForAddress } from "./zones";
 
 /** TZ1: the zone a location's post times are read and shown in: its own, else the workspace's. */
 export function effectiveZone(locationZone: string | null | undefined, workspaceZone: string): string {
@@ -23,7 +23,7 @@ export function addressRegion(storefrontAddress: unknown): string | null {
 export function deriveLocationZone(storefrontAddress: unknown, workspace?: { timeZone: string; source: string }): string | null {
   const a = (storefrontAddress ?? {}) as { administrativeArea?: unknown };
   const region = addressRegion(storefrontAddress);
-  const area = typeof a.administrativeArea === "string" ? a.administrativeArea.trim().toUpperCase() : null;
+  const area = typeof a.administrativeArea === "string" ? stateCode(region, a.administrativeArea) : null;
   const zone = zoneForAddress(region, area);
   if (!zone || !region) return null;
   if (workspace?.source === "manual" && zoneCountry(workspace.timeZone) === region) {

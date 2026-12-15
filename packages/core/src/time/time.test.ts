@@ -26,6 +26,12 @@ describe("zones", () => {
   it("derives a zone from an address", () => {
     expect(zoneForAddress("IN", "Gujarat")).toBe("Asia/Kolkata");
     expect(zoneForAddress("AU", "NSW")).toBe("Australia/Sydney");
+    // Google sometimes sends the full state name: it must not fall back to the country default (2026-12-13).
+    expect(zoneForAddress("AU", "Victoria")).toBe("Australia/Melbourne");
+    expect(zoneForAddress("AU", "western australia")).toBe("Australia/Perth");
+    expect(zoneForAddress("US", "California")).toBe("America/Los_Angeles");
+    expect(zoneForAddress("US", " New  York ")).toBe("America/New_York");
+    expect(zoneForAddress("US", "Texas")).toBe("America/Chicago");
     expect(zoneForAddress("AU", "WA")).toBe("Australia/Perth");
     expect(zoneForAddress("AU")).toBe("Australia/Sydney");
     expect(zoneForAddress("US", "TX")).toBe("America/Chicago");

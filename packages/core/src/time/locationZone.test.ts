@@ -5,6 +5,10 @@ import { commonZone, deriveLocationZone, effectiveZone, zoneCountry } from "./in
 describe("deriveLocationZone", () => {
   it("reads regionCode and administrativeArea of a storefront address", () => {
     expect(deriveLocationZone({ regionCode: "IN", administrativeArea: "Gujarat" })).toBe("Asia/Kolkata");
+    expect(deriveLocationZone({ regionCode: "AU", administrativeArea: "Victoria" })).toBe("Australia/Melbourne");
+    // A full US state name is still recognised as a two-zone state under a hand-set client zone in the same country.
+    expect(deriveLocationZone({ regionCode: "US", administrativeArea: "Texas" }, { timeZone: "America/Denver", source: "manual" })).toBeNull();
+    expect(deriveLocationZone({ regionCode: "US", administrativeArea: "California" }, { timeZone: "America/Denver", source: "manual" })).toBe("America/Los_Angeles");
     expect(deriveLocationZone({ regionCode: "AU", administrativeArea: "NSW" })).toBe("Australia/Sydney");
     expect(deriveLocationZone({ regionCode: "AU", administrativeArea: "WA" })).toBe("Australia/Perth");
     expect(deriveLocationZone({ regionCode: "US", administrativeArea: "TX" })).toBe("America/Chicago");

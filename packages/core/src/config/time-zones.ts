@@ -56,6 +56,28 @@ export const US_STATE_TIME_ZONE: Record<string, string> = {
 };
 
 /**
+ * Full state and territory names Google sometimes returns as administrativeArea ("Victoria", "Texas") instead of the code,
+ * upper-cased, to the code the tables above use. Without it a full name fell back to the country default (a California
+ * address got America/Chicago). Source: USPS state abbreviations and the Australian state/territory abbreviations.
+ */
+export const STATE_NAME_CODE: Record<string, Record<string, string>> = {
+  US: {
+    ALABAMA: "AL", ALASKA: "AK", ARIZONA: "AZ", ARKANSAS: "AR", CALIFORNIA: "CA", COLORADO: "CO", CONNECTICUT: "CT",
+    DELAWARE: "DE", "DISTRICT OF COLUMBIA": "DC", FLORIDA: "FL", GEORGIA: "GA", HAWAII: "HI", IDAHO: "ID", ILLINOIS: "IL",
+    INDIANA: "IN", IOWA: "IA", KANSAS: "KS", KENTUCKY: "KY", LOUISIANA: "LA", MAINE: "ME", MARYLAND: "MD",
+    MASSACHUSETTS: "MA", MICHIGAN: "MI", MINNESOTA: "MN", MISSISSIPPI: "MS", MISSOURI: "MO", MONTANA: "MT", NEBRASKA: "NE",
+    NEVADA: "NV", "NEW HAMPSHIRE": "NH", "NEW JERSEY": "NJ", "NEW MEXICO": "NM", "NEW YORK": "NY", "NORTH CAROLINA": "NC",
+    "NORTH DAKOTA": "ND", OHIO: "OH", OKLAHOMA: "OK", OREGON: "OR", PENNSYLVANIA: "PA", "RHODE ISLAND": "RI",
+    "SOUTH CAROLINA": "SC", "SOUTH DAKOTA": "SD", TENNESSEE: "TN", TEXAS: "TX", UTAH: "UT", VERMONT: "VT", VIRGINIA: "VA",
+    WASHINGTON: "WA", "WEST VIRGINIA": "WV", WISCONSIN: "WI", WYOMING: "WY",
+  },
+  AU: {
+    "NEW SOUTH WALES": "NSW", "AUSTRALIAN CAPITAL TERRITORY": "ACT", VICTORIA: "VIC", TASMANIA: "TAS", QUEENSLAND: "QLD",
+    "SOUTH AUSTRALIA": "SA", "NORTHERN TERRITORY": "NT", "WESTERN AUSTRALIA": "WA",
+  },
+};
+
+/**
  * Default date format from the address country (decided 2026-10-19): day first in India,
  * Australia, the UK and New Zealand, month first in the US, ISO (YYYY-MM-DD) everywhere else.
  * The 0036 migration backfill repeats this table in SQL.
