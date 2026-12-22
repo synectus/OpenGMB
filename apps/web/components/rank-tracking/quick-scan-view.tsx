@@ -15,6 +15,7 @@ import { EmptyState, ErrorText } from "../ui";
 import { KeyHelp } from "./sample-key-help";
 import { NotLiveBadge, SampleBadge } from "./badges";
 import { PreviewAndRun } from "./preview-and-run";
+import { BusinessFinder } from "./business-finder";
 import { QuickScanForm } from "./quick-scan-form";
 import { QuickScanResult } from "./quick-scan-result";
 import { RemoveScanButton } from "./remove-scan-button";
@@ -76,7 +77,8 @@ export async function QuickScanView({
         )}
       </div>
 
-      {canManage && <QuickScanForm workspaces={workspaces.map((w) => ({ id: w.id, name: w.name }))} />}
+      {canManage && <BusinessFinder workspaces={workspaces.map((w) => ({ id: w.id, name: w.name }))} />}
+      {canManage && <QuickScanForm workspaces={workspaces.map((w) => ({ id: w.id, name: w.name }))} sample={sample} />}
       {runsRes && !runsRes.ok && <ErrorText message={err(runsRes)} />}
       {detailRes && !detailRes.ok && <ErrorText message={err(detailRes)} />}
 

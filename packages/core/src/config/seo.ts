@@ -38,9 +38,21 @@ export const SEO_PRICES = {
     docsUrl: "https://docs.dataforseo.com/v3/serp/google/organic/live/advanced/",
     verifiedOn: "2026-11-22",
   },
+  /**
+   * SEO18 business finder: Google Maps SERP, Live. "$0.002 per SERP (100 results)", and `depth` adds one base price per extra 100
+   * results (pricing page, read 2026-12-21). The docs page for the Live advanced endpoint was read on the same day.
+   */
+  mapsLive: {
+    perSerpUsd: 0.002,
+    resultsPerSerp: 100,
+    sourceUrl: "https://dataforseo.com/pricing/serp/google-maps-serp-api",
+    docsUrl: "https://docs.dataforseo.com/v3/serp/google/maps/live/advanced/",
+    verifiedOn: "2026-12-21",
+  },
 } as const;
 
 export const SEO_ENDPOINTS = {
+  mapsLive: "/v3/serp/google/maps/live/advanced",
   labsSuggestions: "/v3/dataforseo_labs/google/keyword_suggestions/live",
   labsIdeas: "/v3/dataforseo_labs/google/keyword_ideas/live",
   /** Labs Keyword Overview, Live; priced by the general Labs rule (SEO_PRICES.labs), verified 2026-11-13. */
@@ -175,6 +187,20 @@ export const SEO_PLANNER = {
   cacheDays: 7,
   historyShown: 10,
   languageCode: "en",
+} as const;
+
+/** SEO18 business finder (our own choices). One Maps SERP of up to `depth` results is one billed SERP while depth <= 100. */
+export const SEO_BUSINESSES = {
+  depth: 20,
+  /** Same zoom as the rank grid (GEOGRID_DEFAULTS.mapsZoom): about 8 km around the point. */
+  zoom: 13,
+  /** A repeat of the same search inside this window reopens the stored result at $0. */
+  cacheHours: 24,
+  /** A search that found nothing is reopened for this long only (free either way; this keeps repeats from spending our platform cap). */
+  emptyCacheHours: 1,
+  historyShown: 10,
+  languageCode: "en",
+  timeoutMs: 20_000,
 } as const;
 
 /**

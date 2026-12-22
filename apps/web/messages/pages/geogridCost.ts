@@ -50,6 +50,14 @@ export default namespace({
     history: {
       charged: "Charged",
     },
+    finder: {
+      scanWithPrice: "Quick scan ({price})",
+      scanLoading: "Quick scan (price loading)",
+      priceLive: "{price} for this search, taken from your credit.",
+      priceCached: "Free: stored search from {date}.",
+      priceSample: "Sample data, free now (the live price would be {price}).",
+      priceByo: "Billed by DataForSEO to your own account. OpenGMB charges nothing.",
+    },
     scan: {
       intro: "Scan any business, such as a prospect, without adding it as a location. Scans use the same budget and prices as trackers.",
     },
@@ -98,6 +106,14 @@ export default namespace({
     history: {
       charged: "लिया गया शुल्क",
     },
+    finder: {
+      scanWithPrice: "क्विक स्कैन ({price})",
+      scanLoading: "क्विक स्कैन (कीमत आ रही है)",
+      priceLive: "इस खोज के लिए {price}, आपके क्रेडिट से।",
+      priceCached: "मुफ़्त: {date} की सहेजी हुई खोज।",
+      priceSample: "नमूना डेटा, अभी मुफ़्त (लाइव कीमत {price} होती)।",
+      priceByo: "DataForSEO आपके अपने खाते से बिल करता है। OpenGMB कुछ नहीं लेता।",
+    },
     scan: {
       intro: "किसी भी बिज़नेस, जैसे संभावित ग्राहक, को स्थान के रूप में जोड़े बिना स्कैन करें। स्कैन में ट्रैकर वाला ही बजट और कीमतें लगती हैं।",
     },
@@ -145,6 +161,14 @@ export default namespace({
     },
     history: {
       charged: "Cobrado",
+    },
+    finder: {
+      scanWithPrice: "Escaneo rápido ({price})",
+      scanLoading: "Escaneo rápido (cargando precio)",
+      priceLive: "{price} por esta búsqueda, de tu crédito.",
+      priceCached: "Gratis: búsqueda guardada del {date}.",
+      priceSample: "Datos de muestra, gratis ahora (el precio real sería {price}).",
+      priceByo: "DataForSEO lo factura a tu propia cuenta. OpenGMB no cobra nada.",
     },
     scan: {
       intro: "Escanea cualquier negocio, como un prospecto, sin añadirlo como ubicación. Los escaneos usan el mismo presupuesto y precios que los rastreadores.",

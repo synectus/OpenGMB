@@ -60,6 +60,8 @@ export const INTERNAL_ACTIONS: ReadonlySet<string> = new Set([
   "seo.lists.remove",
   "seo.lists.refresh",
   "seo.serp.check",
+  // SEO18: a business search buys one DataForSEO Maps page (read-only on their side).
+  "seo.businesses.search",
   "seo.sites.save",
   "seo.sites.remove",
   "seo.sites.refresh",

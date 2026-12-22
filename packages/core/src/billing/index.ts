@@ -1,5 +1,5 @@
 /** Community edition: no billing. Same names as the full module; every check allows and nothing is charged. */
-import type { Tx } from "@opengmb/db";
+import type { Db, Tx } from "@opengmb/db";
 import { AccessError, type Actor } from "../actor";
 import { CoreError } from "../errors";
 
@@ -27,6 +27,8 @@ export async function debit(
 export const withMarkupMicro = (rawMicro: number): number => rawMicro;
 
 export const meteredMarkupPercent = (_env?: Env): number | null => null;
+
+export async function ensureBillingAccountCommitted(_db: Db, _orgId: string, _env?: Env): Promise<void> {}
 
 export async function isReadOnlyAccount(_tx: Tx, _orgId: string, _now: Date, _env?: Env): Promise<boolean> {
   return false;

@@ -40,6 +40,8 @@ export const TITLE_OVERRIDES: Readonly<Record<string, string>> = {
   "seo.lists.refresh": "SEO keyword lists: refresh numbers",
   "seo.serp.check": "SEO Google results: check",
   "seo.serp.get": "SEO Google results: get",
+  "seo.businesses.get": "SEO business finder: get",
+  "seo.businesses.search": "SEO business finder: search",
   "seo.sites.get": "SEO sites: get",
   "seo.sites.save": "SEO sites: save",
   "seo.indexnow.setup": "IndexNow: get key and file to host",
@@ -106,6 +108,8 @@ export const DESTRUCTIVE_ACTIONS: ReadonlySet<string> = new Set([
   "seo.keywords.research",
   // SEO2: a list refresh and a Google results check spend DataForSEO credit; removing keywords or a list deletes data
   "seo.lists.refresh", "seo.serp.check", "seo.lists.remove",
+  // SEO18: a business search spends DataForSEO credit
+  "seo.businesses.search",
   // SEO5: a site check spends DataForSEO credit; removing a site deletes it
   "seo.sites.refresh", "seo.sites.remove",
   // SEO7: saving a rank tracker starts a recurring charge (and can remove the tracker); a check now spends DataForSEO credit

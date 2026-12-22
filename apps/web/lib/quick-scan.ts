@@ -13,6 +13,9 @@ export type ScanRun = {
   summary: { averageRank: number | null; foundShare: number | null };
 };
 
+/** What a one-click Quick scan from the business finder uses: the Quick scan form's own defaults (grid size and radius to the edge, in metres). */
+export const SCAN_DEFAULTS = { gridSize: 5, radiusM: 2000 } as const;
+
 /** Same shape check as geogrid.quickScans.create; without the Places API nothing more is possible. */
 const PLACE_ID = /^[A-Za-z0-9_-]{10,300}$/;
 export function checkPlaceId(s: string, t: Tr = enT): string | null {

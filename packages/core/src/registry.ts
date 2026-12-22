@@ -72,6 +72,13 @@ export type Action<I extends z.ZodObject = z.ZodObject, O extends z.ZodObject = 
   /** FX12: input fields holding a capability URL (a webhook target): an error report keeps the scheme and host and drops the rest. */
   secretUrlFields?: readonly string[];
   /**
+   * Write actions that settle money on their own connections while the action's transaction is open (seo.businesses.search): the
+   * executor makes sure the organization's billing account exists, in its own committed transaction, before that transaction starts.
+   * Otherwise the first write of an organization creates the row (assertWritable) uncommitted, and the action's own short transaction
+   * waits on it forever, a wait Postgres cannot detect.
+   */
+  billingAccountFirst?: true;
+  /**
    * Write actions only: describe what the call would do. Pure read, never writes (PreviewContext has
    * no write path). Without it MCP clients get a generic preview that echoes the input.
    */

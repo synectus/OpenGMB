@@ -10,7 +10,7 @@ import { hostOnlyUrl } from "./monitoring/credential-scrub";
 import { approvalOf, type AnyAction } from "./registry";
 import { createProposal, runPreview } from "./proposals";
 import { actions } from "./actions";
-import { assertWritable } from "./billing";
+import { assertWritable, ensureBillingAccountCommitted } from "./billing";
 
 /** INVALID_INPUT carrying the zod issues, so surfaces can show which field was wrong. */
 export class InvalidInputError extends CoreError {
@@ -141,6 +141,7 @@ export async function runParsed(
     }
     return action.output.parse(result);
   };
+  if (!within && action.billingAccountFirst) await ensureBillingAccountCommitted(db, actor.orgId);
   const out = await (within ? body(within) : db.transaction(body));
   for (const fn of after) fn();
   return out;

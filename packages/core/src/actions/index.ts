@@ -182,6 +182,7 @@ export { aiVisibilityGet, aiVisibilityRunNow, aiVisibilityUpdate } from "./aiVis
 export { seoCitiesSearch, seoKeywordsEstimate, seoKeywordsGet, seoKeywordsResearch } from "./seoKeywords";
 export { seoListsGet, seoListsRefresh, seoListsRemove, seoListsSave } from "./seoLists";
 export { seoSerpCheck, seoSerpGet } from "./seoSerp";
+export { seoBusinessesGet, seoBusinessesSearch } from "./seoBusinesses";
 export { seoCompetitorsRun, seoCompetitorsUpdate } from "./seoCompetitors";
 export { seoPlannerGet, seoPlannerRun } from "./seoPlanner";
 export { seoSitesGet, seoSitesRefresh, seoSitesRemove, seoSitesSave } from "./seoSites";
@@ -407,6 +408,7 @@ import { aiVisibilityGet, aiVisibilityRunNow, aiVisibilityUpdate } from "./aiVis
 import { seoCitiesSearch, seoKeywordsEstimate, seoKeywordsGet, seoKeywordsResearch } from "./seoKeywords";
 import { seoListsGet, seoListsRefresh, seoListsRemove, seoListsSave } from "./seoLists";
 import { seoSerpCheck, seoSerpGet } from "./seoSerp";
+import { seoBusinessesGet, seoBusinessesSearch } from "./seoBusinesses";
 import { seoCompetitorsRun, seoCompetitorsUpdate } from "./seoCompetitors";
 import { seoPlannerGet, seoPlannerRun } from "./seoPlanner";
 import { seoSitesGet, seoSitesRefresh, seoSitesRemove, seoSitesSave } from "./seoSites";
@@ -599,6 +601,8 @@ export const actions: readonly AnyAction[] = [
   seoListsRefresh,
   seoSerpGet,
   seoSerpCheck,
+  seoBusinessesGet,
+  seoBusinessesSearch,
   seoSitesGet,
   seoSitesSave,
   seoSitesRemove,

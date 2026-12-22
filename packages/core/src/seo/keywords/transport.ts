@@ -14,6 +14,16 @@ import { fixtureAdsItem, fixtureGeoRows, fixtureLabsItem, fixtureLabsItems, type
 import { dfsBodyCode, dfsPayer, reportDfsFailure } from "../../geogrid/drivers/failure";
 
 export type { AdsItem, GeoRow };
+/** One `maps_search` item of the Maps SERP (https://docs.dataforseo.com/v3/serp/google/maps/live/advanced/), the fields SEO18 reads. */
+export type MapsListing = {
+  title?: string | null;
+  place_id?: string | null;
+  address?: string | null;
+  category?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  rating?: { value?: number | null; votes_count?: number | null } | null;
+};
 export type LabsKind = "suggestions" | "ideas";
 /** A task DataForSEO answered with an error code we do not classify (not an account or retryable one). */
 export class DfsTaskError extends Error {
@@ -45,6 +55,8 @@ export type SeoRunTransport = KeywordTransport & {
     depth: number;
     target?: { name: string; domain: string | null };
   }): Promise<{ results: RankedResult[]; costUsd: number }>;
+  /** SEO18: one Google Maps results page (Live) around a point: the businesses with their place ids and coordinates. */
+  mapsLive(q: { keyword: string; lat: number; lng: number; zoom: number; languageCode: string; depth: number; timeoutMs?: number }): Promise<{ items: MapsListing[]; costUsd: number }>;
   /** FX4: the provider's free goto_url_converter (see DataForSeoTransport.gotoConvert). Left out by a transport that must not call it. */
   gotoConvert?(urls: string[]): Promise<{ result: unknown; costUsd?: number }>;
   /** One Labs Live call about a domain (SEO5). Never asks for clickstream data (it doubles the price). */
@@ -147,6 +159,18 @@ export function liveKeywordTransport(opts: { fetch?: typeof fetch; credentials?:
       // No reported cost: count the configured price (per page of 10) so platform-cap accounting is never skipped.
       return { results, costUsd: cost ?? SEO_PRICES.serpLive.perPageUsd * serpLivePages(q.depth) };
     },
+    async mapsLive(q) {
+      const { task, cost } = await call(SEO_ENDPOINTS.mapsLive, {
+        keyword: q.keyword,
+        location_coordinate: `${q.lat.toFixed(7)},${q.lng.toFixed(7)},${q.zoom}z`,
+        language_code: q.languageCode,
+        depth: q.depth,
+        search_this_area: false,
+      }, q.timeoutMs);
+      const items = ((task.result?.[0] as { items?: (MapsListing & { type?: string })[] } | undefined)?.items ?? []).filter((i) => i.type === "maps_search");
+      // No reported cost: count the configured price (per 100 results) so platform-cap accounting is never skipped.
+      return { items, costUsd: cost ?? SEO_PRICES.mapsLive.perSerpUsd * Math.ceil(q.depth / SEO_PRICES.mapsLive.resultsPerSerp) };
+    },
     async gotoConvert(urls) {
       // Free, one call, no retry, a short timeout of its own (FX4).
       const { gotoConverter } = DATAFORSEO_ENDPOINTS;
@@ -223,6 +247,21 @@ export function fixtureKeywordTransport(): SeoRunTransport {
     async serpLive(q) {
       const items = serpFixtureItems({ keyword: q.keyword, target: { name: q.target?.name ?? "Sample Plumbing Co", placeId: null, domain: q.target?.domain ?? null } });
       return { results: parseSerpTaskGet({ tasks: [{ id: "fixture", status_code: OK, status_message: "Ok.", cost: 0, result: [{ keyword: q.keyword, type: "organic", items_count: items.length, items }] }] } as unknown as DfsTaskGetResponse), costUsd: 0 };
+    },
+    async mapsLive(q) {
+      const names = ["Smile Dental Care", "Bright Dentists", "Family Dental Studio", "City Dental Clinic"];
+      return {
+        items: names.map((n, i) => ({
+          title: `${n} (sample)`,
+          place_id: `ChIJfixture${String(i + 1).padStart(14, "0")}`,
+          address: `${100 + i} Sample Street`,
+          category: "Business",
+          latitude: q.lat + i * 0.002,
+          longitude: q.lng - i * 0.002,
+          rating: { value: 4.2 + i / 10, votes_count: 20 + i * 15 },
+        })),
+        costUsd: 0,
+      };
     },
     async labsDomain(kind, q) {
       const result = kind === "overview" ? fixtureDomainOverview() : kind === "ranked_keywords" ? fixtureRankedKeywords(q.target, q.limit) : fixtureRelevantPages(q.target, q.limit);

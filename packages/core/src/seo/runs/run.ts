@@ -47,7 +47,7 @@ function missingKeyTransport(): SeoRunTransport {
   const fail = async (): Promise<never> => {
     throw Object.assign(new Error("The organization's DataForSEO key was removed after this request"), { name: "byo_key_missing" });
   };
-  return { labs: fail, labsOverview: fail, serpLive: fail, adsVolume: fail, adsLocations: fail, labsDomain: fail, labsCompetitors: fail, labsIntersection: fail };
+  return { labs: fail, labsOverview: fail, serpLive: fail, mapsLive: fail, adsVolume: fail, adsLocations: fail, labsDomain: fail, labsCompetitors: fail, labsIntersection: fail };
 }
 
 async function enqueueLater(db: Db, runId: string, seconds: number, deps: SeoRunDeps): Promise<void> {
@@ -226,7 +226,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
   if (accountError && !byo) {
     const e = accountError as DfsAccountError;
     await (deps.alert ?? sendAlert)(
-      `SEO ${{ serp: "Google results", domain: "domain overview", competitor_suggest: "competitor websites", keyword_gap: "keyword gap", planner: "service planner", list_metrics: "keyword list" }[run.kind]}: DataForSEO refused our account (${e.code})`,
+      `SEO ${{ serp: "Google results", domain: "domain overview", competitor_suggest: "competitor websites", keyword_gap: "keyword gap", planner: "service planner", list_metrics: "keyword list", business_search: "business finder" }[run.kind]}: DataForSEO refused our account (${e.code})`,
       `Run ${runId} could not be completed: ${e.message}. Check the balance, the daily cost limit and the IP whitelist in the DataForSEO dashboard.`,
     ).catch((err) => console.error("[seo-runs] alert failed", err));
   }
@@ -281,7 +281,7 @@ export async function runSeoJob(db: Db, runId: string, deps: SeoRunDeps = {}): P
     }
     if (live) {
       if (run.spendId) await tx.update(platformDfsSpend).set({ costUsd: providerTotal.toFixed(4) }).where(eq(platformDfsSpend.id, run.spendId));
-      await debit(tx, { orgId: run.orgId, reason: "scan", refId: `${{ serp: "seo_serp", list_metrics: "seo_list", domain: "seo_domain", competitor_suggest: "seo_competitors", keyword_gap: "seo_gap", planner: "seo_planner" }[run.kind]}:${run.id}`, microUsd: usdToMicro(charged), now });
+      await debit(tx, { orgId: run.orgId, reason: "scan", refId: `${{ serp: "seo_serp", list_metrics: "seo_list", domain: "seo_domain", competitor_suggest: "seo_competitors", keyword_gap: "seo_gap", planner: "seo_planner", business_search: "seo_businesses" }[run.kind]}:${run.id}`, microUsd: usdToMicro(charged), now });
     }
     await workerAudit(tx, run.orgId)({
       action: failed ? "seo.run.failed" : "seo.run.done",

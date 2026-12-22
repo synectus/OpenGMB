@@ -2206,7 +2206,7 @@ export const seoSiteCompetitors = pgTable(
   (t) => [uniqueIndex("seo_site_competitors_site_domain_unique").on(t.siteId, t.domain), index("seo_site_competitors_org_idx").on(t.orgId)],
 );
 
-export const seoRunKinds = ["serp", "list_metrics", "domain", "competitor_suggest", "keyword_gap", "planner"] as const;
+export const seoRunKinds = ["serp", "list_metrics", "domain", "competitor_suggest", "keyword_gap", "planner", "business_search"] as const;
 /** SEO2: a paid SEO call (SERP view or list refresh). Same lifecycle and money columns as seo_keyword_research_runs. */
 export const seoRuns = pgTable(
   "seo_runs",

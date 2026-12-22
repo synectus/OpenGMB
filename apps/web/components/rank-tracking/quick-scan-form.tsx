@@ -13,7 +13,7 @@ import { SpeedPicker, type SpeedChoice } from "./speed-picker";
 const label = "flex flex-col gap-1 text-sm font-semibold text-foreground";
 const SIZES = [3, 5, 7, 9, 11, 13];
 
-export function QuickScanForm({ workspaces }: { workspaces: { id: string; name: string }[] }) {
+export function QuickScanForm({ workspaces, sample }: { workspaces: { id: string; name: string }[]; sample: boolean }) {
   const t = useTranslations("geogrid");
   const router = useRouter();
   const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? "");
@@ -76,10 +76,12 @@ export function QuickScanForm({ workspaces }: { workspaces: { id: string; name: 
             <input value={business} onChange={(e) => setBusiness(e.target.value)} required maxLength={200} className={inputClass} />
           </label>
           <div className="flex flex-col gap-2">
-            <p className="flex flex-wrap items-center gap-2 rounded-control border border-warn-border bg-warn-bg p-2 text-xs text-warn">
-              <NotLiveBadge />
-              {t("scanForm.noSearch")}
-            </p>
+            {sample && (
+              <p className="flex flex-wrap items-center gap-2 rounded-control border border-warn-border bg-warn-bg p-2 text-xs text-warn">
+                <NotLiveBadge />
+                {t("scanForm.noSearch")}
+              </p>
+            )}
             <label className={label}>
               {t("scanForm.placeId")}
               <input value={placeId} onChange={(e) => setPlaceId(e.target.value)} required placeholder={t("scanForm.placeId")} className={inputClass} />

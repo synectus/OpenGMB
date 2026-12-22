@@ -137,6 +137,7 @@ type Pool = {
   seoRunId: string;
   seoListId: string;
   seoSerpRunId: string;
+  seoBusinessRunId: string;
   seoSiteId: string;
   reportDefId: string;
   reportRunId: string;
@@ -227,6 +228,7 @@ async function seedTenant(opts: {
   const seoList = await seed(db, tbl("seoKeywordLists"), c3);
   await seed(db, tbl("seoSavedKeywords"), { ...c3, list_id: idOf(seoList) });
   const seoSerpRun = await seed(db, tbl("seoRuns"), c3, { kind: "serp" });
+  const seoBusinessRun = await seed(db, tbl("seoRuns"), c3, { kind: "business_search" });
   const seoSite = await seed(db, tbl("seoSites"), c3, { domain: "isolation-seed.example", countryIso: "US" });
   await seed(db, tbl("seoSiteCompetitors"), { ...c3, site_id: idOf(seoSite) }, { domain: "isolation-rival.example", source: "typed" });
   const reportDef = await seed(db, tbl("reportDefinitions"), c3);
@@ -289,6 +291,7 @@ async function seedTenant(opts: {
     seoRunId: idOf(seoRun),
     seoListId: idOf(seoList),
     seoSerpRunId: idOf(seoSerpRun),
+    seoBusinessRunId: idOf(seoBusinessRun),
     seoSiteId: idOf(seoSite),
     reportDefId: idOf(reportDef),
     reportRunId: idOf(reportRun),
@@ -378,7 +381,7 @@ function poolValue(action: string, field: string, p: Pool): unknown {
     case "opId":
       return p.opId;
     case "runId":
-      return action.startsWith("geogrid.") ? p.gridRunId : action.startsWith("seo.serp.") ? p.seoSerpRunId : action.startsWith("seo.") ? p.seoRunId : p.reportRunId;
+      return action.startsWith("geogrid.") ? p.gridRunId : action.startsWith("seo.serp.") ? p.seoSerpRunId : action.startsWith("seo.businesses.") ? p.seoBusinessRunId : action.startsWith("seo.") ? p.seoRunId : p.reportRunId;
     case "fromRunId":
       return p.seoRunId;
     case "listId":
@@ -466,6 +469,7 @@ function buildInput(action: (typeof actions)[number], p: Pool): Record<string, u
   if (action.name === "seo.keywords.get") return { ...input, runId: p.seoRunId, workspaceId: undefined };
   // seo.lists.get and seo.serp.get want exactly one of their two ids.
   if (action.name === "seo.lists.get") return { ...input, listId: p.seoListId, workspaceId: undefined };
+  if (action.name === "seo.businesses.get") return { ...input, runId: p.seoBusinessRunId, workspaceId: undefined, quote: undefined };
   if (action.name === "seo.serp.get") return { ...input, runId: p.seoSerpRunId, workspaceId: undefined, quote: undefined };
   // seo.sites.get wants exactly one of workspaceId or siteId.
   if (action.name === "seo.sites.get") return { ...input, siteId: p.seoSiteId, workspaceId: undefined };
