@@ -31,7 +31,9 @@ export const ASSISTANT = {
  * send ~70k tokens of schema on every model call. Reads run directly; writes are NEVER run, they become
  * proposals a person confirms. Left out on purpose: publishing and approving (a person does those),
  * mcp.proposals.* (the model must never confirm its own proposal), tokens, members, integrations,
- * deletes and anything that calls Google or spends money by itself.
+ * deletes and anything that calls Google or spends money by itself (SEO19: of the SEO tools only the two stored-data reads are here;
+ * seo.rank.save/check, seo.sites.refresh, seo.keywords.research, seo.lists.refresh, seo.serp.check, seo.competitors.run and
+ * seo.planner.run spend DataForSEO credit and the assistant has no confirmed-spend flow).
  */
 export const ASSISTANT_TOOLS = [
   // reads
@@ -60,6 +62,9 @@ export const ASSISTANT_TOOLS = [
   "attention.counts",
   "aiVoice.get",
   "search.everything",
+  // SEO19: stored rank-tracker readings only (never a check, never a paid search)
+  "seo.sites.get",
+  "seo.rank.changes",
   // writes (become proposals)
   "reviewReplies.createDraft",
   "reviewReplies.updateDraft",

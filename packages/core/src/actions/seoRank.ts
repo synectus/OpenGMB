@@ -20,6 +20,8 @@ import { rankPrice, type RankSchedule } from "../seo/rank/price";
 import { geogridDrivers } from "./geogrid";
 import { loadSite } from "./seoSites";
 import { normalizeSeed } from "../seo/keywords/estimate";
+import { compareRankHistory, rankChangesOut } from "../seo/rank/changes";
+import { loadKeywordReadings } from "../seo/rank/read";
 
 /** The name of the foreign key from grid_configs.site_id to seo_sites, read from the schema. */
 const FK_NAMES = getTableConfig(gridConfigs).foreignKeys.map((f) => ({ column: f.reference().columns[0]!.name, name: f.getName() }));
@@ -297,3 +299,28 @@ export const seoRankCheck = defineAction({
   },
 });
 
+
+const CHANGES_SHOWN_MAX = 25;
+/** A weekly tracker has a reading every 7 days: look back this much further than the window start to find its baseline. */
+const BASELINE_SLACK_DAYS = 7;
+
+export const seoRankChanges = defineAction({
+  name: "seo.rank.changes",
+  description:
+    "Which tracked keywords of a saved website (site) went up or down in Google over the last N days (UTC days, default 7, max 90), from the stored readings of its rank tracker. Compares each keyword's organic position at the start of the window (the last reading on or before the day N days ago; a weekly tracker has one reading a week, so the start reading can be older: see fromDate) with its newest reading. The tracker's city and keywords can change without history being reset, so a comparison across such a change is not like for like. Totals come first (droppedCount, improvedCount, unchanged, notRanking, noComparison, stale); the lists show the biggest moves only: dropped (worse position, biggest loss first; a keyword that fell out of the top results comes first, toPosition null) and improved. stale = no reading inside the window (a paused tracker, or a weekly tracker between checks when days is under 7), left out. Position 1 is best; change is places gained (negative = lost). Reads stored data only: it never runs a check and costs nothing. tracked false means the site has no rank tracker. Find the siteId with seo.sites.get and the workspaceId. Needs geogrid:read.",
+  input: z.object({ siteId: z.uuid(), days: z.number().int().min(1).max(90).optional() }),
+  output: rankChangesOut,
+  permission: "geogrid:read",
+  kind: "read",
+  async handler({ tx, actor }, input) {
+    const site = await loadSite(tx, actor, input.siteId, "geogrid:read");
+    const days = input.days ?? 7;
+    const now = new Date();
+    const cutoffDay = new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10);
+    const since = new Date(Date.parse(`${cutoffDay}T00:00:00Z`) - BASELINE_SLACK_DAYS * 86_400_000);
+    const keywords = await loadKeywordReadings(tx, actor, { site, drivers: geogridDrivers(), since });
+    const head = { site: { id: site.id, domain: site.domain }, days };
+    if (!keywords) return { ...head, tracked: false, droppedCount: 0, improvedCount: 0, unchanged: 0, notRanking: 0, noComparison: 0, stale: 0, shownMax: CHANGES_SHOWN_MAX, dropped: [], improved: [] };
+    return { ...head, tracked: true, ...compareRankHistory(keywords, { days, now, shownMax: CHANGES_SHOWN_MAX }) };
+  },
+});

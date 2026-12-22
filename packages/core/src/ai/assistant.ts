@@ -253,6 +253,7 @@ export async function runAssistantTurn(
   const { byName, defs } = assistantToolsFor(actor, registry);
   const system = SYSTEM(ws.name, ws.id, new Date());
   const convo: ChatMessage[] = messages.map((m) => ({ role: m.role, content: m.text }));
+  const scoped: Actor = { ...actor, workspaceIds: [ws.id] };
   let proposer: Actor | null = null;
   let modelCalls = 0;
   let toolCalls = 0;
@@ -270,14 +271,15 @@ export async function runAssistantTurn(
     }
     try {
       if (action.kind === "read") {
-        const data = await executeAction(db, actor, action.name, args, registry);
+        // Confined to this chat's client, so a tool that takes only an id (a review, a site) cannot reach another client.
+        const data = await executeAction(db, scoped, action.name, args, registry);
         return { content: clip(JSON.stringify(data)), isError: false };
       }
       // A write: authorise, validate, then store a proposal. Never executeToolCall (own_flow writes would run).
       authorizeAction(actor, action);
       const parsed = action.input.safeParse(args);
       if (!parsed.success) throw new InvalidInputError(parsed.error.issues);
-      proposer ??= await assistantActor(db, actor);
+      proposer ??= { ...(await assistantActor(db, actor)), workspaceIds: [ws!.id] };
       authorizeAction(proposer, action);
       const p = await createProposal(db, proposer, action, parsed.data, registry);
       result.proposals.push({ proposalId: p.proposalId, action: action.name, summary: p.preview.summary });

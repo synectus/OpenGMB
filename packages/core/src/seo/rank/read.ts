@@ -188,3 +188,38 @@ export async function loadRankView(
     failed: newest?.status === "failed" ? { checkId: newest.id, date: newest.createdAt.toISOString() } : null,
   };
 }
+
+/**
+ * Stored readings per keyword for the change report: one reading per keyword per UTC day (the last of the day), oldest first,
+ * from `since` on (not clamped: a weekly tracker has one reading a week). Reads only; no price, credit or budget lookups.
+ * Null when the site has no rank tracker.
+ */
+export async function loadKeywordReadings(
+  tx: Tx,
+  actor: Actor,
+  p: { site: { id: string }; drivers: DriverRegistry; since: Date },
+): Promise<{ keyword: string; history: { date: string; position: number | null }[] }[] | null> {
+  const byo = await hasByoKey(tx, actor.orgId);
+  const source = p.drivers.dataSource("dataforseo_serp", { byo });
+  const [config] = await tx
+    .select()
+    .from(gridConfigs)
+    .where(and(eq(gridConfigs.orgId, actor.orgId), eq(gridConfigs.kind, "site_rank"), eq(gridConfigs.siteId, p.site.id)));
+  if (!config) return null;
+  const readings = await tx
+    .select({ keyword: gridRuns.keyword, at: gridRuns.finishedAt, created: gridRuns.createdAt, position: gridPoints.organicRank })
+    .from(gridRuns)
+    .innerJoin(gridPoints, eq(gridPoints.runId, gridRuns.id))
+    .where(and(eq(gridRuns.orgId, actor.orgId), eq(gridRuns.configId, config.id), eq(gridRuns.status, "done"), eq(gridRuns.dataSource, source), gte(gridRuns.createdAt, p.since)))
+    .orderBy(gridRuns.createdAt);
+  const perKeyword = new Map<string, Map<string, number | null>>();
+  for (const r of readings) {
+    const m = perKeyword.get(r.keyword) ?? new Map<string, number | null>();
+    m.set(day(r.at ?? r.created), finite(r.position));
+    perKeyword.set(r.keyword, m);
+  }
+  return config.keywords.map((keyword) => ({
+    keyword,
+    history: [...(perKeyword.get(keyword) ?? new Map<string, number | null>()).entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([date, position]) => ({ date, position })),
+  }));
+}

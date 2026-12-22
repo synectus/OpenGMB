@@ -814,6 +814,11 @@ export async function seo_rank_check(input: unknown = {}) {
   return runAction("seo.rank.check", input);
 }
 
+/** Which tracked keywords of a saved website (site) went up or down in Google over the last N days (UTC days, default 7, max 90), from the stored readings of its rank tracker. Compares each keyword's organic position at the start of the window (the last reading on or before the day N days ago; a weekly tracker has one reading a week, so the start reading can be older: see fromDate) with its newest reading. The tracker's city and keywords can change without history being reset, so a comparison across such a change is not like for like. Totals come first (droppedCount, improvedCount, unchanged, notRanking, noComparison, stale); the lists show the biggest moves only: dropped (worse position, biggest loss first; a keyword that fell out of the top results comes first, toPosition null) and improved. stale = no reading inside the window (a paused tracker, or a weekly tracker between checks when days is under 7), left out. Position 1 is best; change is places gained (negative = lost). Reads stored data only: it never runs a check and costs nothing. tracked false means the site has no rank tracker. Find the siteId with seo.sites.get and the workspaceId. Needs geogrid:read. */
+export async function seo_rank_changes(input: unknown = {}) {
+  return runAction("seo.rank.changes", input);
+}
+
 /** Add or remove competitor websites of a saved site (websites that rank in Google search for the same keywords; not the Business Profile competitors of geogrid.competitors). Give siteId and add and/or remove, each a list of up to 5 web addresses or domains (the www prefix, path and port are dropped, subdomains are kept). A site can have at most 5. Adding a domain that is already listed, or removing one that is not, is ignored; the site's own domain and its subdomains are refused. Free: it does not run a check (seo.competitors.run does). A changed list is a new keyword gap check at full price; going back to a list checked in the last 7 days shows that stored result for free. Needs geogrid:manage (owner, admin, manager). */
 export async function seo_competitors_update(input: unknown = {}) {
   return runAction("seo.competitors.update", input);

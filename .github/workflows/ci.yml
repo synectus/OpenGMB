@@ -87,6 +87,7 @@ jobs:
           packages/core/src/seoSerp.test.ts
           packages/core/src/seoSites.test.ts
           packages/core/src/seoRank.test.ts
+          packages/core/src/seo/rank/changes.test.ts
           packages/core/src/seoCompetitors.test.ts
           packages/core/src/seoCompetitors.gate.test.ts
           packages/core/src/seo/competitors/map.test.ts

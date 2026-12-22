@@ -46,6 +46,7 @@ export const TITLE_OVERRIDES: Readonly<Record<string, string>> = {
   "seo.sites.refresh": "SEO sites: check domain (traffic, keywords, pages)",
   "seo.rank.save": "SEO rank tracker: save",
   "seo.rank.check": "SEO rank tracker: check now",
+  "seo.rank.changes": "SEO rank tracker: keywords that moved",
   "seo.competitors.update": "SEO competitor websites: add or remove",
   "seo.competitors.run": "SEO competitor websites: suggest or check keyword gap",
   "seo.planner.get": "SEO service planner: get",
