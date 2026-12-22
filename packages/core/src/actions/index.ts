@@ -186,6 +186,7 @@ export { seoCompetitorsRun, seoCompetitorsUpdate } from "./seoCompetitors";
 export { seoPlannerGet, seoPlannerRun } from "./seoPlanner";
 export { seoSitesGet, seoSitesRefresh, seoSitesRemove, seoSitesSave } from "./seoSites";
 export { seoRankChanges, seoRankCheck, seoRankSave } from "./seoRank";
+export { seoIndexnowSetup, seoIndexnowSubmit } from "./seoIndexnow";
 export { rankingsList, rankingsSetFavorite, rankingsTrack, rankingsUntrack } from "./rankings";
 export {
   geogridByoKeyDelete,
@@ -410,6 +411,7 @@ import { seoCompetitorsRun, seoCompetitorsUpdate } from "./seoCompetitors";
 import { seoPlannerGet, seoPlannerRun } from "./seoPlanner";
 import { seoSitesGet, seoSitesRefresh, seoSitesRemove, seoSitesSave } from "./seoSites";
 import { seoRankChanges, seoRankCheck, seoRankSave } from "./seoRank";
+import { seoIndexnowSetup, seoIndexnowSubmit } from "./seoIndexnow";
 import {
   geogridCompetitors,
   geogridCompetitorChanges,
@@ -604,6 +606,8 @@ export const actions: readonly AnyAction[] = [
   seoRankSave,
   seoRankCheck,
   seoRankChanges,
+  seoIndexnowSetup,
+  seoIndexnowSubmit,
   seoCompetitorsUpdate,
   seoCompetitorsRun,
   seoPlannerGet,

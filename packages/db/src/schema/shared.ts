@@ -2179,6 +2179,9 @@ export const seoSites = pgTable(
     domain: text("domain").notNull(),
     countryIso: text("country_iso").notNull(),
     languageCode: text("language_code").notNull(),
+    /** SEO17: the site's IndexNow key (hosted by the customer as /<key>.txt); null until set up. */
+    indexnowKey: text("indexnow_key"),
+    indexnowSubmittedAt: timestamp("indexnow_submitted_at", { withTimezone: true }),
     createdBy: text("created_by"),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

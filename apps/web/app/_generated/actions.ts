@@ -819,6 +819,16 @@ export async function seo_rank_changes(input: unknown = {}) {
   return runAction("seo.rank.changes", input);
 }
 
+/** Get the IndexNow key of a saved website (site), creating it the first time. IndexNow tells Google-independent search engines (Bing, Yandex, Seznam, Naver and others) that pages changed. The customer must host a text file on their own website: for each host (the domain and its www form) the result gives the file name, the web address it must answer at and its content, which is only the key. Free, and it sends nothing to a search engine. Calling it again returns the same key. Needs geogrid:manage (owner, admin, manager). */
+export async function seo_indexnow_setup(input: unknown = {}) {
+  return runAction("seo.indexnow.setup", input);
+}
+
+/** Tell search engines that web pages of a client's saved websites (sites) were added, changed or removed, using IndexNow (https://www.indexnow.org). Give the workspace and up to 10,000 page web addresses (http or https, no login in the address, default port); add siteId to accept only addresses of that one site. Addresses are grouped by host; every host must be the domain (or its www form) of a site saved in this workspace, anything else is skipped. Before sending, OpenGMB loads https://<host>/<key>.txt and checks it holds exactly the site's key (create the key and read what to host with seo.indexnow.setup); if not, that host is not sent and the result says what to host. One request per host goes to api.indexnow.org, which shares it with all IndexNow search engines (Bing, Yandex and others; Google does not use IndexNow). Returns the engine's HTTP status per host: 200 received, 202 received with key check pending, 403 key not found, 422 addresses not of the host, 429 rate limited. Received does not mean indexed. At most 5 hosts per call (the rest are skipped, send them in another call) and about 25 seconds in all. Submit only pages that changed; the same website is accepted once per minute, unless nothing could be sent (then retry at once), and a key file check counts toward a daily limit per account. Free, no credit. Sends data to an outside service. Needs geogrid:manage (owner, admin, manager). */
+export async function seo_indexnow_submit(input: unknown = {}) {
+  return runAction("seo.indexnow.submit", input);
+}
+
 /** Add or remove competitor websites of a saved site (websites that rank in Google search for the same keywords; not the Business Profile competitors of geogrid.competitors). Give siteId and add and/or remove, each a list of up to 5 web addresses or domains (the www prefix, path and port are dropped, subdomains are kept). A site can have at most 5. Adding a domain that is already listed, or removing one that is not, is ignored; the site's own domain and its subdomains are refused. Free: it does not run a check (seo.competitors.run does). A changed list is a new keyword gap check at full price; going back to a list checked in the last 7 days shows that stored result for free. Needs geogrid:manage (owner, admin, manager). */
 export async function seo_competitors_update(input: unknown = {}) {
   return runAction("seo.competitors.update", input);

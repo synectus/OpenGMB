@@ -10,6 +10,7 @@ import { TableWrap, tdClass, thClass } from "../page-parts";
 import { destructiveButtonClass, ErrorText, linkClass } from "../ui";
 import { usePollWhile } from "./poll";
 import { PriceAction } from "./price-action";
+import { SiteIndexNow } from "./site-indexnow";
 
 export type SiteView = { id: string; workspaceId: string; locationId: string | null; domain: string; countryIso: string };
 export type SiteResult = {
@@ -119,6 +120,8 @@ export function SiteOverview({
           {sample && <p className="text-xs text-muted-foreground">{t("sites.sample")}</p>}
         </div>
       )}
+
+      {canManage && <SiteIndexNow siteId={site.id} workspaceId={site.workspaceId} />}
 
       {stateText && (
         <p role="status" data-testid="site-state" className="text-sm text-foreground">

@@ -42,6 +42,8 @@ export const TITLE_OVERRIDES: Readonly<Record<string, string>> = {
   "seo.serp.get": "SEO Google results: get",
   "seo.sites.get": "SEO sites: get",
   "seo.sites.save": "SEO sites: save",
+  "seo.indexnow.setup": "IndexNow: get key and file to host",
+  "seo.indexnow.submit": "IndexNow: submit changed pages",
   "seo.sites.remove": "SEO sites: remove",
   "seo.sites.refresh": "SEO sites: check domain (traffic, keywords, pages)",
   "seo.rank.save": "SEO rank tracker: save",
@@ -112,6 +114,8 @@ export const DESTRUCTIVE_ACTIONS: ReadonlySet<string> = new Set([
   "seo.competitors.update", "seo.competitors.run",
   // SEO4: a planner run spends DataForSEO credit
   "seo.planner.run",
+  // SEO17: sends page web addresses to an outside search service
+  "seo.indexnow.submit",
 ]);
 
 /** Additive or reversible inside OpenGMB: drafts, notes, settings, templates, groups, tracking, rejects that send work back. */
@@ -135,6 +139,8 @@ export const NON_DESTRUCTIVE_ACTIONS: ReadonlySet<string> = new Set([
   "seo.lists.save",
   // SEO5: saving a site is free and additive
   "seo.sites.save",
+  // SEO17: creating the IndexNow key is free and additive
+  "seo.indexnow.setup",
 ]);
 
 export function destructiveHintFor(action: Pick<AnyAction, "name" | "kind">): boolean {

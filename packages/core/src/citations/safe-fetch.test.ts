@@ -16,6 +16,8 @@ beforeAll(async () => {
     switch (req.url) {
       case "/ok": res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return void res.end(`<html>${req.headers["user-agent"]}</html>`);
       case "/json": res.writeHead(200, { "content-type": "application/json" }); return void res.end("{}");
+      case "/key-plain": res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }); return void res.end("abc123key");
+      case "/key-binary": res.writeHead(200, { "content-type": "application/octet-stream" }); return void res.end("abc123key");
       case "/big": res.writeHead(200, { "content-type": "text/html" }); return void res.end(big);
       case "/forbidden": res.writeHead(403, { "content-type": "text/html" }); return void res.end("no");
       case "/missing": res.writeHead(404, { "content-type": "text/html" }); return void res.end("no");
@@ -49,6 +51,20 @@ describe("safeFetch: what it fetches", () => {
   it("follows up to 3 redirects and reports the final url", async () => {
     const r = await safeFetch(`${base}/r2`, { policy });
     expect(r.ok && r.finalUrl).toBe(`${base}/ok`);
+  });
+});
+
+describe("safeFetch: plainText (SEO17 key files)", () => {
+  it("accepts text/plain and application/octet-stream", async () => {
+    expect(await safeFetch(`${base}/key-plain`, { policy, plainText: true })).toMatchObject({ ok: true, html: "abc123key" });
+    expect(await safeFetch(`${base}/key-binary`, { policy, plainText: true })).toMatchObject({ ok: true, html: "abc123key" });
+  });
+  it("refuses an HTML page", async () => {
+    expect(await safeFetch(`${base}/ok`, { policy, plainText: true })).toMatchObject({ ok: false, reason: "not_html" });
+  });
+  it("leaves the default unchanged: HTML only", async () => {
+    expect(await safeFetch(`${base}/key-plain`, { policy })).toMatchObject({ ok: false, reason: "not_html" });
+    expect(await safeFetch(`${base}/ok`, { policy })).toMatchObject({ ok: true });
   });
 });
 

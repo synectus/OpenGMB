@@ -42,6 +42,8 @@ export const EXTERNAL_EFFECT_ACTIONS: ReadonlySet<string> = new Set([
   "reviewReplies.publish",
   "reviewRequests.start",
   "webhooks.sendTest",
+  // SEO17: sends page web addresses to IndexNow (an outside service shared by search engines)
+  "seo.indexnow.submit",
   "workspaceSettings.update",
 ]);
 
@@ -68,6 +70,8 @@ export const INTERNAL_ACTIONS: ReadonlySet<string> = new Set([
   "seo.competitors.update",
   "seo.competitors.run",
   "seo.planner.run",
+  // SEO17: creating the key stays inside OpenGMB
+  "seo.indexnow.setup",
   "ai.draftPost",
   "ai.draftPostVariants",
   "ai.draftReplies",

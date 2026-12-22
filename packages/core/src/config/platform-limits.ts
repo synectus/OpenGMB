@@ -46,7 +46,7 @@ export const DFS_USER_DATA = {
  * Per-account (organization) actions per UTC day for free-to-us actions that draw on a shared quota.
  * Our own conservative choices, high above normal use.
  */
-export const ACCOUNT_DAILY_KINDS = ["relevance_points", "stock_search", "citation_check", "google_sync"] as const;
+export const ACCOUNT_DAILY_KINDS = ["relevance_points", "stock_search", "citation_check", "google_sync", "indexnow_check"] as const;
 export type AccountDailyKind = (typeof ACCOUNT_DAILY_KINDS)[number];
 
 export function accountDailyCaps(env: Record<string, string | undefined> = process.env): Record<AccountDailyKind, number> {
@@ -59,6 +59,8 @@ export function accountDailyCaps(env: Record<string, string | undefined> = proce
     citation_check: intFromEnv("ACCOUNT_DAILY_CITATION_CHECKS", 300, env),
     /** Manual Google review or post syncs. */
     google_sync: intFromEnv("ACCOUNT_DAILY_GOOGLE_SYNCS", 100, env),
+    /** SEO17: IndexNow key files fetched from customer websites (one per host per submit). Our own choice, like citation_check: well above a day of real use (a few submits per site). */
+    indexnow_check: intFromEnv("ACCOUNT_DAILY_INDEXNOW_CHECKS", 200, env),
   };
 }
 
@@ -67,6 +69,7 @@ export const ACCOUNT_DAILY_LABELS: Record<AccountDailyKind, string> = {
   stock_search: "stock photo searches",
   citation_check: "citation checks",
   google_sync: "manual Google syncs",
+  indexnow_check: "IndexNow key file checks",
 };
 
 /** Sign-ups from one IP per hour (production). */

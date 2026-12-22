@@ -30,7 +30,13 @@ export type SafeFetchResult =
   | { ok: true; html: string; finalUrl: string }
   | { ok: false; reason: FetchFailReason; status?: number };
 
-export type SafeFetchDeps = { resolve?: Resolver; policy?: LookupPolicy; limits?: Partial<CitationCheckLimits> };
+export type SafeFetchDeps = {
+  resolve?: Resolver;
+  policy?: LookupPolicy;
+  limits?: Partial<CitationCheckLimits>;
+  /** SEO17: read a small file (an IndexNow key file) instead of an HTML page: any content type except HTML is accepted, the caller checks the content. The body comes back in `html`. */
+  plainText?: boolean;
+};
 
 const defaultResolve: Resolver = (host) => dnsLookup(host, { all: true });
 /** Statuses that mean the site refused a robot, not that the page is gone. */
@@ -79,7 +85,7 @@ function requestOnce(url: URL, deps: SafeFetchDeps, limits: CitationCheckLimits)
       {
         method: "GET",
         lookup: guardedLookup(deps.policy, deps.resolve ?? defaultResolve) as never,
-        headers: { "user-agent": limits.userAgent, accept: "text/html,application/xhtml+xml;q=0.9" },
+        headers: { "user-agent": limits.userAgent, accept: deps.plainText ? "text/plain,*/*;q=0.5" : "text/html,application/xhtml+xml;q=0.9" },
       },
       (res) => {
         const status = res.statusCode ?? 0;
@@ -92,7 +98,8 @@ function requestOnce(url: URL, deps: SafeFetchDeps, limits: CitationCheckLimits)
           res.resume();
           return finish({ kind: "fail", reason: BOT_BLOCK.has(status) ? "blocked_by_site" : "http_error", status });
         }
-        if (!/^(text\/html|application\/xhtml\+xml)\b/i.test(String(res.headers["content-type"] ?? ""))) {
+        const isHtml = /^(text\/html|application\/xhtml\+xml)\b/i.test(String(res.headers["content-type"] ?? ""));
+        if (deps.plainText ? isHtml : !isHtml) {
           res.resume();
           return finish({ kind: "fail", reason: "not_html", status });
         }
