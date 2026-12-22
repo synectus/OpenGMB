@@ -44,6 +44,7 @@ export async function ListView({
   q,
   post,
   writesOff,
+  canFixZone,
 }: {
   ws?: string;
   /** The ?ws= deep link to keep in this view's links. */
@@ -57,6 +58,8 @@ export async function ListView({
   q?: string;
   post?: string;
   writesOff: boolean;
+  /** May change a location's time zone (owner, admin): the zone fix link is a link only for them. */
+  canFixZone: boolean;
 }) {
   const t = await getTranslations("posts");
   const tf = await getTimeFormat(carry);
@@ -238,7 +241,7 @@ export async function ListView({
           <Link href={postsHref({ view: "list", ...keep })} className={linkButtonClass}>
             {t("common.close")}
           </Link>
-          <PostCard key={focus.id} initial={focus} highlight writesOff={writesOff} />
+          <PostCard key={focus.id} initial={focus} highlight writesOff={writesOff} canFixZone={canFixZone} />
         </section>
       )}
     </section>

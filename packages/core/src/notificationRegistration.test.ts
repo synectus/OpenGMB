@@ -17,6 +17,7 @@ import { setSharedMockGoogleClient } from "./google/factory";
 import {
   registerAccount,
   registerConnectionNotifications,
+  listAccountsErrorMessage,
   registrationErrorMessage,
   runNotificationRegistration,
 } from "./google/notification-registration";
@@ -98,6 +99,20 @@ describe("registrationErrorMessage", () => {
   it("other 403 and a bad topic get different plain messages", () => {
     expect(registrationErrorMessage(new GoogleApiError(403, { error: { message: "nope" } }))).toMatch(/refused/);
     expect(registrationErrorMessage(new GoogleApiError(400, { error: { message: "bad topic" } }))).toContain(GOOGLE_NOTIFICATIONS.publisherServiceAccount);
+  });
+});
+
+describe("listAccountsErrorMessage", () => {
+  it("does not blame PUBSUB_TOPIC for a 400 or 404 on the account list", () => {
+    for (const status of [400, 404]) {
+      const msg = listAccountsErrorMessage(new GoogleApiError(status, { error: { message: "bad" } }));
+      expect(msg).toContain(`Google returned ${status}`);
+      expect(msg).not.toContain("could not use the topic");
+      expect(msg).toContain("Google said: bad");
+    }
+  });
+  it("keeps the other messages", () => {
+    expect(listAccountsErrorMessage(new GoogleApiError(403, { error: { message: "nope" } }))).toMatch(/refused/);
   });
 });
 

@@ -63,6 +63,22 @@ export function registrationErrorMessage(e: unknown): string {
   return e instanceof Error && e.message ? e.message.slice(0, 300) : "Unknown error";
 }
 
+const googleSaid = (e: GoogleApiError) => {
+  const m = (e.body as { error?: { message?: unknown } } | null)?.error?.message;
+  return typeof m === "string" && m ? ` Google said: ${m.slice(0, 200)}` : "";
+};
+
+/**
+ * Reason the account LIST call failed. That call never touches the topic, so a 400/404 here is about the connection
+ * (revoked, no Business Profile access), not PUBSUB_TOPIC: registrationErrorMessage would blame the topic.
+ */
+export function listAccountsErrorMessage(e: unknown): string {
+  if (e instanceof GoogleApiError && (e.status === 400 || e.status === 404)) {
+    return `Google would not list the accounts for this connection (Google returned ${e.status}). The Google user may have lost access or revoked the app; PUBSUB_TOPIC is not involved.${googleSaid(e)} It will be tried again at the next daily check.`;
+  }
+  return registrationErrorMessage(e);
+}
+
 const sameTypes = (a: string[] | undefined, b: readonly string[]) =>
   [...(a ?? [])].sort().join(",") === [...b].sort().join(",");
 
@@ -135,7 +151,7 @@ export async function registerConnectionNotifications(
   try {
     names = (await client.listAccounts()).accounts.map((a) => a.name).filter((n) => GOOGLE_NOTIFICATIONS.accountNamePattern.test(n));
   } catch (e) {
-    console.error(`[notifications] connection ${connection.id}: listing Google accounts failed: ${registrationErrorMessage(e)}`);
+    console.error(`[notifications] connection ${connection.id}: listing Google accounts failed: ${listAccountsErrorMessage(e)}`);
     summary.failed += 1;
     return summary;
   }

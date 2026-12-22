@@ -144,11 +144,11 @@ export function isTypingTarget(
 
 /** A S J K. A chord (cmd, ctrl, alt) is never ours: cmd-K opens the command palette. */
 export function actionForKey(
-  e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean },
+  e: { key?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean },
   typing: boolean,
 ): KeyAction | null {
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return null;
-  switch (e.key.toLowerCase()) {
+  switch (e.key?.toLowerCase()) {
     case "a":
       return "approve";
     case "s":

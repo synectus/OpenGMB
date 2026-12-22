@@ -191,6 +191,10 @@ describe("keyboard", () => {
     expect(actionForKey(press("k"), false)).toBe("prev");
     expect(actionForKey(press("x"), false)).toBeNull();
   });
+  it("ignores a keydown with no key (browser autofill fires these)", () => {
+    expect(actionForKey({ metaKey: false, ctrlKey: false, altKey: false }, false)).toBeNull();
+    expect(actionForKey({ key: undefined, metaKey: false, ctrlKey: false, altKey: false }, false)).toBeNull();
+  });
   it("ignores typing, and any chord (cmd-K belongs to the command palette)", () => {
     expect(actionForKey(press("a"), true)).toBeNull();
     expect(actionForKey(press("k", { metaKey: true }), false)).toBeNull();

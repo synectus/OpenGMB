@@ -54,6 +54,7 @@ describe("the schedule picker's notes (TZ1)", () => {
       ...scheduleNotes(t, { ...base, zones: ["Asia/Kolkata"], wall, instant: kolkata(wall), viewerZone: "Asia/Kolkata" }),
       ...scheduleNotes(t, { ...base, zones: ["Asia/Kolkata", "UTC"], wall, instant: null, viewerZone: "UTC" }),
       t("pick.changeZone"),
+      t("pick.changeZoneAsk"),
     ];
     for (const l of lines) {
       expect(l).not.toMatch(/posts\.pick|\{|—/);

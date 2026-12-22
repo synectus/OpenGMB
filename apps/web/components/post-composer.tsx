@@ -75,6 +75,7 @@ export function PostComposer({
   prefill,
   post,
   canApprove = false,
+  canFixZone = false,
 }: {
   workspaceId: string;
   workspaceName: string;
@@ -88,6 +89,8 @@ export function PostComposer({
   post?: PostData;
   /** May approve posts: the primary button then posts (or schedules) in one step. */
   canApprove?: boolean;
+  /** May change a location's time zone (owner, admin). */
+  canFixZone?: boolean;
 }) {
   const router = useRouter();
   const tp = useTranslations("posts");
@@ -650,6 +653,7 @@ export function PostComposer({
             workspaceId={workspaceId}
             zones={zones}
             fixLocationId={groups[0]?.locationIds[0] ?? null}
+            canFixZone={canFixZone}
             disabled={locked}
             clearable
           />

@@ -39,6 +39,7 @@ export function SchedulePicker({
   workspaceId,
   zones,
   fixLocationId = null,
+  canFixZone = false,
   disabled = false,
   clearable = false,
 }: {
@@ -49,6 +50,8 @@ export function SchedulePicker({
   workspaceId: string;
   zones?: string[];
   fixLocationId?: string | null;
+  /** Only owners and admins can change a zone (the profile panel hides the buttons from others): others see plain text. */
+  canFixZone?: boolean;
   disabled?: boolean;
   clearable?: boolean;
 }) {
@@ -114,9 +117,13 @@ export function SchedulePicker({
         ))}
         {fixLocationId && (
           <p>
-            <Link href={`/locations/${fixLocationId}/profile#time-zone`} className={linkClass}>
-              {t("pick.changeZone")}
-            </Link>
+            {canFixZone ? (
+              <Link href={`/locations/${fixLocationId}/profile#time-zone`} className={linkClass}>
+                {t("pick.changeZone")}
+              </Link>
+            ) : (
+              t("pick.changeZoneAsk")
+            )}
           </p>
         )}
       </div>

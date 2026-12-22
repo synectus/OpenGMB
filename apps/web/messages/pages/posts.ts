@@ -349,6 +349,7 @@ export default namespace({
       nowSame: "It is {zoneNow} there now.",
       nowDiffers: "It is {zoneNow} in {zone} now, and {viewerNow} where you are ({viewerZone}).",
       changeZone: "Wrong time zone? Change it",
+      changeZoneAsk: "Wrong time zone? Ask an owner or admin to change it.",
     },
     comp: {
       editForm: "Edit post",
@@ -984,6 +985,7 @@ export default namespace({
       nowSame: "वहाँ अभी {zoneNow} बजे हैं।",
       nowDiffers: "अभी {zone} में {zoneNow} बजे हैं और आपके यहाँ ({viewerZone}) {viewerNow} बजे हैं।",
       changeZone: "टाइम ज़ोन गलत है? बदलें",
+      changeZoneAsk: "टाइम ज़ोन गलत है? किसी मालिक या एडमिन से इसे बदलने के लिए कहें।",
     },
     comp: {
       editForm: "पोस्ट बदलें",
@@ -1619,6 +1621,7 @@ export default namespace({
       nowSame: "Allí son ahora las {zoneNow}.",
       nowDiffers: "Ahora son las {zoneNow} en {zone} y las {viewerNow} donde estás ({viewerZone}).",
       changeZone: "¿Zona horaria incorrecta? Cámbiala",
+      changeZoneAsk: "¿Zona horaria incorrecta? Pide a un propietario o administrador que la cambie.",
     },
     comp: {
       editForm: "Editar publicación",

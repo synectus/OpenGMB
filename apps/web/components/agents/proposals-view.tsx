@@ -97,7 +97,7 @@ export async function ProposalsView({
                                 : "text-muted-foreground"
                             }`}
                           >
-                            {proposalTitle(p.action, p.preview, tp)}
+                            {proposalTitle(p.action, p.preview, t)}
                           </Link>
                         </td>
                         <td className={`${tdClass} text-foreground`}>{p.tokenName}</td>
@@ -125,7 +125,7 @@ export async function ProposalsView({
 function ProposalDetail({ p, now, writesLive, tf }: { p: Proposal; now: number; writesLive: boolean; tf: TimeFormat }) {
   const t = useTranslations("agents");
   const tp: AgentsT = (key, values) => t(`proposals.${key}`, values);
-  const policy = policyLine(p.preview, tp);
+  const policy = policyLine(p.preview, t);
   const problemOf = useProblemText();
   const err = proposalError(p.error, (c) => endSentence(problemOf(failureProblem(c))));
   return (
@@ -133,7 +133,7 @@ function ProposalDetail({ p, now, writesLive, tf }: { p: Proposal; now: number; 
       aria-label={tp("selected")}
       className="flex min-w-0 flex-[1_1_380px] flex-col gap-3.5 rounded-panel border border-border bg-card p-5 shadow-card"
     >
-      <h2 className="font-display text-lg font-bold">{proposalTitle(p.action, p.preview, tp)}</h2>
+      <h2 className="font-display text-lg font-bold">{proposalTitle(p.action, p.preview, t)}</h2>
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge status={p.status} />
         <span className="inline-flex h-6 items-center rounded-md border border-agent-border bg-agent-bg px-2 text-xs font-semibold text-agent">
@@ -156,7 +156,7 @@ function ProposalDetail({ p, now, writesLive, tf }: { p: Proposal; now: number; 
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {previewRows(p.action, p.preview, tp).map((r) => (
+              {previewRows(p.action, p.preview, t).map((r) => (
                 <tr key={r.field}>
                   <th scope="row" className={`${tdClass} font-semibold text-foreground`}>{r.field}</th>
                   <td className={`${tdClass} break-all ${r.mono ? "font-mono" : ""}`}>{r.value}</td>

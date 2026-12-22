@@ -80,6 +80,7 @@ function ScheduleForm({
   post,
   busy,
   writesOff,
+  canFixZone,
   locations,
   onSchedule,
   label,
@@ -87,6 +88,7 @@ function ScheduleForm({
   post: PostData;
   busy: boolean;
   writesOff: boolean;
+  canFixZone: boolean;
   locations: number;
   onSchedule: (input: Record<string, unknown>) => void;
   /** The button's text: "Schedule" for a legacy approved post, "Approve and post" while it waits for approval. */
@@ -158,6 +160,7 @@ function ScheduleForm({
           workspaceId={post.workspaceId}
           zones={[post.timeZone]}
           fixLocationId={post.targets[0]?.locationId ?? null}
+          canFixZone={canFixZone}
         />
       )}
       {mode === "recurring" && (
@@ -242,10 +245,12 @@ export function PostCard({
   initial,
   highlight = false,
   writesOff = false,
+  canFixZone = false,
 }: {
   initial: PostData;
   highlight?: boolean;
   writesOff?: boolean;
+  canFixZone?: boolean;
 }) {
   const router = useRouter();
   const t = useTranslations("posts");
@@ -374,6 +379,7 @@ export function PostCard({
           post={post}
           busy={busy}
           writesOff={writesOff}
+          canFixZone={canFixZone}
           locations={Number(locationsCell(t, post))}
           onSchedule={(input) =>
             act(() => posts_schedule(input), settled, t("card.publishingNote"))
@@ -387,6 +393,7 @@ export function PostCard({
           post={post}
           busy={busy}
           writesOff={writesOff}
+          canFixZone={canFixZone}
           locations={Number(locationsCell(t, post))}
           label={t("card.approve")}
           onSchedule={(input) => act(() => posts_approve(input), settled, t("card.publishingNote"))}

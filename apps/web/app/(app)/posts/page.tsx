@@ -177,6 +177,7 @@ export default async function PostsPage({ searchParams }: { searchParams: Promis
           defaultLanguage={current.defaultPostLanguage}
           canDraft={canDraft}
           canApprove={roleHasPermission(role, "review:approve")}
+          canFixZone={roleHasPermission(role, "workspace:manage")}
           post={editPost}
           template={sp.template}
           image={sp.image}
@@ -196,6 +197,7 @@ export default async function PostsPage({ searchParams }: { searchParams: Promis
           q={sp.q}
           post={sp.post}
           writesOff={writesOff}
+          canFixZone={roleHasPermission(role, "workspace:manage")}
         />
       )}
       {view === "calendar" && <CalendarView ws={ws} carry={carry} narrow={narrowArgs(scope)} month={sp.month} />}
@@ -300,6 +302,7 @@ async function Compose({
   defaultLanguage,
   canDraft,
   canApprove,
+  canFixZone,
   post,
   template,
   image,
@@ -311,6 +314,7 @@ async function Compose({
   defaultLanguage: Handler<typeof workspacesList>["workspaces"][number]["defaultPostLanguage"];
   canDraft: boolean;
   canApprove: boolean;
+  canFixZone: boolean;
   post?: Handler<typeof postsGet>["post"];
   template?: string;
   image?: string;
@@ -396,6 +400,7 @@ async function Compose({
         prefill={prefill}
         post={post}
         canApprove={canApprove}
+        canFixZone={canFixZone}
       />
     </>
   );
